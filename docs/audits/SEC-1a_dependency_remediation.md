@@ -62,7 +62,7 @@ Each finding is listed with whether this application reaches the vulnerable code
   predict identically (maximum difference 0.0, no sklearn version warning). This used synthetic models; it does not
   prove the server's own model artifact loads. The scorer already falls back to heuristic scoring if a model fails to
   load (`services/signal_scorer.py`).
-- Frontend: typecheck, 1292 unit tests, production build and the full Playwright suite (see the PR for the final counts).
+- Frontend: typecheck clean, 1292 unit tests passed, production build succeeded and the full Playwright suite passed (592 tests, Chromium).
 - **Not run here:** the Docker image build (no Docker in the sandbox), any production environment, any broker.
 
 ### Tests that had to change (the application did not)
