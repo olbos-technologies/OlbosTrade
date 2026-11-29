@@ -36,6 +36,7 @@ import Alerts          from "./pages/strategies/Alerts";     // Smart Alert rule
 import Heatmap         from "./pages/markets/Heatmap";
 import Watchlists      from "./pages/markets/Watchlists";
 import SectorRotation  from "./pages/markets/SectorRotation";
+import MarketGrid from "./pages/MarketGrid";                   // Several symbols side by side, each with its own interval and price scale
 import MultiTimeframe from "./pages/MultiTimeframe";           // One symbol on 2-4 charts at different bar intervals
 import NewsEventsCenter from "./pages/markets/NewsEventsCenter";
 // Loaded on demand: it pulls in the scanners, backtest and options-flow pages together.
@@ -139,6 +140,7 @@ export const BASE_PAGES: Record<string, React.ComponentType> = {
   "markets:chart":      ProWorkspacePage,
   "markets:workspace":  WorkspaceMovedToChart,  // old address: lands on Chart, keeping ?symbol=
   "markets:multi":      MultiTimeframe,
+  "markets:grid":       MarketGrid,
   "markets:news":       NewsEventsCenter,
   "markets:sector-rotation": SectorRotation,
 

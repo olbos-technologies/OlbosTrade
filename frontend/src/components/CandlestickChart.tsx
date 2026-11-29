@@ -12,6 +12,7 @@ import {
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
+  PriceScaleMode,
   type IChartApi,
   type ISeriesApi,
   type UTCTimestamp,
@@ -176,6 +177,8 @@ export default function CandlestickChart({
   onProfileSummary,
   onReady,
   indicators,
+  logScale,
+  autoScale,
 }: {
   bars: ChartBar[];
   levels: ChartLevel[];
@@ -186,6 +189,13 @@ export default function CandlestickChart({
    * rebuilds the chart (the caller re-attaches through `onReady`); the zoom position is kept.
    */
   indicators?: readonly IndicatorId[];
+  /**
+   * Price-axis mode. Both are left alone when not given, so a chart that does not ask is unchanged.
+   * `logScale`: logarithmic instead of linear. `autoScale`: fit the axis to the bars in view (true) or leave it
+   * where it is (false). Dragging the axis by hand switches the library's auto-scale off by itself.
+   */
+  logScale?: boolean;
+  autoScale?: boolean;
   /**
    * Draw a volume profile for the bars currently in view, at the right edge of the
    * price pane. Off by default, so a chart that does not ask for it is unchanged.
@@ -301,6 +311,17 @@ export default function CandlestickChart({
     };
     // A new selection is a new chart. Nothing else rebuilds it.
   }, [selKey]);
+
+  // The price-axis mode. A rebuilt chart (new selection) starts with the library's defaults, so this runs
+  // again after every rebuild; a chart that was not given either option is never touched.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || (logScale === undefined && autoScale === undefined)) return;
+    chart.priceScale("right").applyOptions({
+      mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+      autoScale: autoScale ?? true,
+    });
+  }, [logScale, autoScale, selKey, bars]);
 
   useEffect(() => {
     if (!candleSeriesRef.current || !attachedRef.current) return;
