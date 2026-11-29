@@ -246,7 +246,9 @@ export default function CandlestickChart({
     if (!container) return;
 
     const chart = createChart(container, {
-      layout: { background: { color: COLOR.bg }, textColor: COLOR.text, fontFamily: "var(--mono)", fontSize: 10 },
+      // The library's own logo is off: its licence attribution is shown by <ChartCredit> in the terminal shell instead
+      // (status bar and navigation menu). Keep that component in place while this stays false.
+      layout: { background: { color: COLOR.bg }, textColor: COLOR.text, fontFamily: "var(--mono)", fontSize: 10, attributionLogo: false },
       grid: {
         vertLines: { color: COLOR.gridLine, style: 2 },
         horzLines: { color: COLOR.gridLine, style: 2 },

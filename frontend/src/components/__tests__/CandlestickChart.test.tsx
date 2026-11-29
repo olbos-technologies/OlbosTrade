@@ -82,6 +82,13 @@ describe("data-mapping functions (pure, no DOM)", () => {
     expect(axisTitleForLevel("VWAP", true)).toBe("V");
   });
 
+  it("switches the library's own logo off (its attribution is shown by ChartCredit in the shell instead)", () => {
+    vi.mocked(createChart).mockClear();
+    render(<CandlestickChart bars={sampleBars} levels={[]} />);
+    const options = vi.mocked(createChart).mock.calls[0][1] as { layout?: { attributionLogo?: boolean } };
+    expect(options.layout?.attributionLogo).toBe(false);
+  });
+
   it("computeMacd emits macd/signal/histogram once enough bars exist", () => {
     const { macd, signal, histogram } = computeMacd(sampleBars);
     expect(macd.length).toBeGreaterThan(0);

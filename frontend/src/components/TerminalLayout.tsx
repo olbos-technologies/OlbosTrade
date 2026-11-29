@@ -10,6 +10,7 @@
  * The full official wordmark remains visible in either state.
  */
 
+import ChartCredit from "./ChartCredit";
 import { useT } from "../i18n/i18n";
 import { getBrand } from "../brand/brands";
 import React, { useState, useEffect, useRef } from "react";
@@ -1199,6 +1200,12 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
       {/* Operational system access — pinned above the kill switch. */}
       <div style={{ flex: 1 }} />
 
+      {/* The charting library's attribution (see ChartCredit). Shown with labels on: the desktop sidebar and the
+          phone's menu. The desktop status bar carries it as well, so the collapsed icon rail still has a credit on screen. */}
+      {showLabels && (
+        <ChartCredit style={{ display: "block", padding: "6px 14px", fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.04em", color: "var(--ink-faint)", textDecoration: "none" }} />
+      )}
+
       {/* No account/auth controls are shown until a real identity backend exists. */}
       <div
         onMouseEnter={(e) => {
@@ -1498,6 +1505,7 @@ function StatusBar({ page, isMobile }: { page: string; isMobile: boolean }) {
       />
       <StatusLamp label="Rotation" on={rotationOn} />
       <div style={{ flex: 1 }} />
+      <ChartCredit style={{ color: "var(--ink-faint)", textDecoration: "none" }} />
       <span id="broker-status-bar" className="status-dup">IBKR GATEWAY</span>
       {/* The account chip and Sign out live in the top bar (see "desktop-account"),
           not here: the top-right corner is where an operator looks for them. */}
