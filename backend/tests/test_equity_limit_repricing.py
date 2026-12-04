@@ -202,6 +202,8 @@ async def test_no_entry_when_the_live_quote_fails(stub_position_claim, caplog):
     ("BUY", 150.0, None),          # missing ask
     ("SELL", 0, 151.0),            # zeroed bid
     ("SELL", "n/a", 151.0),        # non-numeric bid
+    ("BUY", 150.0, True),          # boolean ask: float(True) is 1.0, not a price
+    ("SELL", True, 151.0),         # boolean bid, same trap on the other side
 ])
 async def test_no_entry_on_an_unusable_quote_side(stub_position_claim, action, bid, ask):
     """Only the side the order prices off matters (ask for BUY, bid for SELL),

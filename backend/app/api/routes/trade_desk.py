@@ -48,6 +48,12 @@ def _usable_quote_price(value) -> float | None:
     book or a bad tick. Used only to decide whether to enter; never to invent a
     replacement price.
     """
+    # `bool` is a subclass of `int`, so `float(True)` is 1.0 and would pass
+    # every check below as a one-dollar price. A JSON `true` where a quote
+    # belongs is malformed data, not a price, and the whole point of this
+    # helper is to refuse malformed data rather than trade on it.
+    if isinstance(value, bool):
+        return None
     try:
         px = float(value)
     except (TypeError, ValueError):
