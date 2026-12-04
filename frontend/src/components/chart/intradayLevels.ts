@@ -30,7 +30,10 @@ export interface IntradayLevels {
   open?: number;
   /** Today's open against the prior close, in percent. */
   gapPct?: number;
-  /** The first 30 minutes of today. `complete` is true once a bar at or after 10:00 exists. */
+  /**
+   * The first 30 minutes of today. `complete` is true only once the window is over AND every
+   * bar of it arrived; a range with a hole in it stays `false` however late the day gets.
+   */
   openingRange?: { high: number; low: number; complete: boolean };
   /** Volume-weighted average price of today's regular-hours bars so far. Absent when there is no volume. */
   vwap?: number;
@@ -68,6 +71,26 @@ const finite = (n: unknown): n is number => typeof n === "number" && Number.isFi
 
 function side(price: number, low: number, high: number): RangeSide {
   return price > high ? "above" : price < low ? "below" : "inside";
+}
+
+/**
+ * Did the 09:30-10:00 window arrive in full? A bar at or after 10:00 proves the window is over and
+ * nothing more. It says nothing about holes inside it: a feed that drops minutes, or a thin symbol
+ * that simply did not trade in some of them, otherwise yields a high and a low taken from part of
+ * the window and labelled complete — a level drawn from partial data, which this file does not do.
+ *
+ * So walk the window's bars in order (they are sorted) and refuse any hole wider than one bar.
+ * Denser or repeated bars are fine; a missing stretch is not. Coverage starts at the first bar
+ * rather than at 09:30 exactly, the same tolerance `hasOpeningBar` already grants today's open.
+ */
+function windowCovered(rows: readonly { minute: number }[], step: number): boolean {
+  if (!rows.length) return false;
+  let covered = rows[0].minute;
+  for (const r of rows) {
+    if (r.minute > covered) return false;
+    covered = Math.max(covered, r.minute + step);
+  }
+  return covered >= OR_END_MIN;
 }
 
 export function computeIntradayLevels(bars: readonly BarLike[], interval: IntervalKey): IntradayLevels {
@@ -117,7 +140,9 @@ export function computeIntradayLevels(bars: readonly BarLike[], interval: Interv
     out.openingRange = {
       high: Math.max(...orRows.map((r) => r.b.high)),
       low: Math.min(...orRows.map((r) => r.b.low)),
-      complete: todayRows.some((r) => r.minute >= OR_END_MIN),
+      // Both halves are needed: a bar past 10:00 says the window closed, `windowCovered` says it
+      // has no holes. Either alone labels a partial range complete.
+      complete: todayRows.some((r) => r.minute >= OR_END_MIN) && windowCovered(orRows, step),
     };
     out.vsOpeningRange = side(last, out.openingRange.low, out.openingRange.high);
   }

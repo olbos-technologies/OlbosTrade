@@ -115,7 +115,9 @@ the opening range and above or below VWAP.
   today's opening bar missing means no open, gap, opening range or VWAP; a prior session that stopped
   early (before 12:30 ET) gives no prior levels; bars with bad prices are skipped; no volume means no
   VWAP. Pre-market and after-hours bars are ignored. A range still forming is marked `~ORH`/`~ORL` and
-  "(still forming)" until a bar at or after 10:00 exists.
+  "(still forming)" until 10:00 ET has passed *and* every bar of 09:30-10:00 has arrived — a window
+  with a gap in it (a dropped bar, or a thin symbol that did not trade for some of it) keeps the mark,
+  because its high and low came from only part of the first half hour.
 - **Neutral colours** (blues, violet, teal): green, red and amber keep their meaning of profit, loss
   and caution, and the labels and the sentence carry the meaning, so colour is never the only cue.
 - **Description, not a signal.** Nothing here says to buy or sell, and nothing reads it: no order,

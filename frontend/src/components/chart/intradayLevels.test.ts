@@ -60,6 +60,47 @@ describe("computeIntradayLevels", () => {
     expect(levelLines(l).map((x) => x.label)).toEqual(expect.arrayContaining(["~ORH", "~ORL"]));
   });
 
+  it("a hole inside the opening range keeps it still forming, however late the day gets", () => {
+    // 09:45 never arrived, so the high and the low come from the 09:30 bar alone. A bar past 10:00
+    // says only that the window closed, not that it was ever filled in.
+    const rows = [...today()].filter((b) => !b.timestamp.includes(":45:"));
+    const l = computeIntradayLevels([...priorSession(PRIOR), ...rows], "15m");
+    expect(l.openingRange).toEqual({ high: 101.6, low: 100.8, complete: false });
+    expect(describeLevels(l)).toContain("still forming");
+    expect(levelLines(l).map((x) => x.label)).toEqual(expect.arrayContaining(["~ORH", "~ORL"]));
+  });
+
+  it("a bar dropped inside the window is caught on 1m bars too, not just the coarse ones", () => {
+    /** The thirty 1-minute bars of the window, plus a 10:00 bar, with `skip` left out. */
+    const minuteBars = (skip?: number): BarLike[] => {
+      const rows: BarLike[] = [];
+      for (let m = 9 * 60 + 30; m <= 10 * 60; m += 1) {
+        if (m === skip) continue;
+        rows.push(bar(TODAY, Math.floor(m / 60), m % 60, 101, 101.5, 100.9, 101.2));
+      }
+      return rows;
+    };
+    expect(computeIntradayLevels([...priorSession(PRIOR), ...minuteBars()], "1m").openingRange!.complete).toBe(true);
+    const holed = computeIntradayLevels([...priorSession(PRIOR), ...minuteBars(9 * 60 + 52)], "1m");
+    expect(holed.openingRange!.complete).toBe(false);          // one minute missing out of thirty
+  });
+
+  it("a repeated bar inside the window does not stand in for a missing one", () => {
+    const rows = [
+      bar(TODAY, 9, 30, 101, 101.6, 100.8, 101.4),
+      bar(TODAY, 9, 30, 101, 101.6, 100.8, 101.4),             // the same minute twice
+      bar(TODAY, 10, 0, 101.8, 102.4, 101.7, 102.2),
+    ];
+    const l = computeIntradayLevels([...priorSession(PRIOR), ...rows], "15m");
+    expect(l.openingRange!.complete).toBe(false);               // 09:45 is still absent
+  });
+
+  it("one 30m bar covers the whole window on its own", () => {
+    const rows = [bar(TODAY, 9, 30, 101, 101.9, 100.8, 101.8), bar(TODAY, 10, 0, 101.8, 102.4, 101.7, 102.2)];
+    const l = computeIntradayLevels([...priorSession(PRIOR), ...rows], "30m");
+    expect(l.openingRange).toEqual({ high: 101.9, low: 100.8, complete: true });
+  });
+
   it("works the same in summer time (UTC-4) as in winter (UTC-5)", () => {
     const P = "2026-08-12", T = "2026-08-13";
     const t = [bar(T, 9, 30, 50, 51, 49.5, 50.5), bar(T, 9, 45, 50.5, 51.2, 50, 51), bar(T, 10, 0, 51, 51.5, 50.8, 51.2)];
