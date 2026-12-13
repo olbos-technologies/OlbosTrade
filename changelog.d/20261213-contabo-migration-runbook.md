@@ -1,0 +1,1 @@
+Docs: added `docs/MIGRATE_HETZNER_TO_CONTABO.md`, a step-by-step plan for moving the VPS (database dump/restore, IB Gateway, DNS/TLS, cut-over order so two instances never share the broker account, rollback). No code or schema change.
