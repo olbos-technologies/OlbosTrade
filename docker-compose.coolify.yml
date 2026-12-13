@@ -48,7 +48,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    networks: [isolated]
+    networks:
+      isolated:
+        aliases: [olbostrade-backend]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s
@@ -63,7 +65,6 @@ services:
       dockerfile: Dockerfile
     restart: "no"
     environment:
-      BACKEND_URL: http://backend:8000
       DASH_USER: "${STAGING_DASH_USER:?set staging dashboard username}"
       DASH_PASS: "${STAGING_DASH_PASS:?set staging dashboard password}"
       TRUSTED_PROXY_SECRET: "${STAGING_PROXY_SECRET:?set staging-only proxy secret}"

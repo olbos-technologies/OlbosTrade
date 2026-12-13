@@ -12,7 +12,7 @@ class CoolifyStagingContract(unittest.TestCase):
         self.assertEqual(set(blocks), {"backend", "frontend", "db"})
         for block in blocks.values():
             self.assertNotRegex(block, r"(?m)^    (ports|env_file|privileged|network_mode|container_name):")
-        self.assertIn("networks: [isolated]", blocks["backend"])
+        self.assertIn("networks:\n      isolated:\n        aliases: [olbostrade-backend]", blocks["backend"])
         self.assertIn("networks: [isolated]", blocks["db"])
         self.assertIn("networks: [isolated, ingress]", blocks["frontend"])
         self.assertIn("  isolated:\n    internal: true", text)
@@ -26,7 +26,9 @@ class CoolifyStagingContract(unittest.TestCase):
         self.assertIn("staging_pgdata:/var/lib/postgresql/data", blocks["db"])
         self.assertIn("python -m alembic upgrade head", blocks["backend"])
         self.assertIn("--workers 1", blocks["backend"])
-        self.assertIn("BACKEND_URL: http://backend:8000", blocks["frontend"])
+        self.assertNotIn("olbostrade-backend", blocks["db"])
+        entrypoint = Path(__file__).resolve().parents[2] / "frontend" / "docker-entrypoint.sh"
+        self.assertIn("proxy_pass http://olbostrade-backend:8000", entrypoint.read_text())
         self.assertIn('expose: ["3000"]', blocks["frontend"])
         self.assertNotIn("docker.sock", text)
         self.assertNotIn("external: true", text)
