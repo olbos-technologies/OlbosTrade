@@ -1,0 +1,99 @@
+# OPS-2: staging only. No production credentials or broker access.
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: "no"
+    environment:
+      DATABASE_URL: "postgresql+asyncpg://olbosquant:${STAGING_DB_PASSWORD:?set staging-only hex password}@db:5432/olbostrade_staging"
+      STAGING_DB_PASSWORD: "${STAGING_DB_PASSWORD:?set staging-only hex password}"
+      AUTH_ENABLED: "true"
+      SECRET_KEY: "${STAGING_OPERATOR_KEY:?set staging-only operator key}"
+      TRUSTED_PROXY_SECRET: "${STAGING_PROXY_SECRET:?set staging-only proxy secret}"
+      EXECUTION_ENABLED: "false"
+      EXECUTION_TEST_MODE: "false"
+      PAPER_TRADE_VISIBILITY_MODE: "false"
+      BROKER: ibkr
+      IBKR_HOST: "127.0.0.1"
+      IBKR_PORT: "1"
+      IBKR_TRADING_MODE: paper
+      BROKER_ENCRYPTION_KEY: ""
+      ALPACA_API_KEY: ""
+      ALPACA_SECRET_KEY: ""
+      ALPACA_BASE_URL: https://paper-api.alpaca.markets
+      ALPACA_OAUTH_CLIENT_ID: ""
+      ALPACA_OAUTH_CLIENT_SECRET: ""
+      ALPACA_OAUTH_REDIRECT_URI: ""
+      SENDGRID_API_KEY: ""
+      ALERT_EMAIL: ""
+      GEMINI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$STAGING_DB_PASSWORD" in
+          *[!0-9a-f]*|'') echo "STAGING_DB_PASSWORD must be lowercase hex" >&2; exit 1 ;;
+        esac
+        test "$${#STAGING_DB_PASSWORD}" -ge 64
+        test "$$EXECUTION_ENABLED" = false
+        test "$$AUTH_ENABLED" = true
+        test -n "$$SECRET_KEY"
+        test -z "$$BROKER_ENCRYPTION_KEY"
+        test -z "$$ALPACA_API_KEY"
+        test -z "$$ALPACA_SECRET_KEY"
+        python -m alembic upgrade head
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --loop uvloop --access-log
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [isolated]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    mem_limit: 3000m
+    cpus: 1.5
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: "no"
+    environment:
+      BACKEND_URL: http://backend:8000
+      DASH_USER: "${STAGING_DASH_USER:?set staging dashboard username}"
+      DASH_PASS: "${STAGING_DASH_PASS:?set staging dashboard password}"
+      TRUSTED_PROXY_SECRET: "${STAGING_PROXY_SECRET:?set staging-only proxy secret}"
+      TRUSTED_PROXY_CIDR: ""
+    expose: ["3000"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [isolated, ingress]
+    mem_limit: 512m
+    cpus: 0.5
+  db:
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      POSTGRES_USER: olbosquant
+      POSTGRES_PASSWORD: "${STAGING_DB_PASSWORD:?set staging-only hex password}"
+      POSTGRES_DB: olbostrade_staging
+    volumes:
+      - staging_pgdata:/var/lib/postgresql/data
+    networks: [isolated]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U olbosquant -d olbostrade_staging"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+networks:
+  isolated:
+    internal: true
+  ingress: {}
+volumes:
+  staging_pgdata: {}
