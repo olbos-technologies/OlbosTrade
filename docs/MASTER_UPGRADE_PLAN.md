@@ -56,6 +56,12 @@ this snapshot with dated evidence, not UI impressions or a green health probe.
 ### R0 — Release and operational confidence [FIRST]
 Verify CI, production deployment path, rollback, account separation, order/position reconciliation and broker-event identity. Record results. Do not declare production-ready from test presence alone.
 
+The proposed Hetzner-to-Contabo paper-pilot move is tracked in
+`docs/CONTABO_MIGRATION_RUNBOOK.md`. As of 2026-12-12 only the candidate host
+was inspected read-only; its shared Coolify ingress conflicts with the current
+Hetzner Compose ports. Source backup, isolated restore, one-writer cutover,
+broker reconciliation, and deployment evidence are outstanding R0 gates.
+
 ### R1 — Trading safety [FIRST]
 Replace portfolio gate fail-open on state-load failure with refusal of **new risk-increasing orders** when portfolio exposure is unverifiable. Preserve authorized exits and emergency shutdown. Add negative tests for DB errors, stale snapshots, reconnects, retries, partial fills, duplicate orders and ambiguous broker responses. Require paper-only end-to-end validation before rollout.
 
