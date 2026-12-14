@@ -17,6 +17,7 @@ from app.models import (  # noqa: F401
     edge_hypothesis,
     broker_oauth,
     broker_execution_fill,
+    brokerage_evidence,
     journal_entry,
     messaging,
     oms_order,
