@@ -1,0 +1,262 @@
+"""OPS-4.5 isolated, read-only commissioning candidate.
+
+No production startup path, DB writes, order actions or external connection
+in this module. A future separately approved launcher must provide an
+authenticated session. Existing application schedulers are not used.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+import uuid
+from decimal import Decimal
+from dataclasses import dataclass
+from typing import Any
+
+
+class CommissioningRejected(RuntimeError):
+    """Redacted failure; no account identifiers in exception text."""
+
+
+def validate_identity(session, expected_account: str) -> None:
+    if not isinstance(expected_account, str) or not re.fullmatch(r"DU[0-9]+", expected_account):
+        raise CommissioningRejected("paper_account_required")
+    if not session.isConnected():
+        raise CommissioningRejected("session_disconnected")
+    if tuple(session.managedAccounts()) != (expected_account,):
+        raise CommissioningRejected("account_identity_mismatch")
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    available: bool
+    positions_match: bool
+    open_orders_match: bool
+    history_verified: bool = False
+    execution_authorized: bool = False
+    reason: str = "history_not_verified"
+    balances_available: bool = False
+    full_orders_verified: bool = False
+
+
+def quantities(rows, account):
+    result = {}
+    seen = set()
+    if rows is None:
+        raise CommissioningRejected("positions_unavailable")
+    for row in rows:
+        if row.account != account:
+            raise CommissioningRejected("position_account_mismatch")
+        key = row.contract.conId
+        quantity = Decimal(str(row.position))
+        if type(key) is not int or key <= 0 or not quantity.is_finite() or key in seen:
+            raise CommissioningRejected("position_invalid_or_ambiguous")
+        seen.add(key)
+        if quantity:
+            result[key] = quantity
+    return result
+
+
+def orders(rows, account):
+    result = set()
+    if rows is None:
+        raise CommissioningRejected("orders_unavailable")
+    for row in rows:
+        order = row.order
+        if order.account != account:
+            raise CommissioningRejected("order_account_mismatch")
+        key = order.permId
+        if type(key) is not int or key <= 0 or key in result:
+            raise CommissioningRejected("order_identity_invalid")
+        result.add(key)
+    return result
+
+
+async def reconcile(session, *, expected_account, ledger_positions, ledger_open_orders,
+                    timeout=10.0) -> Diagnostic:
+    """Fresh broker round trips, never use cached positions or fills as proof.
+
+    The caller supplies account-scoped ledger evidence. Matching quantities
+    and order IDs is diagnostic only, not proof of history or execution safety.
+    """
+    try:
+        validate_identity(session, expected_account)
+        if ledger_positions is None or ledger_open_orders is None:
+            raise CommissioningRejected("ledger_unavailable")
+        async def read():
+            positions = await session.reqPositionsAsync()
+            validate_identity(session, expected_account)
+            working = await session.reqAllOpenOrdersAsync()
+            validate_identity(session, expected_account)
+            return quantities(positions, expected_account), orders(working, expected_account)
+        positions, working = await asyncio.wait_for(read(), timeout=timeout)
+        return Diagnostic(True, positions == ledger_positions,
+                          working == ledger_open_orders,
+                          reason="history_not_verified")
+    except Exception:
+        return Diagnostic(False, False, False, reason="reconciliation_unavailable")
+
+
+@dataclass(frozen=True)
+class ScopedEvidence:
+    account: str
+    organization_id: uuid.UUID
+    observed_monotonic: float
+    positions: dict
+    open_orders: set
+
+
+def validate_evidence(evidence, account, organization, now):
+    if not isinstance(evidence, ScopedEvidence) or evidence.account != account:
+        raise CommissioningRejected("ledger_scope_invalid")
+    if not isinstance(organization, uuid.UUID) or evidence.organization_id != organization:
+        raise CommissioningRejected("ledger_scope_invalid")
+    age = now - evidence.observed_monotonic
+    if not 0 <= age <= 30:
+        raise CommissioningRejected("ledger_stale")
+    if not isinstance(evidence.positions, dict) or not isinstance(evidence.open_orders, set):
+        raise CommissioningRejected("ledger_shape_invalid")
+    if any(type(k) is not int or k <= 0 or not isinstance(v, Decimal)
+           or not v.is_finite() or not v for k,v in evidence.positions.items()):
+        raise CommissioningRejected("ledger_position_invalid")
+    if any(type(k) is not int or k <= 0 for k in evidence.open_orders):
+        raise CommissioningRejected("ledger_order_invalid")
+
+
+class PaperCommissioningClient:
+    """Explicit read-only adapter for a future dedicated diagnostic launcher.
+
+    No public attribute forwarding or order methods. Inject session for tests.
+    Never instantiate from the current FastAPI scheduler/factory.
+    """
+    def __init__(self, session: Any, *, expected_account: str,
+                 trading_mode: str, execution_enabled: bool, auth_enabled: bool):
+        if trading_mode != "paper" or execution_enabled is not False or auth_enabled is not True:
+            raise CommissioningRejected("unsafe_commissioning_configuration")
+        if not isinstance(expected_account, str) or not re.fullmatch(r"DU[0-9]+", expected_account):
+            raise CommissioningRejected("paper_account_required")
+        # A session is permanently dedicated to its first adapter. No reuse
+        # after disconnect: late callbacks must not cross ownership boundaries.
+        if getattr(session, "_olbos_commissioning_owned", False):
+            raise CommissioningRejected("vendor_session_already_owned")
+        session._olbos_commissioning_owned = True
+        self.__session = session
+        self.__account = expected_account
+        self.__connected = False
+        self.__lock = asyncio.Lock()
+        self.__generation = 0
+        self.__connecting = False
+        self.__retired = False
+        # Require lifecycle events rather than guessing from isConnected().
+        try:
+            session.connectedEvent += self.__vendor_connected
+            session.disconnectedEvent += self.__vendor_disconnected
+        except Exception:
+            self.__retired = True
+            raise CommissioningRejected("vendor_lifecycle_unavailable") from None
+
+    def __vendor_connected(self, *args):
+        if not self.__connecting:
+            self.__invalidate()
+
+    def __vendor_disconnected(self, *args):
+        self.__invalidate()
+
+    def __invalidate(self):
+        self.__generation += 1
+        self.__connected = False
+        self.__retired = True
+
+    async def connect(self):
+        async with self.__lock:
+            if self.__connected or self.__retired:
+                raise CommissioningRejected("session_not_reusable")
+            generation = self.__generation
+            self.__connecting = True
+            try:
+                await asyncio.wait_for(self.__session.connectAsync(
+                    host="ibkr-gateway", port=4004, clientId=2,
+                    readonly=True, account=self.__account, timeout=5,
+                    raiseSyncErrors=True), timeout=6)
+                validate_identity(self.__session, self.__account)
+                if self.__retired or generation != self.__generation:
+                    raise CommissioningRejected("session_invalidated")
+                self.__connected = True
+                self.__generation += 1
+            except asyncio.CancelledError:
+                self.disconnect()
+                raise
+            except Exception:
+                self.disconnect()
+                raise CommissioningRejected("paper_connection_rejected") from None
+            finally:
+                self.__connecting = False
+
+    async def diagnose(self, *, evidence, expected_organization):
+        async with self.__lock:
+            if not self.__connected:
+                return Diagnostic(False, False, False, reason="session_not_established")
+            generation = self.__generation
+            try:
+                validate_evidence(evidence, self.__account, expected_organization, time.monotonic())
+                positions, open_orders = dict(evidence.positions), set(evidence.open_orders)
+                result = await reconcile(self.__session, expected_account=self.__account,
+                                         ledger_positions=positions, ledger_open_orders=open_orders)
+                validate_evidence(evidence, self.__account, expected_organization, time.monotonic())
+                if (generation != self.__generation or not self.__connected
+                        or not result.available or positions != evidence.positions
+                        or open_orders != evidence.open_orders):
+                    raise CommissioningRejected("reconciliation_invalidated")
+                return result
+            except asyncio.CancelledError:
+                self.disconnect()
+                raise
+            except Exception:
+                self.disconnect()
+                return Diagnostic(False, False, False, reason="reconciliation_unavailable")
+
+    async def diagnose_from_ledger(self, *, connection, authenticated_user_id, expected_organization):
+        """Read-only scoped DB diagnostic; missing order evidence stays unknown.
+
+        No cached accountSummaryAsync: request explicit account summary.
+        The vendor request result is a fresh response, not a broker timestamp.
+        """
+        from app.services.paper_commissioning_evidence import read_only_scoped_fills, fresh_summary, order_attributes
+        async with self.__lock:
+            if not self.__connected:
+                return Diagnostic(False, False, False, reason="session_not_established")
+            generation = self.__generation
+            try:
+                async def read():
+                    validate_identity(self.__session, self.__account)
+                    ledger = await read_only_scoped_fills(connection, authenticated_user_id=authenticated_user_id,
+                        organization_id=expected_organization, account=self.__account)
+                    balances = await fresh_summary(self.__session, self.__account)
+                    validate_identity(self.__session, self.__account)
+                    positions = quantities(await self.__session.reqPositionsAsync(), self.__account)
+                    validate_identity(self.__session, self.__account)
+                    working = order_attributes(await self.__session.reqAllOpenOrdersAsync(), self.__account)
+                    validate_identity(self.__session, self.__account)
+                    if (generation != self.__generation or not self.__connected
+                            or not 0 <= time.monotonic()-ledger.observed_monotonic <= 30):
+                        raise CommissioningRejected("reconciliation_invalidated")
+                    # No durable permanent-ID order mapping or complete fill
+                    # coverage in existing schema. Never claim a clean book.
+                    return Diagnostic(True, positions == ledger.positions, False,
+                                      reason="order_ledger_and_history_unverified",
+                                      balances_available=bool(balances))
+                return await asyncio.wait_for(read(),timeout=10)
+            except asyncio.CancelledError:
+                self.disconnect()
+                raise
+            except Exception:
+                self.disconnect()
+                return Diagnostic(False, False, False, reason="reconciliation_unavailable")
+
+    def disconnect(self):
+        self.__invalidate()
+        try:
+            self.__session.disconnect()
+        except Exception:
+            raise CommissioningRejected("disconnect_failed") from None
