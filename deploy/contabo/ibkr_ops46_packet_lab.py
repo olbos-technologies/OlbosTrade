@@ -60,6 +60,13 @@ def main():
             else: raise AssertionError("membership drift accepted")
             print("PASS actual endpoint MAC drift rejected",flush=True)
             ip("-n","diag","link","set","dev","diagp","address",expected["diag"]["mac"])
+            # Re-pin the synthetic L2 topology after changing the MAC. Do not
+            # change the approved policy or accept a timeout as recovery.
+            run("bridge","fdb","replace",expected["diag"]["mac"],"dev","diagh","master","static")
+            run("bridge","fdb","replace",expected["gateway"]["mac"],"dev","gatewayh","master","static")
+            ip("-n","gateway","neigh","replace","10.46.2.2","lladdr",expected["diag"]["mac"],"nud","permanent","dev","gatewayp")
+            ip("-n","diag","neigh","replace","10.46.2.3","lladdr",expected["gateway"]["mac"],"nud","permanent","dev","diagp")
+            assert hashes()==baseline
             probe("diag","10.46.2.3",4004,True)
             run("nft","add","rule","bridge","ops46_endpoint","forward","counter","drop")
             try:

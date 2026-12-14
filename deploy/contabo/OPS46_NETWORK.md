@@ -35,3 +35,5 @@ requests containment on failure or exit; it is not yet an installed boot service
 OS-level watchdog, or proof of termination on SIGKILL. Synthetic IDs in the
 packet lab are not Docker inventory evidence. Actual VM reboot remains a release
 blocker. No production configuration changed.
+
+CI at aae4c89 passed 19 unit tests, rendered packet controls and actual MAC drift rejection but failed the restored authorized TCP probe. Re-pin synthetic bridge FDB and neighbor records before recovery probe; approved policy unchanged. Added mandatory independent parent/child termination experiment and boot-order design. Real systemd integration and VM reboot remain unverified.
