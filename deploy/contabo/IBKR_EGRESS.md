@@ -131,3 +131,7 @@ A host-level guard must detect missing/changed tables and stop the gateway
 before permitting restart; do not activate until that design is implemented
 and tested on the actual Engine. A namespace lab cannot prove Docker behavior.
 The unconditional startup lock remains unchanged.
+
+## OPS-4.4 runtime monitor candidate
+
+Host-only ibkr_guard.py verifies exact container ID, network membership, restart policy, DNS setting and canonical nft JSON fingerprints for both owned tables. Counter changes do not invalidate fingerprints. Missing baseline, inspection errors or drift request SIGKILL of only the approved container ID. Never install or run on either production host under this PR. Generate baseline from independently reviewed rules in disposable infrastructure, not from arbitrary live state. Protect baseline with root ownership and mode 0600. No automatic startup or firewall installation. Polling has a race window and cannot guarantee zero packets after policy loss; daemon failure can prevent kill. A persistent independent default-deny mechanism and actual Docker DNS forwarding tests remain mandatory. Do not enable gateway startup. CI exercises monitor failure paths and the existing packet lab; real host reboot is not tested.
