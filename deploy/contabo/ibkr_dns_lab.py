@@ -5,8 +5,6 @@ No gateway, broker credentials, public DNS query, image pull or server access.
 """
 import os
 import json
-import socket
-import sys
 import time
 import shutil
 import subprocess
@@ -73,6 +71,13 @@ for tcp in (False,True):
             run("docker","restart",names[1])
             pid=run("docker","inspect","-f","{{.State.Pid}}",names[1],capture_output=True).stdout.strip()
             run("sudo","nsenter","-t",pid,"-n","python3","-c",code,names[0])
+            # Capture actual queries at an explicitly configured synthetic
+            # upstream. Use a separate internal-only network with no route
+            # to public DNS. On an internal network Docker may refuse external
+            # forwarding even with a configured upstream; require direct
+            # positive controls instead of assuming forwarding occurred.
+            from ibkr_dns_capture import capture
+            capture(tag, names[1])
             # The real guard kill action is exercised on this disposable
             # container only. Missing baseline must reject before any startup.
             from ibkr_guard import verify_once
