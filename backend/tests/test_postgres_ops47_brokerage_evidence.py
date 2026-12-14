@@ -84,7 +84,8 @@ async def rejected(conn,sql,params=None):
 def test_ops47_single_head():
     cfg=Config()
     cfg.set_main_option("script_location",str(MIGRATION.parents[1]))
-    assert ScriptDirectory.from_config(cfg).get_heads()==["0048"]
+    assert ScriptDirectory.from_config(cfg).get_heads()==["0049"]
+    assert ScriptDirectory.from_config(cfg).get_revision("0049").down_revision=="0048"
     assert ScriptDirectory.from_config(cfg).get_revision("0048").down_revision=="0047"
     assert revision().down_revision=="0046"
 

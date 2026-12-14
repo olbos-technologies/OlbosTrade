@@ -1,0 +1,326 @@
+"""Disposable PostgreSQL order evidence acceptance, no broker or application DB."""
+import asyncio
+import os
+from uuid import uuid4
+import pytest
+import pytest_asyncio
+from sqlalchemy import text, inspect, UniqueConstraint
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from app.models import brokerage_order_evidence as model
+from test_postgres_ops47_brokerage_evidence import chain, account, source, batch, rejected
+from test_postgres_ops48_financial_ledger import event, movement, seal as seal48
+
+@pytest_asyncio.fixture
+async def ledger():
+    url=os.getenv("OLBOS_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("disposable PostgreSQL required")
+    parsed=make_url(url)
+    assert parsed.drivername=="postgresql+asyncpg" and parsed.host in ("localhost","127.0.0.1","::1") and parsed.database=="olbos_test"
+    name="ops49_"+uuid4().hex
+    admin=create_async_engine(url,isolation_level="AUTOCOMMIT")
+    engine=None
+    created=False
+    try:
+        async with admin.connect() as c:
+            await c.execute(text(f'CREATE DATABASE "{name}"'))
+            created=True
+        engine=create_async_engine(parsed.set(database=name))
+        async with engine.begin() as c:
+            await c.run_sync(chain,"0048")
+            legacy=uuid4()
+            await c.execute(text("""INSERT INTO broker_execution_fills
+                (id,broker,broker_account_id,broker_execution_id,contract_id,underlying,expiration,strike,option_type,signed_filled_quantity,fill_price,filled_at)
+                VALUES (:i,'ibkr','DU_SYNTHETIC','fixture-exec','123','TEST','2026-12-31',100,'put',-2,1.25,now())"""),dict(i=legacy))
+            before=(await c.execute(text("SELECT * FROM broker_execution_fills"))).all()
+            existing=set(await c.run_sync(lambda s:inspect(s).get_table_names()))
+            await c.run_sync(chain,"0049")
+            assert (await c.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()=="0049"
+            assert set(await c.run_sync(lambda s:inspect(s).get_table_names()))==existing|{t.name for t in model.TABLES}
+            assert (await c.execute(text("SELECT * FROM broker_execution_fills"))).all()==before
+            await c.run_sync(chain,"0048",True)
+            assert set(await c.run_sync(lambda s:inspect(s).get_table_names()))==existing
+            await c.run_sync(chain,"0049")
+            assert (await c.execute(text("SELECT * FROM broker_execution_fills"))).all()==before
+            # Personal ownership is not attested by these synthetic fixtures.
+            org=uuid4()
+            await c.execute(text("INSERT INTO organizations (id,name,kind) VALUES (:o,'fixture','team')"),dict(o=org))
+            acct=await account(c,org)
+            src=await source(c,org,acct)
+            bat=await batch(c,org,acct,src)
+        yield engine,dict(o=org,a=acct,b=bat)
+    finally:
+        if engine is not None:
+            await engine.dispose()
+        try:
+            if created:
+                async with admin.connect() as c:
+                    await c.execute(text(f'DROP DATABASE "{name}"'))
+        finally:
+            await admin.dispose()
+
+
+async def identity(c,s,perm=1):
+    i=uuid4()
+    await c.execute(text("""INSERT INTO brokerage_order_identities
+      (id,organization_id,brokerage_account_id,evidence_batch_id,provider_permanent_order_id,first_observed_at,recorded_at,identity_sha256)
+      VALUES (:i,:o,:a,:b,:perm,'2026-01-01 00:00:00+00',now(),:d)"""),dict(s,i=i,perm=perm,d=i.bytes*2))
+    return i
+
+async def observation(c,s,kind,session,**kw):
+    i=uuid4()
+    values=dict(id=i,organization_id=s["o"],brokerage_account_id=s["a"],evidence_batch_id=s["b"],
+                record_kind=kind,session_generation_id=session,observed_at="2026-01-01 00:00:00+00",
+                source_row_sha256=i.bytes*2,normalized_sha256=i.bytes*2,schema_version=1,**kw)
+    # Only fixture-owned column names are used.
+    columns=", ".join(values)+", recorded_at"
+    binds=", ".join("CAST(:observed_at AS timestamptz)" if k=="observed_at" else ":"+k for k in values)+", now()"
+    await c.execute(text("INSERT INTO brokerage_order_observations ("+columns+") VALUES ("+binds+")"),values)
+    return i
+
+async def capture(c,s,session,n=1,complete=True):
+    return await observation(c,s,"CAPTURE",session,expected_state_count=n,capture_completed=complete)
+
+async def state(c,s,session,cap,order,**kw):
+    values=dict(parent_observation_id=cap,order_identity_id=order,expected_leg_count=1,expected_claim_count=0,
+      broker_status="Submitted",order_type="LMT",side="BUY",time_in_force="DAY",relationship_state="NONE",
+      origin_classification="UNATTRIBUTED",broker_client_id=2,broker_session_order_id=7)
+    values.update(kw)
+    return await observation(c,s,"ORDER_STATE",session,**values)
+
+async def instrument(c):
+    i=uuid4()
+    await c.execute(text("""INSERT INTO brokerage_instruments
+      (id,broker,provider_instrument_id,specification_version,asset_class,symbol,currency,multiplier)
+      VALUES (:i,'ibkr','123',1,'equity','TEST','USD',1)"""),dict(i=i))
+    return i
+
+async def leg(c,s,session,st,order,inst,index=0,ratio=1):
+    return await observation(c,s,"ORDER_LEG",session,parent_observation_id=st,order_identity_id=order,
+      instrument_id=inst,leg_index=index,leg_action="BUY",leg_ratio=ratio,leg_exchange="SMART",sealed=True)
+
+async def seal(c,i):
+    await c.execute(text("UPDATE brokerage_order_observations SET sealed=true WHERE id=:i"),dict(i=i))
+
+async def run(c,s,session,cap,**kw):
+    values=dict(id=uuid4(),organization_id=s["o"],brokerage_account_id=s["a"],order_capture_id=cap,
+      session_generation_id=session,algorithm_version=1,input_manifest_sha256=b"a"*32,result_sha256=b"b"*32,
+      diagnostic_status="INCOMPLETE")
+    values.update(kw)
+    cols=", ".join(values)+", started_at, completed_at, findings"
+    binds=", ".join(":"+k for k in values)+", now(), now(), '[]'::jsonb"
+    await c.execute(text("INSERT INTO brokerage_reconciliation_runs ("+cols+") VALUES ("+binds+")"),values)
+
+@pytest.mark.asyncio
+async def test_ops49_chain_and_parity(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        def parity(sync):
+            ins=inspect(sync)
+            for t in model.TABLES:
+                actual=ins.get_columns(t.name)
+                assert {x["name"] for x in actual}==set(t.c.keys())
+                for x in actual:
+                    assert x["nullable"]==t.c[x["name"]].nullable
+                    assert x["type"].compile(dialect=sync.dialect)==t.c[x["name"]].type.compile(dialect=sync.dialect)
+                assert {x["name"] for x in ins.get_foreign_keys(t.name)}=={x.name for x in t.foreign_key_constraints}
+                assert {x["name"] for x in ins.get_check_constraints(t.name)}=={x.name for x in t.constraints if x.__class__.__name__=="CheckConstraint"}
+                expected={x.name:x for x in t.foreign_key_constraints}
+                for fk in ins.get_foreign_keys(t.name):
+                    constraint=expected[fk["name"]]
+                    assert fk["constrained_columns"]==[e.parent.name for e in constraint.elements]
+                    assert fk["referred_table"]==constraint.elements[0].target_fullname.split(".")[0]
+                    assert fk["referred_columns"]==[e.target_fullname.split(".")[-1] for e in constraint.elements]
+                    assert fk["options"]["ondelete"]=="RESTRICT"
+                assert {x["name"]:tuple(x["column_names"]) for x in ins.get_unique_constraints(t.name)}=={x.name:tuple(x.columns.keys()) for x in t.constraints if isinstance(x,UniqueConstraint)}
+                indexes={x["name"]:x for x in ins.get_indexes(t.name) if not x.get("duplicates_constraint")}
+                assert {n:(tuple(x["column_names"]),x["unique"]) for n,x in indexes.items()}=={x.name:(tuple(x.columns.keys()),x.unique) for x in t.indexes}
+                assert ins.get_pk_constraint(t.name)["constrained_columns"]==list(t.primary_key.columns.keys())
+        await c.run_sync(parity)
+        assert (await c.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()=="0049"
+
+@pytest.mark.asyncio
+async def test_ops49_capture_and_multileg(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        session=uuid4()
+        o=await identity(c,s)
+        inst=await instrument(c)
+        cap=await capture(c,s,session)
+        st=await state(c,s,session,cap,o,expected_leg_count=2)
+        await leg(c,s,session,st,o,inst)
+        await rejected(c,"UPDATE brokerage_order_observations SET sealed=true WHERE id=:i",dict(i=st))
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await leg(c,s,session,st,o,inst,index=1,ratio=0)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await leg(c,s,session,st,o,inst,index=0)
+        await leg(c,s,session,st,o,inst,index=1)
+        await seal(c,st)
+        await seal(c,cap)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await leg(c,s,session,st,o,inst,index=2)
+        await run(c,s,session,cap)
+        for flag in ("history_verified","full_orders_verified","balances_verified","execution_authorized","orders_match"):
+            with pytest.raises(DBAPIError):
+                async with c.begin_nested():
+                    await run(c,s,session,cap,**{flag:True})
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await run(c,s,session,cap,diagnostic_status="CLEAN")
+
+@pytest.mark.asyncio
+async def test_ops49_concurrent_permanent_identity(ledger):
+    engine,s=ledger
+    ready=asyncio.Event()
+    n=0
+    async def contender():
+        nonlocal n
+        try:
+            async with engine.begin() as c:
+                n+=1
+                if n==2: ready.set()
+                await asyncio.wait_for(ready.wait(),5)
+                await identity(c,s)
+            return True
+        except DBAPIError as exc:
+            assert getattr(exc.orig,"sqlstate",None)=="23505"
+            return False
+    assert sorted(await asyncio.wait_for(asyncio.gather(contender(),contender()),15))==[False,True]
+
+@pytest.mark.asyncio
+async def test_ops49_unsealed_commit_and_concurrent_late_state(ledger):
+    engine,s=ledger
+    session=uuid4()
+    with pytest.raises(DBAPIError):
+        async with engine.begin() as c:
+            await capture(c,s,session,0)
+    async with engine.begin() as c:
+        o=await identity(c,s)
+        cap=await capture(c,s,session,0)
+        async with engine.begin() as rival:
+            with pytest.raises(DBAPIError):
+                async with rival.begin_nested():
+                    await state(rival,s,session,cap,o)
+        await seal(c,cap)
+    async with engine.begin() as c:
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await state(c,s,session,cap,o)
+        assert (await c.execute(text("SELECT count(*) FROM brokerage_order_observations"))).scalar_one()==1
+
+@pytest.mark.asyncio
+async def test_ops49_parent_graph_and_session_aliases(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        session=uuid4()
+        a=await identity(c,s,1)
+        b=await identity(c,s,2)
+        inst=await instrument(c)
+        cap=await capture(c,s,session,2)
+        st=await state(c,s,session,cap,a,relationship_state="RESOLVED",parent_order_identity_id=b)
+        await leg(c,s,session,st,a,inst)
+        await seal(c,st)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await state(c,s,session,cap,b)
+        st2=await state(c,s,session,cap,b,broker_session_order_id=8,relationship_state="RESOLVED",parent_order_identity_id=a)
+        await leg(c,s,session,st2,b,inst)
+        await seal(c,st2)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await seal(c,cap)
+        # Roll back the impossible capture rather than commit unsealed evidence.
+        await c.rollback()
+    async with engine.begin() as c:
+        a=await identity(c,s,1)
+        inst=await instrument(c)
+        for session in (uuid4(),uuid4()):
+            cap=await capture(c,s,session)
+            st=await state(c,s,session,cap,a)
+            await leg(c,s,session,st,a,inst)
+            await seal(c,st)
+            await seal(c,cap)
+
+@pytest.mark.asyncio
+async def test_ops49_scope_and_financial_link(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        session=uuid4()
+        o=await identity(c,s)
+        inst=await instrument(c)
+        cap=await capture(c,s,session)
+        st=await state(c,s,session,cap,o,expected_claim_count=1)
+        await leg(c,s,session,st,o,inst)
+        org=uuid4()
+        await c.execute(text("INSERT INTO organizations (id,name,kind) VALUES (:o,'fixture2','team')"),dict(o=org))
+        a=await account(c,org,b"x"*32)
+        src=await source(c,org,a)
+        b=await batch(c,org,a,src)
+        foreign=dict(o=org,a=a,b=b)
+        bad=await event(c,foreign)
+        await movement(c,foreign,bad)
+        await seal48(c,"brokerage_account_events",bad)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await observation(c,s,"EXECUTION_LINK_CLAIM",session,parent_observation_id=st,order_identity_id=o,linked_financial_event_id=bad,sealed=True)
+        good=await event(c,s)
+        await movement(c,s,good)
+        await seal48(c,"brokerage_account_events",good)
+        await observation(c,s,"EXECUTION_LINK_CLAIM",session,parent_observation_id=st,order_identity_id=o,linked_financial_event_id=good,sealed=True)
+        await seal(c,st)
+        await seal(c,cap)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await run(c,foreign,session,cap)
+        assert (await c.execute(text("SELECT count(*) FROM brokerage_event_movements"))).scalar_one()==2
+
+@pytest.mark.asyncio
+async def test_ops49_immutable_shadow_and_downgrade(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        session=uuid4()
+        o=await identity(c,s)
+        cap=await capture(c,s,session,0)
+        await seal(c,cap)
+        await run(c,s,session,cap)
+        for table in model.TABLES:
+            for sql in (f"UPDATE {table.name} SET id=id",f"DELETE FROM {table.name}",f"TRUNCATE {table.name} CASCADE"):
+                with pytest.raises(DBAPIError) as err:
+                    async with c.begin_nested():
+                        await c.execute(text(sql))
+                assert getattr(err.value.orig,"sqlstate",None)=="55000"
+        await c.execute(text("CREATE TEMP TABLE brokerage_order_observations AS SELECT * FROM public.brokerage_order_observations"))
+        await c.execute(text("UPDATE pg_temp.brokerage_order_observations SET sealed=false"))
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await c.execute(text("""INSERT INTO public.brokerage_order_observations
+                  (id,organization_id,brokerage_account_id,evidence_batch_id,order_identity_id,parent_observation_id,record_kind,session_generation_id,broker_status,order_type,side,time_in_force,relationship_state,origin_classification,expected_leg_count,expected_claim_count,observed_at,recorded_at,source_row_sha256,normalized_sha256,schema_version)
+                  VALUES (:i,:o,:a,:b,:ord,:cap,'ORDER_STATE',:ses,'Submitted','LMT','BUY','DAY','NONE','UNATTRIBUTED',1,0,'2026-01-01 00:00:00+00',now(),:d,:d,1)"""),dict(s,i=uuid4(),ord=o,cap=cap,ses=session,d=b"z"*32))
+        await c.execute(text("DROP TABLE pg_temp.brokerage_order_observations"))
+        with pytest.raises(DBAPIError) as err:
+            async with c.begin_nested():
+                await c.run_sync(chain,"0048",True)
+        assert "refuse populated order evidence downgrade" in str(err.value)
+
+@pytest.mark.asyncio
+async def test_ops49_numeric_and_unknown(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        session=uuid4()
+        o=await identity(c,s)
+        cap=await capture(c,s,session)
+        for value in ("NaN","Infinity","-Infinity","0.0000000000001","1000000000000000000000000"):
+            with pytest.raises(DBAPIError):
+                async with c.begin_nested():
+                    await state(c,s,session,cap,o,total_quantity=None,filled_quantity=None,remaining_quantity=None,limit_price=__import__("decimal").Decimal(value))
+        inst=await instrument(c)
+        st=await state(c,s,session,cap,o,total_quantity=None,filled_quantity=None,remaining_quantity=None)
+        await leg(c,s,session,st,o,inst)
+        await seal(c,st)
+        await seal(c,cap)
+        await run(c,s,session,cap)
