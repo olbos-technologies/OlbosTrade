@@ -1,6 +1,7 @@
 """Disposable PostgreSQL order evidence acceptance, no broker or application DB."""
 import asyncio
 import os
+from datetime import datetime, timezone
 from uuid import uuid4
 import pytest
 import pytest_asyncio
@@ -72,7 +73,7 @@ async def identity(c,s,perm=1):
 async def observation(c,s,kind,session,**kw):
     i=uuid4()
     values=dict(id=i,organization_id=s["o"],brokerage_account_id=s["a"],evidence_batch_id=s["b"],
-                record_kind=kind,session_generation_id=session,observed_at="2026-01-01 00:00:00+00",
+                record_kind=kind,session_generation_id=session,observed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
                 source_row_sha256=i.bytes*2,normalized_sha256=i.bytes*2,schema_version=1,**kw)
     # Only fixture-owned column names are used.
     columns=", ".join(values)+", recorded_at"
@@ -196,7 +197,7 @@ async def test_ops49_concurrent_permanent_identity(ledger):
 async def test_ops49_unsealed_commit_and_concurrent_late_state(ledger):
     engine,s=ledger
     session=uuid4()
-    with pytest.raises(DBAPIError):
+    with pytest.raises(DBAPIError, match="unsealed observation at commit"):
         async with engine.begin() as c:
             await capture(c,s,session,0)
     async with engine.begin() as c:
