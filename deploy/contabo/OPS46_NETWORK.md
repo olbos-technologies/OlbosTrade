@@ -37,3 +37,14 @@ packet lab are not Docker inventory evidence. Actual VM reboot remains a release
 blocker. No production configuration changed.
 
 CI at aae4c89 passed 19 unit tests, rendered packet controls and actual MAC drift rejection but failed the restored authorized TCP probe. Re-pin synthetic bridge FDB and neighbor records before recovery probe; approved policy unchanged. Added mandatory independent parent/child termination experiment and boot-order design. Real systemd integration and VM reboot remain unverified.
+
+CI at 1d8e105 passed 19 units, rendered packet enforcement, MAC restoration,
+firewall tamper callback and actual synthetic SIGTERM/SIGKILL containment.
+Private dockerd/containerd booted but direct UDP baseline timed out. Move the
+synthetic upstream from a routed loopback address to the explicit egress bridge
+gateway, retain both direct and embedded UDP/TCP capture gates, and print routes.
+The reachability diagnosis is a hypothesis until CI passes. New mandatory real
+systemd transient-unit test checks failed prerequisite and guard death dependency
+containment on the disposable hosted runner. It installs no persistent service
+and uses synthetic processes only; actual boot/reboot and production integration
+remain blocked.

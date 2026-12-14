@@ -35,8 +35,8 @@ def require_isolation():
 def main():
     require_isolation()
     run("ip","link","set","lo","up")
-    # Synthetic upstream is local to the outer namespace. No path to Internet.
-    run("ip","addr","add","192.0.2.53/32","dev","lo")
+    # Synthetic DNS is on the explicitly configured local bridge gateway.
+    # No external network or default route exists in the outer namespace.
     with tempfile.TemporaryDirectory(prefix="ops46-") as tmp:
         p=pathlib.Path(tmp)
         sysfs=p/"sysfs"
@@ -46,7 +46,7 @@ def main():
         log.touch()
         daemonlog=(p/"daemon.log").open("w+")
         config=p/"daemon.json"
-        config.write_text(json.dumps({"dns":["192.0.2.53"],"ipv6":False,"live-restore":False}))
+        config.write_text(json.dumps({"dns":["10.46.1.1"],"ipv6":False,"live-restore":False}))
         env={k:v for k,v in os.environ.items() if k not in ("DOCKER_HOST","DOCKER_CONTEXT","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH")}
         def docker(*args, **kw):
             return run("docker","--host","unix://"+str(sock),*args,env=env,**kw)
@@ -99,13 +99,13 @@ def main():
         policy="""table inet ops46_lab {
  chain output_guard {
   type filter hook output priority -300; policy accept;
-  ip daddr 192.0.2.53 udp dport 53 counter drop
-  ip daddr 192.0.2.53 tcp dport 53 counter drop
+  ip daddr 10.46.1.1 udp dport 53 counter drop
+  ip daddr 10.46.1.1 tcp dport 53 counter drop
  }
  chain input_guard {
   type filter hook input priority -300; policy accept;
-  ip daddr 192.0.2.53 udp dport 53 counter drop
-  ip daddr 192.0.2.53 tcp dport 53 counter drop
+  ip daddr 10.46.1.1 udp dport 53 counter drop
+  ip daddr 10.46.1.1 tcp dport 53 counter drop
  }
  chain forward_guard {
   type filter hook forward priority -300; policy accept;
@@ -127,9 +127,6 @@ def main():
                 raise RuntimeError("runner cgroup mount is not visible")
             if set(os.listdir("/sys/class/net"))!={"lo"}:
                 raise RuntimeError("sysfs interface view is not isolated")
-            sink=subprocess.Popen([sys.executable,"-u","-c",SERVER,str(log)],stdout=subprocess.PIPE,text=True)
-            if not select.select([sink.stdout],[],[],5)[0] or sink.stdout.readline().strip()!="ready":
-                raise RuntimeError("synthetic upstream not ready")
             start()
             root=p/"image";root.mkdir()
             shutil.copyfile(shutil.which("busybox"),root/"busybox")
@@ -137,15 +134,29 @@ def main():
             # Import a local tar; no registry or buildkit network.
             run("tar","-C",str(root),"-cf",str(p/"image.tar"),"busybox")
             docker("import",str(p/"image.tar"),"ops46-local:lab")
-            docker("network","create","--subnet","10.46.1.0/24","ops46-egress")
-            docker("network","create","--internal","--subnet","10.46.2.0/24","ops46-private")
-            docker("run","-d","--name","probe","--network","ops46-egress","--dns","192.0.2.53","--restart","no","ops46-local:lab","/busybox","sleep","600")
-            docker("network","connect","ops46-private","probe")
+            docker("network","create","--subnet","10.46.1.0/24","--gateway","10.46.1.1","-o","com.docker.network.bridge.name=ops46eg0","ops46-egress")
+            assert "10.46.1.1/24" in output("ip","-4","addr","show","dev","ops46eg0")
+            sink=subprocess.Popen([sys.executable,"-u","-c",SERVER,str(log)],stdout=subprocess.PIPE,text=True)
+            if not select.select([sink.stdout],[],[],5)[0] or sink.stdout.readline().strip()!="ready":
+                raise RuntimeError("synthetic upstream not ready")
             for proto in ("UDP","TCP"):
-                query("probe","192.0.2.53",proto,True)
+                run(sys.executable,"-c",QUERY,"10.46.1.1","host-baseline-"+proto.lower()+".invalid",proto)
+            docker("network","create","--internal","--subnet","10.46.2.0/24","ops46-private")
+            docker("run","-d","--name","probe","--network","ops46-egress","--dns","10.46.1.1","--restart","no","ops46-local:lab","/busybox","sleep","600")
+            docker("network","connect","ops46-private","probe")
+            pid=dout("inspect","-f","{{.State.Pid}}","probe")
+            print("Probe route:",output("nsenter","-t",pid,"-n","ip","-4","route","get","10.46.1.1"),flush=True)
+            print("Outer routes:",output("ip","-4","route","show"),flush=True)
+            if output("ip","-4","route","show","default") or output("ip","-6","route","show","default"):
+                raise RuntimeError("unexpected external route after Docker startup")
+            before_direct=log.read_text().splitlines()
+            for proto in ("UDP","TCP"):
+                query("probe","10.46.1.1",proto,True)
+            assert {line.split()[0] for line in log.read_text().splitlines()[len(before_direct):]}=={"UDP","TCP"}
+            print("PASS direct container UDP/TCP capture",flush=True)
             for proto in ("UDP","TCP"):
                 # Direct host query makes capture independent of Docker forwarding.
-                run(sys.executable,"-c",QUERY,"192.0.2.53","control-"+proto.lower()+".invalid",proto)
+                run(sys.executable,"-c",QUERY,"10.46.1.1","control-"+proto.lower()+".invalid",proto)
             lines=log.read_text().splitlines()
             assert {line.split()[0] for line in lines}=={"UDP","TCP"}
             # Require actual embedded forwarding in permissive baseline, not
@@ -160,7 +171,7 @@ def main():
             def blocked():
                 before=log.read_text()
                 for proto in ("UDP","TCP"):
-                    query("probe","192.0.2.53",proto,False)
+                    query("probe","10.46.1.1",proto,False)
                 for proto in ("UDP","TCP"):
                     query("probe","127.0.0.11",proto,False)
                 time.sleep(.3)
