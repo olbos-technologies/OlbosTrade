@@ -75,7 +75,8 @@ Separate Raw Compose resource; manual deploy only, no previews or domain.
 Create a dedicated external internal bridge named
 olbostrade_contabo_broker_private only after verifying no collision.
 Create olbostrade_contabo_ibkr_settings only after verifying ownership.
-Gateway alone joins a separate egress bridge. No published ports. Verify
+Gateway alone joins a separate external egress bridge. See IBKR_EGRESS.md
+for OPS-4.2 offline renderer, topology contract, installation and rollback. No published ports. Verify
 actual network Internal flag, membership and host firewall rules; a normal
 bridge alone does NOT restrict egress to IBKR. Before activation implement
 and test an approved destination/port egress policy using authoritative

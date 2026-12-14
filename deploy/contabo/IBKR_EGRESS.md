@@ -1,0 +1,109 @@
+# OPS-4.2 — gateway egress candidate (offline only)
+
+Do not execute on either server under this PR. Startup remains unconditionally
+locked. No real credentials, login, deployment or broker traffic.
+
+## Authority and scope
+
+IBKR [Host and Ports](https://www.interactivebrokers.com/support/faq/content/host-ports-documentation-1179651256)
+and [connectivity FAQ](https://www.interactivebrokers.com/support/faq/content/check-solve-connectivity-issues-affecting-104945705)
+document remote TCP 4000 (market data), 4001 (login/order traffic), and
+additional HTTPS 443 services. [Gateway proxy FAQ](https://www.interactivebrokers.com/support/faq/content/tws-ib-gateway-their-interaction-1179651677)
+also describes web traffic. Local relay 4004 is NOT an internet destination.
+Americas primary and backup hostnames are candidates only; confirm actual
+paper-account region and exact version requirements with IBKR. HTTPS,
+cloud settings, updates and other regions are intentionally denied until
+reviewed. This limited allowlist is not a claim of complete connectivity.
+Do not permit generic HTTPS, arbitrary DNS, or an entire provider CIDR.
+
+Docker references:
+https://docs.docker.com/engine/network/packet-filtering-firewalls/
+https://docs.docker.com/engine/network/firewall-nftables/
+https://docs.docker.com/engine/network/ (embedded DNS behavior).
+
+## Design
+
+Use two dedicated external IPv4 bridge networks with stable Linux interface
+names olbosibkr0 (internal broker) and olbosibkr1 (egress). Disable IPv6
+on both and in gateway namespace, drop NET_ADMIN/NET_RAW, no new privileges.
+No published ports or shared Coolify bridge. Disable inter-container
+communication on both during gateway-only phase; future backend connection
+requires explicit narrowly scoped rules and separate review.
+The offline Python renderer validates empty bridge metadata and produces
+an independent nftables inet table. It has no host mutation or DNS calls.
+Default destination file is an empty JSON array (no remote traffic).
+Allow only explicit global IPv4 addresses for the documented Americas hosts
+on TCP 4000/4001 and established replies, drop other traffic to/from both
+bridges, including IPv6, and block host input/output on those interfaces.
+No global chain policy changes, Docker chain edits or flushes. Accept in
+this table does not override subsequent Docker or host drops.
+The renderer does not prove topology completeness, address ownership, DNS
+authenticity, bridge L2 isolation, absence of host-side proxies, or runtime
+enforcement. DNS override 127.0.0.1 must be tested against actual Docker
+embedded resolver behavior; it is NOT proof of DNS blocking. For future
+activation use a verified non-forwarding resolver or reviewed static host
+mappings (with TTL/rotation procedure); test arbitrary DNS including
+127.0.0.11 and host-mediated resolution. No general DNS allow rule.
+A dedicated bridge is not sufficient on its own. Same-bridge frames may
+bypass inet hooks; enforce bridge isolation and test L2 paths. Check
+IPv4/IPv6, NAT, host routes and actual network membership. Host root and
+Docker administrators are trusted. No activation until independent review.
+
+## Future installation procedure (separate authorization only)
+
+1. On disposable Linux VM first, record Docker firewall backend, nft version,
+   existing rules, interfaces/routes, network inventory, kernel bridge
+   behavior and firewall manager reload semantics. On Contabo later take
+   restricted backups, keep out-of-band console and a second SSH session.
+   Do not change Docker daemon settings, global policies or shared networks.
+2. Verify both names and bridge names unused and choose two unused IPv4
+   subnets from full host inventory (no hardcoded subnet). With gateway
+   stopped, create dedicated networks via docker network create --driver
+   bridge --ipv6=false --internal (broker only), --subnet <reviewed subnet>,
+   --opt com.docker.network.bridge.name=<fixed name>,
+   --opt com.docker.network.bridge.enable_icc=false <network name>.
+   Egress network omits --internal. Verify bridge devices and no other
+   endpoints. Save only docker network inspect output for these two names
+   in a private file; manually verify no overlapping host routes/subnets.
+3. Start with empty destinations JSON. Later review each hostname and
+   exact current A record independently against official documentation;
+   record reviewer, date, TTL and account region outside the renderer.
+   JSON records have hostname and ipv4 keys. No auto refresh or widening.
+   Generate candidate locally:
+   python deploy/contabo/ibkr_egress.py --networks networks.json
+   --destinations destinations.json > candidate.nft
+   (one shell line). Review the entire file.
+4. Verify table inet olbos_ibkr_guard does NOT already exist. If it exists,
+   stop and review ownership; never overwrite blindly. Check syntax with
+   nft -c -f candidate.nft, then apply with nft -f candidate.nft ONLY
+   after explicit approval. Inspect nft list table inet olbos_ibkr_guard.
+   No flush ruleset, no changes to Docker tables. Check counters. Rules
+   are scoped to the two dedicated interface names; prove unrelated apps
+   and SSH unaffected. Do not rely on a successful syntax check.
+5. Test with disposable network probes, no vendor startup, no credentials,
+   synthetic destinations in an isolated lab. Verify denied direct IPv4,
+   IPv6, DNS (UDP/TCP and embedded resolver), host services, other app
+   networks, unsolicited inbound, same-bridge access and unexpected
+   attachments. Verify only reviewed IP/port tuples and replies pass;
+   confirm counters, no external published ports, and unaffected apps.
+   On Contabo do not probe IBKR without separate approval. Document
+   restart/reload persistence and revalidation; no automatic install
+   service in this PR. Keep gateway locked if policy absent or uncertain.
+6. Rollback only after stopping/removing disposable endpoints and verifying
+   no gateway running. Delete ONLY the owned table with
+   nft delete table inet olbos_ibkr_guard. Verify other firewall rules
+   and services unchanged. Remove dedicated empty networks only if
+   authorized; preserve database/model/gateway volumes. Never restore a
+   global ruleset over concurrent Docker changes. For policy updates,
+   design and review an atomic table replacement separately; do not
+   remove the guard while gateway runs.
+
+## Remaining release gates
+
+Actual nft syntax/runtime verification, Docker DNS and bridge isolation,
+membership drift and firewall reload handling, exact paper-account
+destination list (including any necessary HTTPS), verified host secret
+ownership, resource limits, independent security review, backend attachment
+with no general internet route and application-level read-only checks.
+The unconditional startup lock stays until a separate activation PR and
+explicit operator approval. OPS-3 staging and production unchanged.

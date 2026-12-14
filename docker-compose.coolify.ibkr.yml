@@ -5,6 +5,14 @@ services:
     profiles: [paper-handover]
     image: ghcr.io/gnzsnz/ib-gateway@sha256:827d7a5b8454ec19cff2abe0ae6983f15bde4a11c5d5dff4cd74d67ace85a3f2
     restart: "no"
+    cap_drop: [NET_ADMIN, NET_RAW]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    # Do not use Docker embedded DNS for external lookups. Test this override
+    # on the installed Engine; host-side DNS mediation remains a release gate.
+    dns: [127.0.0.1]
     environment:
       TWS_USERID: "${OPS4_PAPER_USER:-}"
       TWS_PASSWORD: ""
@@ -69,7 +77,9 @@ networks:
   broker:
     external: true
     name: olbostrade_contabo_broker_private
-  gateway_egress: {}
+  gateway_egress:
+    external: true
+    name: olbostrade_contabo_ibkr_egress
 volumes:
   gateway_settings:
     external: true
