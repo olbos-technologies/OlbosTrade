@@ -184,6 +184,44 @@ class PaperCommissioningClient:
                 self.disconnect()
                 return Diagnostic(False, False, False, reason="reconciliation_unavailable")
 
+    async def diagnose_from_ledger(self, *, connection, authenticated_user_id, expected_organization):
+        """Read-only scoped DB diagnostic; missing order evidence stays unknown.
+
+        No cached accountSummaryAsync: request explicit account summary.
+        The vendor request result is a fresh response, not a broker timestamp.
+        """
+        from app.services.paper_commissioning_evidence import read_scoped_fills, balance_values, order_attributes
+        async with self.__lock:
+            if not self.__connected:
+                return Diagnostic(False, False, False, reason="session_not_established")
+            generation = self.__generation
+            try:
+                async def read():
+                    validate_identity(self.__session, self.__account)
+                    ledger = await read_scoped_fills(connection, authenticated_user_id=authenticated_user_id,
+                        organization_id=expected_organization, account=self.__account)
+                    balances = balance_values(await self.__session.reqAccountSummaryAsync(), self.__account)
+                    validate_identity(self.__session, self.__account)
+                    positions = quantities(await self.__session.reqPositionsAsync(), self.__account)
+                    validate_identity(self.__session, self.__account)
+                    working = order_attributes(await self.__session.reqAllOpenOrdersAsync(), self.__account)
+                    validate_identity(self.__session, self.__account)
+                    if (generation != self.__generation or not self.__connected
+                            or not 0 <= time.monotonic()-ledger.observed_monotonic <= 30):
+                        raise CommissioningRejected("reconciliation_invalidated")
+                    # No durable permanent-ID order mapping or complete fill
+                    # coverage in existing schema. Never claim a clean book.
+                    return Diagnostic(True, positions == ledger.positions, False,
+                                      reason="order_ledger_and_history_unverified",
+                                      balances_available=bool(balances))
+                return await asyncio.wait_for(read(),timeout=10)
+            except asyncio.CancelledError:
+                self.disconnect()
+                raise
+            except Exception:
+                self.disconnect()
+                return Diagnostic(False, False, False, reason="reconciliation_unavailable")
+
     def disconnect(self):
         self.__connected = False
         self.__generation += 1

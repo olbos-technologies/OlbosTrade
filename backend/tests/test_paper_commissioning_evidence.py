@@ -1,0 +1,49 @@
+"""Synthetic tests for read-only scoped evidence; no DB or broker connection."""
+import uuid
+from decimal import Decimal
+from types import SimpleNamespace as N
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock
+from app.broker.paper_commissioning import CommissioningRejected
+from app.services.paper_commissioning_evidence import read_scoped_fills, balance_values, order_attributes
+
+ORG=uuid.UUID(int=1)
+UID=uuid.UUID(int=2)
+
+class EvidenceTests(IsolatedAsyncioTestCase):
+    async def test_scoped_query_and_aggregation(self):
+        rows=[dict(owner_id=ORG,contract_id="7",signed_filled_quantity=2,broker_execution_id="a"),
+              dict(owner_id=ORG,contract_id="7",signed_filled_quantity=-1,broker_execution_id="b")]
+        conn=N(execute=AsyncMock(return_value=Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=rows))))))
+        result=await read_scoped_fills(conn,authenticated_user_id=UID,organization_id=ORG,account="DU123")
+        self.assertEqual(result.positions,{7:Decimal(1)})
+        self.assertIsNone(result.open_orders)
+        self.assertFalse(result.history_verified)
+        statement,params=conn.execute.call_args.args
+        self.assertEqual(params,dict(org=ORG,uid=UID,account="DU123"))
+        for fragment in ("f.organization_id = o.id","f.broker_account_id = :account","m.user_id = :uid","o.personal_for_user_id = :uid"):
+            self.assertIn(fragment,str(statement))
+
+    async def test_no_owner_rejected(self):
+        conn=N(execute=AsyncMock(return_value=Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[]))))))
+        with self.assertRaises(CommissioningRejected):
+            await read_scoped_fills(conn,authenticated_user_id=UID,organization_id=ORG,account="DU123")
+
+    def test_balances(self):
+        rows=[N(account="DU123",tag=t,currency="USD",value="100") for t in ("NetLiquidation","TotalCashValue","BuyingPower")]
+        self.assertEqual(len(balance_values(rows,"DU123")),3)
+        for bad in (rows[:-1],rows+[rows[0]], [N(account="DU999",tag="NetLiquidation",currency="USD",value="1")]):
+            with self.assertRaises(CommissioningRejected):
+                balance_values(bad,"DU123")
+
+    def test_order_attributes_detect_economic_drift(self):
+        order=N(account="DU123",permId=9,action="BUY",orderType="LMT",tif="DAY",parentId=0,
+                ocaGroup="",conditions=[],algoStrategy="",totalQuantity=2,lmtPrice=100,
+                outsideRth=False,transmit=True)
+        row=N(order=order,contract=N(conId=7,secType="STK"),orderStatus=N(filled=0,remaining=2,status="Submitted"))
+        before=order_attributes([row],"DU123")
+        order.lmtPrice=101
+        self.assertNotEqual(before,order_attributes([row],"DU123"))
+        order.parentId=1
+        with self.assertRaises(CommissioningRejected):
+            order_attributes([row],"DU123")

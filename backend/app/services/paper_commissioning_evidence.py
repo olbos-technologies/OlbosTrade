@@ -1,0 +1,123 @@
+"""Read-only diagnostic evidence. No broker connection or database writes.
+
+The existing ledger is option-fill-only and has no authoritative IBKR
+permanent-order-ID mapping. Never turn that absence into an empty book.
+"""
+from dataclasses import dataclass
+from decimal import Decimal
+import re
+import time
+import uuid
+
+from sqlalchemy import text
+from app.broker.paper_commissioning import CommissioningRejected
+
+
+@dataclass(frozen=True)
+class LedgerObservation:
+    account: str
+    organization_id: uuid.UUID
+    positions: dict
+    observed_monotonic: float
+    open_orders: None = None
+    history_verified: bool = False
+
+
+async def read_scoped_fills(connection, *, authenticated_user_id, organization_id, account):
+    """Caller must supply a dedicated read-only DB connection and trusted user.
+
+    One statement checks ownership and reads the scoped rows in one snapshot.
+    No lazy organization creation, ORM autoflush, commit or write.
+    The account is an operator-pinned identifier, not a client request value.
+    This does not establish account ownership at IBKR or complete history.
+    """
+    if (not isinstance(authenticated_user_id, uuid.UUID)
+            or not isinstance(organization_id, uuid.UUID)
+            or not isinstance(account, str) or not re.fullmatch(r"DU[0-9]+", account)):
+        raise CommissioningRejected("scope_invalid")
+    start = time.monotonic()
+    query = text("""
+        SELECT o.id AS owner_id, f.contract_id, f.signed_filled_quantity,
+               f.broker_execution_id
+        FROM organizations o
+        JOIN organization_members m ON m.organization_id = o.id
+        LEFT JOIN broker_execution_fills f
+          ON f.organization_id = o.id AND f.broker = 'ibkr'
+         AND f.broker_account_id = :account
+        WHERE o.id = :org AND o.kind = 'personal'
+          AND o.personal_for_user_id = :uid AND m.user_id = :uid
+          AND m.role = 'owner'
+    """)
+    result = await connection.execute(query, {"org": organization_id,
+                                             "uid": authenticated_user_id, "account": account})
+    rows = result.mappings().all()
+    if not rows or time.monotonic()-start > 30:
+        raise CommissioningRejected("ledger_unavailable")
+    totals, seen = {}, set()
+    for row in rows:
+        if row["owner_id"] != organization_id:
+            raise CommissioningRejected("ledger_scope_invalid")
+        cid, qty, eid = row["contract_id"], row["signed_filled_quantity"], row["broker_execution_id"]
+        if cid is None and qty is None and eid is None:
+            if len(rows) != 1:
+                raise CommissioningRejected("ledger_invalid")
+            continue
+        if (not isinstance(cid,str) or not re.fullmatch(r"[0-9]+",cid)
+                or int(cid)<=0 or type(qty) is not int or qty==0
+                or not isinstance(eid,str) or not eid or eid in seen):
+            raise CommissioningRejected("ledger_invalid")
+        seen.add(eid)
+        key=int(cid)
+        totals[key]=totals.get(key,Decimal(0))+Decimal(qty)
+    return LedgerObservation(account,organization_id,{k:v for k,v in totals.items() if v},start)
+
+
+def balance_values(rows, account):
+    """Require exactly one USD value per required tag; no zero fallback."""
+    required={"NetLiquidation","TotalCashValue","BuyingPower"}
+    result={}
+    for row in rows:
+        if row.account != account:
+            raise CommissioningRejected("balance_account_mismatch")
+        if row.tag not in required:
+            continue
+        if row.currency != "USD" or row.tag in result:
+            raise CommissioningRejected("balance_currency_or_duplicate")
+        value=Decimal(str(row.value))
+        if not value.is_finite():
+            raise CommissioningRejected("balance_invalid")
+        result[row.tag]=value
+    if set(result)!=required:
+        raise CommissioningRejected("balance_unavailable")
+    return result
+
+
+def order_attributes(rows, account):
+    """Compare supported plain single-leg orders; reject complex/unknown types.
+
+    Permanent ID alone is insufficient. This is a diagnostic subset, not
+    comprehensive comparison of every IBKR order feature.
+    """
+    result={}
+    for trade in rows:
+        o,c,s=trade.order,trade.contract,trade.orderStatus
+        if o.account!=account or type(o.permId) is not int or o.permId<=0 or o.permId in result:
+            raise CommissioningRejected("order_identity_invalid")
+        if (type(c.conId) is not int or c.conId<=0 or c.secType not in ("STK","OPT")
+                or o.action not in ("BUY","SELL") or o.orderType not in ("MKT","LMT","STP","STP LMT")
+                or o.tif not in ("DAY","GTC") or o.parentId or o.ocaGroup
+                or o.conditions or o.algoStrategy):
+            raise CommissioningRejected("unsupported_order_attributes")
+        total,filled,remaining=(Decimal(str(v)) for v in (o.totalQuantity,s.filled,s.remaining))
+        if (not all(v.is_finite() for v in (total,filled,remaining))
+                or total<=0 or min(filled,remaining)<0 or filled+remaining!=total):
+            raise CommissioningRejected("order_quantity_invalid")
+        limit=Decimal(str(o.lmtPrice)) if o.orderType in ("LMT","STP LMT") else None
+        stop=Decimal(str(o.auxPrice)) if o.orderType in ("STP","STP LMT") else None
+        if any(v is not None and (not v.is_finite() or v<=0 or v>=Decimal("1e100")) for v in (limit,stop)):
+            raise CommissioningRejected("order_price_invalid")
+        if s.status not in ("Submitted","PreSubmitted","PendingSubmit","PendingCancel","ApiPending"):
+            raise CommissioningRejected("order_status_invalid")
+        result[o.permId]=(c.conId,c.secType,o.action,o.orderType,o.tif,total,filled,remaining,limit,stop,s.status,
+                          bool(o.outsideRth),bool(o.transmit))
+    return result
