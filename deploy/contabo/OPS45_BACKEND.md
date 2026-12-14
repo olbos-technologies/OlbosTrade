@@ -1,0 +1,53 @@
+# OPS-4.5 — locked backend commissioning candidate
+
+Base 2a805e98768de907d77c49c9777310f86d0d29dd. No deployment or gateway
+activation. Existing staging, production and gateway Compose unchanged.
+
+## Audit
+- broker_factory wraps execution-disabled clients in ReadOnlyBroker, which
+  explicitly permits cancellation and delegates unlisted attributes. It is
+  not a no-mutation boundary for commissioning.
+- IBKRClient.connect uses connectAsync without readonly=True or exact account
+  verification. Existing production behavior must not be changed silently.
+- IBKRClient get_positions reads cached portfolio and filters asset classes;
+  get_open_orders may expose cached data. Neither proves fresh complete
+  holdings. Existing paper reconciliation explicitly denies history coverage.
+- The application scheduler and global singleton have DB mutation paths.
+  Do not start FastAPI on copied production data for this diagnostic phase.
+
+## Candidate
+Separate PaperCommissioningClient accepts an injected session; fixed private
+endpoint and read-only handshake; validates exactly one expected DU account
+before accepting a connection and before/after fresh position/order reads.
+No raw session forwarding, cancellation, order placement, ledger writes or
+history coverage claim. Unknown evidence is unavailable, never flat. DU
+identity and readonly handshake alone do not prove vendor read-only enforcement.
+Position comparison uses signed contract quantities, order comparison uses
+permanent IDs only, not full order attributes. Account balances, tenant
+ledger scope, freshness of ledger evidence, contract coverage and protective
+order details require additional reviewed integration; no authority to trade.
+
+## Private network design
+Keep DB and frontend on OPS-3 isolated bridge only. Future diagnostic
+container joins ONLY a dedicated internal broker bridge, no default routes,
+no published ports, no Docker socket or host network. No full app scheduler.
+Use pinned endpoint IP/MAC and actual veth identity; narrowly allow TCP
+4004 backend -> gateway, established replies only, necessary scoped ARP,
+deny IPv6 and every other path. No general backend internet. Existing OPS-4
+bridge table intentionally blocks all same-bridge forwarding; do not append
+an allow rule that is overridden or remove the blanket guard. The supplied
+offline contract builder is a design artifact, not installed firewall.
+Future activation requires atomic scoped ruleset replacement and packet
+tests, runtime guard membership update, no DNS leakage, actual reboot
+persistence and independent review. Do not attach real backend or gateway.
+
+## Testing and release gate
+Synthetic adapter tests use injected mocks only, no credentials or real
+broker. Existing OPS-4 network tests remain mandatory. No new runnable
+Compose profile or production factory selection in this PR: this is a
+locked diagnostic adapter candidate, not an operational integration.
+Before activation design a separate launcher with no DB writes or global
+scheduler, verify scoped ledger read path, account summary freshness,
+session generation/reconnect, full order comparison and independent
+network enforcement. Preserve all existing risk-reducing exit semantics
+on Hetzner. No merge or deployment authorized by this milestone.
