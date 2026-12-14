@@ -112,14 +112,15 @@ class ScopedEvidence:
     account: str
     organization_id: uuid.UUID
     observed_monotonic: float
-    positions: Mapping[int, Decimal]
-    open_orders: frozenset[int]
+    positions: Mapping[int, Decimal] | None
+    open_orders: frozenset[int] | None
 
     def __post_init__(self):
-        if not isinstance(self.positions, Mapping) or not isinstance(self.open_orders, (set, frozenset)):
-            raise CommissioningRejected("ledger_shape_invalid")
-        object.__setattr__(self, "positions", MappingProxyType(dict(self.positions)))
-        object.__setattr__(self, "open_orders", frozenset(self.open_orders))
+        # Preserve unknown/malformed shape as unavailable, never as empty.
+        positions = self.positions
+        orders = self.open_orders
+        object.__setattr__(self, "positions", MappingProxyType(dict(positions)) if isinstance(positions, Mapping) else None)
+        object.__setattr__(self, "open_orders", frozenset(orders) if isinstance(orders, (set, frozenset)) else None)
 
 
 def validate_age(observed, now):
@@ -280,8 +281,11 @@ class PaperCommissioningClient:
                     # coverage in existing schema. Never claim a clean book.
                     return Diagnostic(True, positions == ledger.positions, False,
                                       reason="order_ledger_and_history_unverified",
-                                      balances_available=bool(balances))
-                return await asyncio.wait_for(read(),timeout=10)
+                                      balances_available=bool(balances)), ledger
+                result, ledger = await asyncio.wait_for(read(),timeout=10)
+                self.__checkpoint(generation)
+                validate_age(ledger.observed_monotonic, _monotonic())
+                return result
             except asyncio.CancelledError:
                 self.__retire_after_failure()
                 raise

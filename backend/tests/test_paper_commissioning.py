@@ -253,3 +253,21 @@ class CommissioningTests(IsolatedAsyncioTestCase):
             result=await c.diagnose(evidence=ev,expected_organization=ORG)
         self.assertFalse(result.available)
         s.reqAllOpenOrdersAsync.assert_not_awaited()
+
+    async def test_missing_orders_not_empty_and_no_broker_reads(self):
+        s=session()
+        c=client(s)
+        await c.connect()
+        result=await diagnose(c,{},None)
+        self.assertFalse(result.available or result.positions_match or result.open_orders_match)
+        s.reqPositionsAsync.assert_not_awaited()
+        s.reqAllOpenOrdersAsync.assert_not_awaited()
+
+    async def test_no_connected_event_rejected(self):
+        s=session()
+        async def no_event(**kwargs):
+            s.isConnected.return_value=True
+        s.connectAsync.side_effect=no_event
+        with self.assertRaises(CommissioningRejected):
+            await client(s).connect()
+        s.disconnect.assert_called_once()

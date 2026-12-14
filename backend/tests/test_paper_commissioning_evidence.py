@@ -144,3 +144,35 @@ class EvidenceTests(IsolatedAsyncioTestCase):
         self.assertEqual(obs.positions,{7:Decimal(2)})
         with self.assertRaises(TypeError):
             obs.positions[7]=Decimal(3)
+
+    async def test_summary_requires_matching_end_callback(self):
+        from ib_insync import IB
+        from app.services.paper_commissioning_evidence import fresh_summary
+        ib=IB()
+        ib.client.getReqId=Mock(return_value=41)
+        ib.client.cancelAccountSummary=Mock()
+        original_end=ib.wrapper.accountSummaryEnd
+        def request(rid,group,tags):
+            for tag in tags.split(","):
+                ib.wrapper.accountSummary(rid,"DU123",tag,"100","USD")
+            ib.wrapper._futures[rid].set_result([])
+        ib.client.reqAccountSummary=Mock(side_effect=request)
+        with self.assertRaisesRegex(CommissioningRejected,"summary_completion_unverified"):
+            await fresh_summary(ib,"DU123")
+        self.assertEqual(ib.wrapper.accountSummaryEnd,original_end)
+
+    async def test_summary_reused_request_id_rejected(self):
+        from ib_insync import IB
+        from app.services.paper_commissioning_evidence import fresh_summary
+        ib=IB()
+        ib.client.getReqId=Mock(return_value=41)
+        ib.client.cancelAccountSummary=Mock()
+        def request(rid,group,tags):
+            for tag in tags.split(","):
+                ib.wrapper.accountSummary(rid,"DU123",tag,"100","USD")
+            ib.wrapper.accountSummaryEnd(rid)
+        ib.client.reqAccountSummary=Mock(side_effect=request)
+        await fresh_summary(ib,"DU123")
+        with self.assertRaisesRegex(CommissioningRejected,"summary_request_id_reused_or_invalid"):
+            await fresh_summary(ib,"DU123")
+        ib.client.reqAccountSummary.assert_called_once()
