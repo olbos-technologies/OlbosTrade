@@ -1,10 +1,12 @@
 """Synthetic only; no network, broker, scheduler or DB."""
 import asyncio
+import time
+import uuid
 from decimal import Decimal
 from types import SimpleNamespace as N
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock
-from app.broker.paper_commissioning import PaperCommissioningClient, CommissioningRejected, reconcile
+from app.broker.paper_commissioning import PaperCommissioningClient, CommissioningRejected, reconcile, ScopedEvidence
 
 
 def session():
@@ -20,6 +22,16 @@ def client(s, **overrides):
                                               execution_enabled=False, auth_enabled=True, **{} ) | overrides)
 
 
+ORG = uuid.UUID(int=1)
+
+def evidence(positions, orders, **overrides):
+    return ScopedEvidence(**(dict(account="DU123", organization_id=ORG,
+        observed_monotonic=time.monotonic(), positions=positions, open_orders=orders) | overrides))
+
+async def diagnose(c, positions, orders):
+    return await c.diagnose(evidence=evidence(positions,orders), expected_organization=ORG)
+
+
 class CommissioningTests(IsolatedAsyncioTestCase):
     async def test_readonly_connect_and_diagnostic(self):
         s = session()
@@ -28,7 +40,7 @@ class CommissioningTests(IsolatedAsyncioTestCase):
         s.connectAsync.assert_awaited_once_with(host="ibkr-gateway", port=4004, clientId=2,
                                                readonly=True, account="DU123", timeout=5,
                                                raiseSyncErrors=True)
-        result = await c.diagnose(ledger_positions={7: Decimal(2)}, ledger_open_orders={9})
+        result = await diagnose(c, {7: Decimal(2)}, {9})
         self.assertTrue(result.available and result.positions_match and result.open_orders_match)
         self.assertFalse(result.history_verified or result.execution_authorized)
         for name in ("ib", "place_order", "place_equity_order", "cancel_all_open_orders",
@@ -57,7 +69,9 @@ class CommissioningTests(IsolatedAsyncioTestCase):
                      [N(account="DU123", contract=N(conId=7), position="NaN")]):
             s = session()
             s.reqPositionsAsync.return_value = rows
-            result = await client(s).diagnose(ledger_positions={}, ledger_open_orders=set())
+            c = client(s)
+            await c.connect()
+            result = await diagnose(c, {}, set())
             self.assertFalse(result.available or result.positions_match or result.execution_authorized)
             s.disconnect.assert_called_once()
 
@@ -70,16 +84,58 @@ class CommissioningTests(IsolatedAsyncioTestCase):
                                  ledger_open_orders=set(), timeout=.01)
         self.assertFalse(result.available)
         s = session()
+        c = client(s)
+        await c.connect()
         s.managedAccounts.side_effect = [["DU123"], ["DU999"]]
-        result = await client(s).diagnose(ledger_positions={}, ledger_open_orders=set())
+        result = await diagnose(c, {}, set())
         self.assertFalse(result.available)
         s.reqAllOpenOrdersAsync.assert_not_awaited()
 
     async def test_disagreement_and_missing_ledger(self):
         s = session()
         c = client(s)
-        result = await c.diagnose(ledger_positions={}, ledger_open_orders=set())
+        await c.connect()
+        result = await diagnose(c, {}, set())
         self.assertTrue(result.available)
         self.assertFalse(result.positions_match or result.open_orders_match or result.execution_authorized)
-        result = await c.diagnose(ledger_positions=None, ledger_open_orders=set())
+        result = await diagnose(c, None, set())
         self.assertFalse(result.available)
+
+    async def test_scope_and_staleness(self):
+        for ev in (evidence({}, set(), account="DU999"),
+                   evidence({}, set(), organization_id=uuid.UUID(int=2)),
+                   evidence({}, set(), observed_monotonic=time.monotonic()-31),
+                   evidence({}, set(), observed_monotonic=time.monotonic()+10)):
+            s = session()
+            c = client(s)
+            await c.connect()
+            result = await c.diagnose(evidence=ev, expected_organization=ORG)
+            self.assertFalse(result.available)
+            s.reqPositionsAsync.assert_not_awaited()
+            s.disconnect.assert_called_once()
+
+    async def test_session_required_and_disconnect(self):
+        s = session()
+        c = client(s)
+        self.assertFalse((await diagnose(c, {}, set())).available)
+        s.reqPositionsAsync.assert_not_awaited()
+        await c.connect()
+        c.disconnect()
+        self.assertFalse((await diagnose(c, {}, set())).available)
+
+    async def test_cancelled_read_disconnects(self):
+        s = session()
+        c = client(s)
+        await c.connect()
+        started = asyncio.Event()
+        async def slow():
+            started.set()
+            await asyncio.sleep(10)
+        s.reqPositionsAsync.side_effect = slow
+        task = asyncio.create_task(diagnose(c, {}, set()))
+        await started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        s.disconnect.assert_called_once()
+        self.assertFalse((await diagnose(c, {}, set())).available)

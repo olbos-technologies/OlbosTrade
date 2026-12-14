@@ -125,6 +125,7 @@ jobs:
           command -v nft
           command -v ip
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_network_lab.py
+          sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_backend_lab.py
       - name: Disposable Docker DNS regression lab
         working-directory: .
         run: |

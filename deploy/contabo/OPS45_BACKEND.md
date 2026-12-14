@@ -51,3 +51,6 @@ scheduler, verify scoped ledger read path, account summary freshness,
 session generation/reconnect, full order comparison and independent
 network enforcement. Preserve all existing risk-reducing exit semantics
 on Hetzner. No merge or deployment authorized by this milestone.
+
+## Second iteration
+ScopedEvidence requires exact account and expected organization UUID, valid nonzero finite Decimal quantities and positive integer order identifiers, with a monotonic observation age no greater than 30 seconds. This is caller-provided evidence, not proof of tenant authorization or DB provenance. The adapter serializes connect/read, requires an established session, invalidates generation on disconnect, rejects stale or changed input during reads, and preserves cancellation propagation. The separate namespace lab tests port 4004 only with a synthetic gateway and an unauthorized peer, using actual bridge conntrack. It is not a replacement for the existing OPS-4 firewall and does not exercise real IBKR protocol. Account balances, full order attributes, trusted scoped ledger acquisition, reconnect detection within vendor session, firewall persistence and production DNS isolation remain gates. No launcher or activation.

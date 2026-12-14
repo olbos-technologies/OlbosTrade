@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+import uuid
 from decimal import Decimal
 from dataclasses import dataclass
 from typing import Any
@@ -34,10 +36,13 @@ class Diagnostic:
     history_verified: bool = False
     execution_authorized: bool = False
     reason: str = "history_not_verified"
+    balances_available: bool = False
+    full_orders_verified: bool = False
 
 
 def quantities(rows, account):
     result = {}
+    seen = set()
     if rows is None:
         raise CommissioningRejected("positions_unavailable")
     for row in rows:
@@ -45,8 +50,9 @@ def quantities(rows, account):
             raise CommissioningRejected("position_account_mismatch")
         key = row.contract.conId
         quantity = Decimal(str(row.position))
-        if not isinstance(key, int) or key <= 0 or not quantity.is_finite() or key in result:
+        if type(key) is not int or key <= 0 or not quantity.is_finite() or key in seen:
             raise CommissioningRejected("position_invalid_or_ambiguous")
+        seen.add(key)
         if quantity:
             result[key] = quantity
     return result
@@ -61,7 +67,7 @@ def orders(rows, account):
         if order.account != account:
             raise CommissioningRejected("order_account_mismatch")
         key = order.permId
-        if not isinstance(key, int) or key <= 0 or key in result:
+        if type(key) is not int or key <= 0 or key in result:
             raise CommissioningRejected("order_identity_invalid")
         result.add(key)
     return result
@@ -92,6 +98,32 @@ async def reconcile(session, *, expected_account, ledger_positions, ledger_open_
         return Diagnostic(False, False, False, reason="reconciliation_unavailable")
 
 
+@dataclass(frozen=True)
+class ScopedEvidence:
+    account: str
+    organization_id: uuid.UUID
+    observed_monotonic: float
+    positions: dict
+    open_orders: set
+
+
+def validate_evidence(evidence, account, organization, now):
+    if not isinstance(evidence, ScopedEvidence) or evidence.account != account:
+        raise CommissioningRejected("ledger_scope_invalid")
+    if not isinstance(organization, uuid.UUID) or evidence.organization_id != organization:
+        raise CommissioningRejected("ledger_scope_invalid")
+    age = now - evidence.observed_monotonic
+    if not 0 <= age <= 30:
+        raise CommissioningRejected("ledger_stale")
+    if not isinstance(evidence.positions, dict) or not isinstance(evidence.open_orders, set):
+        raise CommissioningRejected("ledger_shape_invalid")
+    if any(type(k) is not int or k <= 0 or not isinstance(v, Decimal)
+           or not v.is_finite() or not v for k,v in evidence.positions.items()):
+        raise CommissioningRejected("ledger_position_invalid")
+    if any(type(k) is not int or k <= 0 for k in evidence.open_orders):
+        raise CommissioningRejected("ledger_order_invalid")
+
+
 class PaperCommissioningClient:
     """Explicit read-only adapter for a future dedicated diagnostic launcher.
 
@@ -106,27 +138,56 @@ class PaperCommissioningClient:
             raise CommissioningRejected("paper_account_required")
         self.__session = session
         self.__account = expected_account
+        self.__connected = False
+        self.__lock = asyncio.Lock()
+        self.__generation = 0
 
     async def connect(self):
-        # Private fixed endpoint; no user-supplied destination or client ID.
-        # Only a separately approved launcher may call this method.
-        try:
-            await self.__session.connectAsync(host="ibkr-gateway", port=4004,
-                                              clientId=2, readonly=True,
-                                              account=self.__account, timeout=5,
-                                              raiseSyncErrors=True)
-            validate_identity(self.__session, self.__account)
-        except BaseException:
-            self.__session.disconnect()
-            raise CommissioningRejected("paper_connection_rejected") from None
+        async with self.__lock:
+            if self.__connected:
+                raise CommissioningRejected("already_connected")
+            try:
+                await asyncio.wait_for(self.__session.connectAsync(
+                    host="ibkr-gateway", port=4004, clientId=2,
+                    readonly=True, account=self.__account, timeout=5,
+                    raiseSyncErrors=True), timeout=6)
+                validate_identity(self.__session, self.__account)
+                self.__connected = True
+                self.__generation += 1
+            except asyncio.CancelledError:
+                self.disconnect()
+                raise
+            except Exception:
+                self.disconnect()
+                raise CommissioningRejected("paper_connection_rejected") from None
 
-    async def diagnose(self, *, ledger_positions, ledger_open_orders):
-        result = await reconcile(self.__session, expected_account=self.__account,
-                                 ledger_positions=ledger_positions,
-                                 ledger_open_orders=ledger_open_orders)
-        if not result.available:
-            self.__session.disconnect()
-        return result
+    async def diagnose(self, *, evidence, expected_organization):
+        async with self.__lock:
+            if not self.__connected:
+                return Diagnostic(False, False, False, reason="session_not_established")
+            generation = self.__generation
+            try:
+                validate_evidence(evidence, self.__account, expected_organization, time.monotonic())
+                positions, open_orders = dict(evidence.positions), set(evidence.open_orders)
+                result = await reconcile(self.__session, expected_account=self.__account,
+                                         ledger_positions=positions, ledger_open_orders=open_orders)
+                validate_evidence(evidence, self.__account, expected_organization, time.monotonic())
+                if (generation != self.__generation or not self.__connected
+                        or not result.available or positions != evidence.positions
+                        or open_orders != evidence.open_orders):
+                    raise CommissioningRejected("reconciliation_invalidated")
+                return result
+            except asyncio.CancelledError:
+                self.disconnect()
+                raise
+            except Exception:
+                self.disconnect()
+                return Diagnostic(False, False, False, reason="reconciliation_unavailable")
 
     def disconnect(self):
-        self.__session.disconnect()
+        self.__connected = False
+        self.__generation += 1
+        try:
+            self.__session.disconnect()
+        except Exception:
+            raise CommissioningRejected("disconnect_failed") from None
