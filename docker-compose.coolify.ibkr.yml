@@ -7,8 +7,10 @@ services:
     restart: "no"
     environment:
       TWS_USERID: "${OPS4_PAPER_USER:-}"
-      TWS_PASSWORD: "${OPS4_PAPER_PASSWORD:-}"
+      TWS_PASSWORD: ""
+      TWS_PASSWORD_FILE: /run/secrets/ibkr_password
       TRADING_MODE: paper
+      DUAL_MODE: "no"
       GATEWAY_OR_TWS: gateway
       READ_ONLY_API: "yes"
       TWOFA_TIMEOUT_ACTION: exit
@@ -17,15 +19,38 @@ services:
       ALLOW_BLIND_TRADING: "no"
       TWS_ACCEPT_INCOMING: manual
       VNC_SERVER_PASSWORD: ""
-      CUSTOM_CONFIG: "NO"
+      CUSTOM_CONFIG: "no"
       OPS4_HANDOVER_APPROVED: "${OPS4_HANDOVER_APPROVED:-no}"
-    # Preflight must run before vendor startup. Exact upstream entrypoint
-    # is intentionally not guessed: see inspection and approval runbook.
+    # Validate before the unconditional lock; never invoke vendor startup.
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        echo "OPS-4 gateway candidate locked; reviewed activation adapter required" >&2
+        fail() { echo "OPS-4.1 preflight rejected: $1" >&2; exit 1; }
+        [ "$OPS4_HANDOVER_APPROVED" = yes ] || fail approval
+        [ "$TRADING_MODE" = paper ] || fail trading-mode
+        [ "$DUAL_MODE" = no ] || fail dual-mode
+        [ "$GATEWAY_OR_TWS" = gateway ] || fail gateway-type
+        [ "$CUSTOM_CONFIG" = no ] || fail custom-config
+        [ "$READ_ONLY_API" = yes ] || fail read-only
+        [ "$EXISTING_SESSION_DETECTED_ACTION" = secondary ] || fail session-policy
+        [ "$TWOFA_TIMEOUT_ACTION" = exit ] || fail mfa-timeout
+        [ "$RELOGIN_AFTER_TWOFA_TIMEOUT" = no ] || fail mfa-relogin
+        [ "$ALLOW_BLIND_TRADING" = no ] || fail blind-trading
+        [ -z "$VNC_SERVER_PASSWORD" ] || fail vnc
+        [ -n "$TWS_USERID" ] || fail username
+        [ -z "$TWS_PASSWORD" ] || fail inline-password
+        [ "$TWS_PASSWORD_FILE" = /run/secrets/ibkr_password ] || fail password-path
+        [ -f "$TWS_PASSWORD_FILE" ] && [ ! -L "$TWS_PASSWORD_FILE" ] && [ -r "$TWS_PASSWORD_FILE" ] && [ -s "$TWS_PASSWORD_FILE" ] || fail password-file
+        case "$(stat -c %a "$TWS_PASSWORD_FILE")" in
+          400|600) ;;
+          *) fail password-permissions ;;
+        esac
+        # Verified vendor Cmd: /home/ibgateway/scripts/run.sh
+        # Intentionally NO invocation, even with valid settings and approval.
+        echo "OPS-4.1 preflight passed; unconditional startup lock remains" >&2
         exit 1
+    secrets:
+      - ibkr_password
     volumes:
       - gateway_settings:/home/ibgateway/Jts
     networks:
@@ -49,3 +74,7 @@ volumes:
   gateway_settings:
     external: true
     name: olbostrade_contabo_ibkr_settings
+
+secrets:
+  ibkr_password:
+    file: "${OPS4_PASSWORD_FILE:-./deploy/contabo/ibkr_password.NOT_PROVISIONED}"
