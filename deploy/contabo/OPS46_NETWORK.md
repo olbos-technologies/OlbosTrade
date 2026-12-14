@@ -26,3 +26,12 @@ be denied (not only OUTPUT and FORWARD). Test direct container DNS in addition
 to embedded resolution during each protected phase.
 
 CI at 61d22db failed on embedded UDP baseline; logs exposed shared containerd socket. Candidate now launches a private containerd and mounts namespace-local sysfs. Direct container positive controls are mandatory. The endpoint renderer validates exact immutable container/network/endpoint IDs, interface, MAC and IPv4; tests cover membership and startup prerequisite drift. It is not wired into production. Real boot-service supervision and VM reboot evidence remain outstanding.
+
+Next iteration preserves Copilot's cgroup fix and adds a mandatory actual rendered
+bridge packet experiment, MAC drift, firewall tamper and containment callback
+checks. A root-owned no-follow policy snapshot is digest checked before nft
+syntax check and application in the lab. The supervisor callback contract
+requests containment on failure or exit; it is not yet an installed boot service,
+OS-level watchdog, or proof of termination on SIGKILL. Synthetic IDs in the
+packet lab are not Docker inventory evidence. Actual VM reboot remains a release
+blocker. No production configuration changed.
