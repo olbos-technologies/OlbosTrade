@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ibkr_egress import render
+from ibkr_guard import fingerprint, TABLES
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
@@ -118,6 +119,25 @@ def main():
             run("nft","-f",str(path))
             for case in cases:
                 probe(*case)
+            def hashes():
+                return {family+"/"+table: fingerprint(json.loads(run("nft","-j","list","table",family,table,capture_output=True).stdout)) for family,table in TABLES}
+            baseline = hashes()
+            # Actual kernel rules, not a mocked fingerprint. Tamper only in
+            # the isolated namespace; no production firewall mutation.
+            run("nft","add","rule","inet","olbos_ibkr_guard","forward_guard","counter","drop")
+            assert hashes() != baseline, "tampering not detected"
+            print("PASS actual firewall tamper fingerprint",flush=True)
+            # Atomically replace both owned tables from saved policy. This is
+            # a reload rehearsal, NOT host reboot or daemon persistence.
+            saved = path.read_text()
+            path.write_text("delete table inet olbos_ibkr_guard\ndelete table bridge olbos_ibkr_l2\n"+saved)
+            run("nft","-c","-f",str(path))
+            run("nft","-f",str(path))
+            assert hashes() == baseline, "reload did not restore approved rules"
+            probe("gw","8.8.8.8",4000,True)
+            probe("gw","8.8.8.8",443,False)
+            probe("gw","fd91:2::2",4000,False)
+            print("PASS atomic firewall reload and packet controls",flush=True)
             run("nft","list","table","inet","olbos_ibkr_guard")
             run("nft","list","table","bridge","olbos_ibkr_l2")
             run("nft","delete","table","inet","olbos_ibkr_guard")

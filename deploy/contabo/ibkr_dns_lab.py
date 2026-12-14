@@ -4,6 +4,10 @@
 No gateway, broker credentials, public DNS query, image pull or server access.
 """
 import os
+import json
+import socket
+import sys
+import time
 import shutil
 import subprocess
 import tempfile
@@ -69,6 +73,21 @@ for tcp in (False,True):
             run("docker","restart",names[1])
             pid=run("docker","inspect","-f","{{.State.Pid}}",names[1],capture_output=True).stdout.strip()
             run("sudo","nsenter","-t",pid,"-n","python3","-c",code,names[0])
+            # The real guard kill action is exercised on this disposable
+            # container only. Missing baseline must reject before any startup.
+            from ibkr_guard import verify_once
+            cid = run("docker","inspect","-f","{{.Id}}",names[1],capture_output=True).stdout.strip()
+            try:
+                verify_once(cid, {})
+            except RuntimeError as exc:
+                assert "kill requested" in str(exc)
+            else:
+                raise AssertionError("guard accepted missing baseline")
+            assert run("docker","inspect","-f","{{.State.Running}}",cid,capture_output=True).stdout.strip()=="false"
+            assert run("docker","inspect","-f","{{.State.ExitCode}}",cid,capture_output=True).stdout.strip()=="137"
+            time.sleep(1)
+            assert run("docker","inspect","-f","{{.State.Running}}",cid,capture_output=True).stdout.strip()=="false"
+            print("PASS actual guard termination and no automatic restart",flush=True)
             print("NOTE: negative answers do not establish absence of host-mediated forwarding")
         finally:
             for name in names:
