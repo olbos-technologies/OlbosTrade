@@ -48,3 +48,5 @@ systemd transient-unit test checks failed prerequisite and guard death dependenc
 containment on the disposable hosted runner. It installs no persistent service
 and uses synthetic processes only; actual boot/reboot and production integration
 remain blocked.
+
+Baseline 029dfaf: all three CI jobs green; backend 4716 passed, one expected failure; PostgreSQL 230 passed zero skipped; frontend 1292; E2E 592. Added read-only Docker/kernel inventory contract and mandatory discovery tests, locked systemd unit templates, and offline QEMU serial-evidence harness. Actual inventory against live disposable Docker, executable boot-service integration, independent watchdog enforcement and reviewed guest fixture/reboot evidence are still outstanding. No production startup path changed.

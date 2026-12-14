@@ -1,0 +1,12 @@
+[Unit]
+Description=OPS46 lab independent guard
+BindsTo=ops46-policy.service ops46-daemon.service
+After=ops46-policy.service ops46-daemon.service
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/opt/ops46-lab/guard
+WatchdogSec=5s
+Restart=no
+TimeoutStartSec=10
+KillMode=control-group

@@ -1,0 +1,7 @@
+[Unit]
+Description=OPS46 lab approved firewall policy
+Before=ops46-daemon.service
+[Service]
+Type=oneshot
+ExecStart=/opt/ops46-lab/verify-and-install-policy
+RemainAfterExit=yes

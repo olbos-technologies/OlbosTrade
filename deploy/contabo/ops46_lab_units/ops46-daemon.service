@@ -1,0 +1,11 @@
+[Unit]
+Description=OPS46 lab isolated runtime
+Requires=ops46-policy.service
+After=ops46-policy.service
+BindsTo=ops46-policy.service
+[Service]
+Type=notify
+ExecStart=/opt/ops46-lab/isolated-daemon
+Restart=no
+TimeoutStartSec=30
+KillMode=control-group
