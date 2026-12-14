@@ -1,0 +1,51 @@
+# OPS-4 standalone gateway candidate. No login by default.
+# Use Raw Compose; never attach a shared proxy network.
+services:
+  ibkr-gateway:
+    profiles: [paper-handover]
+    image: ghcr.io/gnzsnz/ib-gateway@sha256:827d7a5b8454ec19cff2abe0ae6983f15bde4a11c5d5dff4cd74d67ace85a3f2
+    restart: "no"
+    environment:
+      TWS_USERID: "${OPS4_PAPER_USER:-}"
+      TWS_PASSWORD: "${OPS4_PAPER_PASSWORD:-}"
+      TRADING_MODE: paper
+      GATEWAY_OR_TWS: gateway
+      READ_ONLY_API: "yes"
+      TWOFA_TIMEOUT_ACTION: exit
+      RELOGIN_AFTER_TWOFA_TIMEOUT: "no"
+      EXISTING_SESSION_DETECTED_ACTION: secondary
+      ALLOW_BLIND_TRADING: "no"
+      TWS_ACCEPT_INCOMING: manual
+      VNC_SERVER_PASSWORD: ""
+      CUSTOM_CONFIG: "NO"
+      OPS4_HANDOVER_APPROVED: "${OPS4_HANDOVER_APPROVED:-no}"
+    # Preflight must run before vendor startup. Exact upstream entrypoint
+    # is intentionally not guessed: see inspection and approval runbook.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        echo "OPS-4 gateway candidate locked; reviewed activation adapter required" >&2
+        exit 1
+    volumes:
+      - gateway_settings:/home/ibgateway/Jts
+    networks:
+      broker:
+        aliases: [ibkr-gateway]
+      gateway_egress: {}
+    expose: ["4004"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -r /proc/net/tcp && grep -qi ':0FA4 .* 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    mem_limit: 2g
+networks:
+  broker:
+    external: true
+    name: olbostrade_contabo_broker_private
+  gateway_egress: {}
+volumes:
+  gateway_settings:
+    external: true
+    name: olbostrade_contabo_ibkr_settings
