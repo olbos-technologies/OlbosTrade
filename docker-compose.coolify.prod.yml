@@ -37,11 +37,11 @@ services:
       - -ec
       - |
         set -- /sys/class/net/*
-        test "$#" -eq 2 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
+        test "$$#" -eq 2 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
         test -d /sys/class/net/lo
-        awk 'NR > 1 && $2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
-        awk '$1 == "00000000000000000000000000000000" && $2 == "00" && $10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
-        case "$PROD_DB_PASSWORD" in
+        awk 'NR > 1 && $$2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
+        awk '$$1 == "00000000000000000000000000000000" && $$2 == "00" && $$10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
+        case "$$PROD_DB_PASSWORD" in
           *[!0-9a-f]*|'') echo "PROD_DB_PASSWORD must be lowercase hex" >&2; exit 1 ;;
         esac
         test "$${#PROD_DB_PASSWORD}" -ge 64
@@ -51,7 +51,7 @@ services:
         test -z "$$BROKER_ENCRYPTION_KEY"
         test -z "$$ALPACA_API_KEY"
         test -z "$$ALPACA_SECRET_KEY"
-        test "$PROD_COMMISSION_APPROVED" = yes
+        test "$$PROD_COMMISSION_APPROVED" = yes
         python -m alembic upgrade head
         exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --loop uvloop --access-log
     volumes:
@@ -77,8 +77,8 @@ services:
       dockerfile: Dockerfile
     restart: "no"
     environment:
-      DASH_USER: "${PROD_DASH_USER:?set staging dashboard username}"
-      DASH_PASS: "${PROD_DASH_PASS:?set staging dashboard password}"
+      DASH_USER: "${PROD_DASH_USER:?set production dashboard username}"
+      DASH_PASS: "${PROD_DASH_PASS:?set production dashboard password}"
       TRUSTED_PROXY_SECRET: "${PROD_PROXY_SECRET:?set production-only proxy secret}"
       TRUSTED_PROXY_CIDR: ""
     expose: ["3000"]
@@ -95,10 +95,10 @@ services:
       - -ec
       - |
         set -- /sys/class/net/*
-        test "$#" -eq 2 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
+        test "$$#" -eq 2 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
         test -d /sys/class/net/lo
-        awk 'NR > 1 && $2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
-        awk '$1 == "00000000000000000000000000000000" && $2 == "00" && $10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
+        awk 'NR > 1 && $$2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
+        awk '$$1 == "00000000000000000000000000000000" && $$2 == "00" && $$10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
         exec docker-entrypoint.sh postgres
     restart: "no"
     environment:
