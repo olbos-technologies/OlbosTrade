@@ -159,7 +159,7 @@ BEGIN
    ELSIF NEW.record_kind='CAPTURE' THEN
      IF NEW.expected_state_count<>(SELECT count(*) FROM brokerage_order_observations WHERE parent_observation_id=NEW.id)
        OR EXISTS (SELECT 1 FROM brokerage_order_observations WHERE parent_observation_id=NEW.id AND NOT sealed) THEN RAISE EXCEPTION 'capture manifest mismatch'; END IF;
-     IF EXISTS (SELECT 1 FROM brokerage_order_observations s WHERE s.parent_observation_id=NEW.id AND s.parent_order_identity_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM brokerage_order_observations p WHERE p.parent_observation_id=NEW.id AND p.order_identity_id=s.parent_order_identity_id)) THEN RAISE EXCEPTION 'resolved parent absent from capture'; END IF;
+     IF EXISTS (SELECT 1 FROM brokerage_order_observations s WHERE s.parent_observation_id=NEW.id AND s.parent_order_identity_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM brokerage_order_observations parent_state WHERE parent_state.parent_observation_id=NEW.id AND parent_state.order_identity_id=s.parent_order_identity_id)) THEN RAISE EXCEPTION 'resolved parent absent from capture'; END IF;
      IF EXISTS (WITH RECURSIVE walk(origin,next_id,path,cycle) AS (
        SELECT order_identity_id,parent_order_identity_id,ARRAY[order_identity_id],false FROM brokerage_order_observations WHERE parent_observation_id=NEW.id
        UNION ALL SELECT w.origin,s.parent_order_identity_id,w.path||s.order_identity_id,s.order_identity_id=ANY(w.path)
