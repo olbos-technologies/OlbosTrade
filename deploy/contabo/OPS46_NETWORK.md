@@ -24,3 +24,5 @@ Evidence: CI must be inspected at the exact head; no pass claimed before logs.
 The synthetic upstream is a local outer-namespace address, so INPUT must also
 be denied (not only OUTPUT and FORWARD). Test direct container DNS in addition
 to embedded resolution during each protected phase.
+
+CI at 61d22db failed on embedded UDP baseline; logs exposed shared containerd socket. Candidate now launches a private containerd and mounts namespace-local sysfs. Direct container positive controls are mandatory. The endpoint renderer validates exact immutable container/network/endpoint IDs, interface, MAC and IPv4; tests cover membership and startup prerequisite drift. It is not wired into production. Real boot-service supervision and VM reboot evidence remain outstanding.

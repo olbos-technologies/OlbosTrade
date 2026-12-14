@@ -35,6 +35,7 @@ def require_isolation():
 def main():
     require_isolation()
     run("ip","link","set","lo","up")
+    run("mount","-t","sysfs","sysfs","/sys")
     # Synthetic upstream is local to the outer namespace. No path to Internet.
     run("ip","addr","add","192.0.2.53/32","dev","lo")
     with tempfile.TemporaryDirectory(prefix="ops46-") as tmp:
@@ -51,12 +52,23 @@ def main():
         def dout(*args):
             return docker(*args,capture_output=True).stdout.strip()
         daemon=None
+        runtime=None
+        runtime_socket=p/"containerd.sock"
         sink=None
         def start():
-            nonlocal daemon
+            nonlocal daemon, runtime
+            runtime=subprocess.Popen(["containerd","--address",str(runtime_socket),"--root",str(p/"containerd-root"),"--state",str(p/"containerd-state"),"--config","/dev/null"],stdout=daemonlog,stderr=subprocess.STDOUT,env=env)
+            for _ in range(60):
+                if runtime.poll() is not None:
+                    raise RuntimeError("private containerd failed")
+                if runtime_socket.exists() and subprocess.run(["ctr","--address",str(runtime_socket),"version"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0:
+                    break
+                time.sleep(.5)
+            else:
+                raise RuntimeError("private containerd not ready")
             daemon=subprocess.Popen(["dockerd","--config-file",str(config),"--host","unix://"+str(sock),
                 "--data-root",str(p/"data"),"--exec-root",str(p/"exec"),"--pidfile",str(p/"pid"),
-                "--storage-driver","vfs","--bridge","none","--userland-proxy=false"],stdout=daemonlog,stderr=subprocess.STDOUT,env=env)
+                "--containerd",str(runtime_socket),"--storage-driver","vfs","--bridge","none","--userland-proxy=false"],stdout=daemonlog,stderr=subprocess.STDOUT,env=env)
             for _ in range(60):
                 if daemon.poll() is not None:
                     raise RuntimeError("isolated daemon failed")
@@ -65,13 +77,17 @@ def main():
                 time.sleep(.5)
             raise RuntimeError("isolated daemon not ready")
         def stop():
-            nonlocal daemon
+            nonlocal daemon, runtime
             if daemon is not None:
                 daemon.terminate()
                 daemon.wait(timeout=30)
                 daemon=None
+            if runtime is not None:
+                runtime.terminate();runtime.wait(timeout=30);runtime=None
         def query(name, address, proto, required):
             pid=dout("inspect","-f","{{.State.Pid}}",name)
+            if not pid.isdigit() or int(pid)<=1 or os.readlink("/proc/"+pid+"/ns/net")==os.readlink("/proc/1/ns/net"):
+                raise RuntimeError("unsafe probe namespace")
             result=subprocess.run(["nsenter","-t",pid,"-n",sys.executable,"-c",QUERY,address,"ops46-"+proto.lower()+".invalid",proto],timeout=8)
             if required and result.returncode!=0 or not required and result.returncode not in (0,2):
                 raise AssertionError(("query",proto,result.returncode))
@@ -114,6 +130,8 @@ def main():
             docker("network","create","--internal","--subnet","10.46.2.0/24","ops46-private")
             docker("run","-d","--name","probe","--network","ops46-egress","--dns","192.0.2.53","--restart","no","ops46-local:lab","/busybox","sleep","600")
             docker("network","connect","ops46-private","probe")
+            for proto in ("UDP","TCP"):
+                query("probe","192.0.2.53",proto,True)
             for proto in ("UDP","TCP"):
                 # Direct host query makes capture independent of Docker forwarding.
                 run(sys.executable,"-c",QUERY,"192.0.2.53","control-"+proto.lower()+".invalid",proto)
