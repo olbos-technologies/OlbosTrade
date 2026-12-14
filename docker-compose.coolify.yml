@@ -33,7 +33,12 @@ services:
       - /bin/sh
       - -ec
       - |
-        case "$$STAGING_DB_PASSWORD" in
+        set -- /sys/class/net/*
+        test "$#" -eq 2 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
+        test -d /sys/class/net/lo
+        awk 'NR > 1 && $2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
+        awk '$1 == "00000000000000000000000000000000" && $2 == "00" && $10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
+        case "$STAGING_DB_PASSWORD" in
           *[!0-9a-f]*|'') echo "STAGING_DB_PASSWORD must be lowercase hex" >&2; exit 1 ;;
         esac
         test "$${#STAGING_DB_PASSWORD}" -ge 64
@@ -78,6 +83,16 @@ services:
     cpus: 0.5
   db:
     image: postgres:16-alpine
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        set -- /sys/class/net/*
+        test "$#" -eq 2 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
+        test -d /sys/class/net/lo
+        awk 'NR > 1 && $2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
+        awk '$1 == "00000000000000000000000000000000" && $2 == "00" && $10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
+        exec docker-entrypoint.sh postgres
     restart: "no"
     environment:
       POSTGRES_USER: olbosquant
