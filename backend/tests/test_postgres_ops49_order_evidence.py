@@ -143,6 +143,79 @@ async def test_ops49_chain_and_parity(ledger):
         assert (await c.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()=="0049"
 
 @pytest.mark.asyncio
+async def test_ops49_database_model_expression_parity(ledger):
+    """Compare actual and ORM checks, defaults and index predicates using PostgreSQL."""
+    engine, _ = ledger
+    async with engine.begin() as conn:
+        def compare(sync):
+            preparer = sync.dialect.identifier_preparer
+            q = preparer.quote
+            schema = sync.execute(text("SELECT current_schema()")).scalar_one()
+            for table in model.TABLES:
+                original = q(schema) + "." + q(table.name)
+                mirror_name = "ops49_mirror_" + table.name
+                mirror = "pg_temp." + q(mirror_name)
+                sync.exec_driver_sql(
+                    "CREATE TEMP TABLE " + mirror + " (LIKE " + original + ")"
+                )
+                for constraint in table.constraints:
+                    if constraint.__class__.__name__ != "CheckConstraint":
+                        continue
+                    expression = str(constraint.sqltext.compile(dialect=sync.dialect))
+                    sync.exec_driver_sql(
+                        "ALTER TABLE " + mirror + " ADD CONSTRAINT " +
+                        q(constraint.name) + " CHECK (" + expression + ")"
+                    )
+                for column in table.columns:
+                    if column.server_default is not None:
+                        expression = str(column.server_default.arg.compile(dialect=sync.dialect))
+                        sync.exec_driver_sql(
+                            "ALTER TABLE " + mirror + " ALTER COLUMN " +
+                            q(column.name) + " SET DEFAULT " + expression
+                        )
+                for index in table.indexes:
+                    predicate = index.dialect_options["postgresql"]["where"]
+                    if predicate is None:
+                        continue
+                    expression = str(predicate.compile(dialect=sync.dialect))
+                    columns = ", ".join(q(c.name) for c in index.columns)
+                    sync.exec_driver_sql(
+                        "CREATE " + ("UNIQUE " if index.unique else "") +
+                        "INDEX " + q("mirror_" + index.name) + " ON " +
+                        mirror + " (" + columns + ") WHERE " + expression
+                    )
+
+                def checks(relation):
+                    return dict(sync.execute(text(
+                        "SELECT conname, pg_get_expr(conbin, conrelid) "
+                        "FROM pg_constraint WHERE conrelid=to_regclass(:rel) "
+                        "AND contype='c'"
+                    ), {"rel": relation}).all())
+
+                def defaults(relation):
+                    return dict(sync.execute(text(
+                        "SELECT a.attname, pg_get_expr(d.adbin, d.adrelid) "
+                        "FROM pg_attribute a JOIN pg_attrdef d "
+                        "ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
+                        "WHERE a.attrelid=to_regclass(:rel)"
+                    ), {"rel": relation}).all())
+
+                def predicates(relation, prefix):
+                    rows = sync.execute(text(
+                        "SELECT i.relname, pg_get_expr(x.indpred, x.indrelid) "
+                        "FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid "
+                        "WHERE x.indrelid=to_regclass(:rel) AND x.indpred IS NOT NULL"
+                    ), {"rel": relation}).all()
+                    return {name[len(prefix):]: expression for name, expression in rows}
+
+                assert checks(original) == checks(mirror)
+                assert defaults(original) == defaults(mirror)
+                assert predicates(original, "") == predicates(mirror, "mirror_")
+
+        await conn.run_sync(compare)
+
+
+@pytest.mark.asyncio
 async def test_ops49_capture_and_multileg(ledger):
     engine,s=ledger
     async with engine.begin() as c:
