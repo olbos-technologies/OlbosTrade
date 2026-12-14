@@ -15,13 +15,18 @@ def main():
     script=Path(__file__).with_name("ibkr_ops46_service.py")
     with tempfile.TemporaryDirectory() as d:
         p=Path(d);policy=p/"policy.nft"
-        policy.write_text("table inet ops46_service_lab { chain output { type filter hook output priority 0; policy accept; tcp dport 4004 counter drop; } }\n")
+        policy.write_text("table inet ops46_service_lab {\n chain output {\n  type filter hook output priority 0; policy accept;\n  tcp dport 4004 counter drop\n }\n}\n")
         policy.chmod(0o600)
         digest=hashlib.sha256(policy.read_bytes()).hexdigest()
         def install(digest):
             return subprocess.run([sys.executable,str(script),"policy","--policy",str(policy),"--digest",digest],capture_output=True,text=True,timeout=15)
         assert install("0"*64).returncode!=0
         assert subprocess.run(["nft","list","table","inet","ops46_service_lab"],capture_output=True).returncode!=0
+        original=policy.read_bytes()
+        policy.write_text("not a valid nftables ruleset\n")
+        assert install(hashlib.sha256(policy.read_bytes()).hexdigest()).returncode!=0
+        assert subprocess.run(["nft","list","table","inet","ops46_service_lab"],capture_output=True).returncode!=0
+        policy.write_bytes(original)
         result=install(digest)
         assert result.returncode==0,result.stderr
         expected=actual_hash()

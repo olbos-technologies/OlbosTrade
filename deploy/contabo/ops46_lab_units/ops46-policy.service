@@ -2,6 +2,8 @@
 Description=OPS46 lab approved firewall policy
 Before=ops46-daemon.service
 [Service]
+EnvironmentFile=/opt/ops46-lab/acceptance.env
+NetworkNamespacePath=/run/netns/ops46-lab
 Type=oneshot
-ExecStart=/opt/ops46-lab/verify-and-install-policy
+ExecStart=/usr/bin/python3 /opt/ops46-lab/ibkr_ops46_service.py policy --policy /opt/ops46-lab/policy.nft --digest ${POLICY_DIGEST}
 RemainAfterExit=yes

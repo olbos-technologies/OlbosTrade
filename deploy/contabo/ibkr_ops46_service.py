@@ -33,7 +33,7 @@ def notify(message):
 
 def main():
     a=argparse.ArgumentParser(description=__doc__)
-    a.add_argument("mode",choices=("policy","guard"))
+    a.add_argument("mode",choices=("policy","guard","runtime"))
     a.add_argument("--policy",type=Path)
     a.add_argument("--digest",required=True)
     args=a.parse_args()
@@ -42,6 +42,13 @@ def main():
         if args.policy is None:raise ValueError("policy required")
         install_policy(args.policy,args.digest,lambda s:nft("-c","-f","-",input=s),lambda s:nft("-f","-",input=s))
         print(actual_hash(),flush=True)
+    elif args.mode=="runtime":
+        # Synthetic runtime only; no dockerd or broker launched by this unit.
+        if actual_hash()!=args.digest:raise RuntimeError("initial firewall mismatch")
+        notify("READY=1")
+        while True:
+            if actual_hash()!=args.digest:raise RuntimeError("firewall drift")
+            time.sleep(.25)
     else:
         if actual_hash()!=args.digest:raise RuntimeError("initial firewall mismatch")
         notify("READY=1")

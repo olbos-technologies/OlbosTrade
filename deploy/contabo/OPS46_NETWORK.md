@@ -60,3 +60,13 @@ and are not connected to these executables; the watchdog test is not a complete
 systemd integration test. Reboot evidence validator now rejects malformed UUIDs
 and rechecks the copied image digest; mandatory unit tests validate evidence
 shape, not a real reboot. Reviewed guest fixture remains unavailable.
+
+CI at 3011d5b failed nft syntax validation on the lab fixture. Corrected
+multiline rules, retained digest and syntax gates, and added correctly hashed
+invalid-policy rejection. Persistent unit templates now reference disposable
+executables and a private named namespace; mandatory hosted CI exercises the
+actual template dependency graph using uniquely named runtime units and a
+synthetic sleep workload. Repository workload remains /usr/bin/false. Runtime
+unit is a synthetic readiness process, not Docker. Actual guest reboot remains
+blocked on reviewed guest image/driver; no claim of boot persistence or production
+activation. New tests require CI evidence.
