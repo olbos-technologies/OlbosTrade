@@ -1,0 +1,22 @@
+# OPS-4.6A/B — isolated daemon and persistence experiment
+
+Base: 6b4cb918587d825a9e30edf70c4cf1030c4160aa. Branch: codex/ops46ab-isolated-network-lab.
+
+This is an offline candidate, not a production installer. Existing Compose,
+gateway startup lock, firewall renderer, guard, scheduler and OPS-4.5 adapter
+are unchanged. No credentials, vendor traffic, DNS changes or server access.
+
+The mandatory backend CI step uses a separate network/mount namespace, private
+Docker socket, data and exec roots, local scratch image and synthetic DNS sink.
+It requires positive UDP/TCP embedded forwarding before a negative capture
+test, and repeats after daemon restart and simulated loss of nft kernel state.
+A missing positive control fails rather than silently skipping.
+
+The lab-wide DNS policy is NOT appropriate for a shared production host.
+The synthetic private endpoint TCP test from OPS-4.5 remains mandatory.
+Production endpoint binding, identity drift, dedicated daemon boot service,
+persistent root-owned policy, supervised guard and actual disposable VM reboot
+remain outstanding. The simulated cold reload is explicitly not a real reboot.
+No production startup path is changed. No gateway unlock is authorized.
+
+Evidence: CI must be inspected at the exact head; no pass claimed before logs.

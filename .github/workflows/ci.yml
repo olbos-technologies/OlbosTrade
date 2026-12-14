@@ -132,6 +132,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y busybox-static
           python3 deploy/contabo/ibkr_dns_lab.py
+      - name: OPS-4.6 isolated daemon DNS and cold-reload regression
+        working-directory: .
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_isolated_daemon_lab.py
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip

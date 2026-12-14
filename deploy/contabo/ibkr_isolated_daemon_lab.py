@@ -1,0 +1,167 @@
+"""OPS-4.6A/B isolated daemon experiment. No production installer.
+Run only in a disposable hosted runner, private mount and network namespace.
+No external interfaces, registry, vendor DNS, credentials or host Docker socket.
+"""
+import json
+import os
+import pathlib
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from ibkr_dns_capture import SERVER, QUERY
+from ibkr_guard import fingerprint
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, timeout=45, **kwargs)
+
+def output(*args):
+    return run(*args, capture_output=True).stdout.strip()
+
+def require_isolation():
+    if os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("disposable hosted runner required")
+    if any(os.readlink("/proc/self/ns/"+n)==os.readlink("/proc/1/ns/"+n) for n in ("net","mnt")):
+        raise RuntimeError("private network and mount namespaces required")
+    if {x["ifname"] for x in json.loads(output("ip","-j","link"))}!={"lo"}:
+        raise RuntimeError("unexpected external interface")
+    for family in ("-4","-6"):
+        if output("ip",family,"route","show","default"):
+            raise RuntimeError("unexpected external route")
+
+def main():
+    require_isolation()
+    run("ip","link","set","lo","up")
+    # Synthetic upstream is local to the outer namespace. No path to Internet.
+    run("ip","addr","add","192.0.2.53/32","dev","lo")
+    with tempfile.TemporaryDirectory(prefix="ops46-") as tmp:
+        p=pathlib.Path(tmp)
+        sock=p/"docker.sock"
+        log=p/"dns.log"
+        log.touch()
+        daemonlog=(p/"daemon.log").open("w+")
+        config=p/"daemon.json"
+        config.write_text(json.dumps({"dns":["192.0.2.53"],"ipv6":False,"live-restore":False}))
+        env={k:v for k,v in os.environ.items() if k not in ("DOCKER_HOST","DOCKER_CONTEXT","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH")}
+        def docker(*args, **kw):
+            return run("docker","--host","unix://"+str(sock),*args,env=env,**kw)
+        def dout(*args):
+            return docker(*args,capture_output=True).stdout.strip()
+        daemon=None
+        sink=None
+        def start():
+            nonlocal daemon
+            daemon=subprocess.Popen(["dockerd","--config-file",str(config),"--host","unix://"+str(sock),
+                "--data-root",str(p/"data"),"--exec-root",str(p/"exec"),"--pidfile",str(p/"pid"),
+                "--storage-driver","vfs","--bridge","none","--userland-proxy=false"],stdout=daemonlog,stderr=subprocess.STDOUT,env=env)
+            for _ in range(60):
+                if daemon.poll() is not None:
+                    raise RuntimeError("isolated daemon failed")
+                if sock.exists() and subprocess.run(["docker","--host","unix://"+str(sock),"info"],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0:
+                    return
+                time.sleep(.5)
+            raise RuntimeError("isolated daemon not ready")
+        def stop():
+            nonlocal daemon
+            if daemon is not None:
+                daemon.terminate()
+                daemon.wait(timeout=30)
+                daemon=None
+        def query(name, address, proto, required):
+            pid=dout("inspect","-f","{{.State.Pid}}",name)
+            result=subprocess.run(["nsenter","-t",pid,"-n",sys.executable,"-c",QUERY,address,"ops46-"+proto.lower()+".invalid",proto],timeout=8)
+            if required and result.returncode!=0 or not required and result.returncode not in (0,2):
+                raise AssertionError(("query",proto,result.returncode))
+        def hashes():
+            return fingerprint(json.loads(output("nft","-j","list","table","inet","ops46_lab")))
+        # Deny DNS at both the daemon host and routed container boundary.
+        # Lab-wide policy is intentionally unsuitable for a shared host.
+        policy="""table inet ops46_lab {
+ chain output_guard {
+  type filter hook output priority -300; policy accept;
+  ip daddr 192.0.2.53 udp dport 53 counter drop
+  ip daddr 192.0.2.53 tcp dport 53 counter drop
+ }
+ chain forward_guard {
+  type filter hook forward priority -300; policy accept;
+  udp dport 53 counter drop
+  tcp dport 53 counter drop
+  meta nfproto ipv6 counter drop
+ }
+}
+"""
+        saved=p/"policy.nft";saved.write_text(policy)
+        try:
+            sink=subprocess.Popen([sys.executable,"-u","-c",SERVER,str(log)],stdout=subprocess.PIPE,text=True)
+            if not select.select([sink.stdout],[],[],5)[0] or sink.stdout.readline().strip()!="ready":
+                raise RuntimeError("synthetic upstream not ready")
+            start()
+            root=p/"image";root.mkdir()
+            shutil.copyfile(shutil.which("busybox"),root/"busybox")
+            (root/"busybox").chmod(0o755)
+            # Import a local tar; no registry or buildkit network.
+            run("tar","-C",str(root),"-cf",str(p/"image.tar"),"busybox")
+            docker("import",str(p/"image.tar"),"ops46-local:lab")
+            docker("network","create","--subnet","10.46.1.0/24","ops46-egress")
+            docker("network","create","--internal","--subnet","10.46.2.0/24","ops46-private")
+            docker("run","-d","--name","probe","--network","ops46-egress","--dns","192.0.2.53","--restart","no","ops46-local:lab","/busybox","sleep","600")
+            docker("network","connect","ops46-private","probe")
+            for proto in ("UDP","TCP"):
+                # Direct host query makes capture independent of Docker forwarding.
+                run(sys.executable,"-c",QUERY,"192.0.2.53","control-"+proto.lower()+".invalid",proto)
+            lines=log.read_text().splitlines()
+            assert {line.split()[0] for line in lines}=={"UDP","TCP"}
+            # Require actual embedded forwarding in permissive baseline, not
+            # just a reachable direct sink. Docker versions differ; fail loudly.
+            for proto in ("UDP","TCP"):
+                query("probe","127.0.0.11",proto,True)
+            observed=log.read_text().splitlines()[len(lines):]
+            assert {line.split()[0] for line in observed}=={"UDP","TCP"}, observed
+            print("PASS isolated daemon embedded UDP/TCP forwarding positive controls",flush=True)
+            run("nft","-c","-f",str(saved));run("nft","-f",str(saved))
+            baseline=hashes()
+            def blocked():
+                before=log.read_text()
+                for proto in ("UDP","TCP"):
+                    query("probe","127.0.0.11",proto,False)
+                time.sleep(.3)
+                assert log.read_text()==before,"synthetic upstream leakage"
+            blocked()
+            print("PASS host-mediated DNS capture blocked",flush=True)
+            docker("stop","probe")
+            stop()
+            # Explicit persisted policy preflight before starting the daemon.
+            assert hashes()==baseline
+            start()
+            assert hashes()==baseline
+            assert dout("inspect","-f","{{.State.Running}}","probe")=="false"
+            docker("start","probe")
+            blocked()
+            print("PASS disposable daemon restart; no auto-start; DNS controls retained",flush=True)
+            docker("stop","probe")
+            stop()
+            run("nft","delete","table","inet","ops46_lab")
+            # Simulated loss of kernel state, NOT a real VM reboot.
+            run("nft","-c","-f",str(saved));run("nft","-f",str(saved))
+            assert hashes()==baseline
+            start()
+            assert dout("inspect","-f","{{.State.Running}}","probe")=="false"
+            docker("start","probe")
+            blocked()
+            print("PASS policy cold-reload startup-order rehearsal (not VM reboot)",flush=True)
+        except Exception:
+            daemonlog.flush()
+            daemonlog.seek(0)
+            print(daemonlog.read()[-8000:],file=sys.stderr)
+            raise
+        finally:
+            stop()
+            if sink is not None:
+                sink.terminate();sink.wait(timeout=5)
+            daemonlog.close()
+
+if __name__=="__main__":
+    main()
