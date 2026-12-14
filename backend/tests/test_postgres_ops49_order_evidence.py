@@ -222,7 +222,7 @@ async def test_ops49_installed_trigger_contract(ledger):
     async with engine.begin() as c:
         schema = (await c.execute(text("SELECT current_schema()"))).scalar_one()
         rows = (await c.execute(text("""
-            SELECT cls.relname, trg.tgname, trg.tgtype, trg.tgenabled,
+            SELECT cls.relname, trg.tgname, trg.tgtype, CAST(trg.tgenabled AS text) AS tgenabled,
                    trg.tgdeferrable, trg.tginitdeferred, proc.proname,
                    proc_ns.nspname, proc.proconfig
               FROM pg_trigger trg
