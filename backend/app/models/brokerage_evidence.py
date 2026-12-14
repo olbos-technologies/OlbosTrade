@@ -46,7 +46,7 @@ def scoped_unique(name):
 accounts = Table(
     "brokerage_accounts", metadata,
     uid(primary_key=True),
-    Column("organization_id", UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False),
+    Column("organization_id", UUID(as_uuid=True), ForeignKey("organizations.id", name="fk_ba_organization", ondelete="RESTRICT"), nullable=False),
     Column("broker", String(32), nullable=False),
     Column("environment", String(10), nullable=False),
     digest("account_fingerprint"),
@@ -58,6 +58,7 @@ accounts = Table(
     CheckConstraint("octet_length(account_fingerprint) = 32", name="ck_ba_digest"),
     # Rotation intentionally blocked until a reviewed cross-version identity protocol exists.
     CheckConstraint("fingerprint_key_version = 1", name="ck_ba_key_version"),
+    CheckConstraint("isfinite(created_at)", name="ck_ba_created"),
 )
 
 instruments = Table(
@@ -79,7 +80,7 @@ instruments = Table(
     CheckConstraint("asset_class IN ('equity','option','future','fx','etf','bond','crypto')", name="ck_bi_asset"),
     CheckConstraint("length(trim(symbol)) > 0 AND currency ~ '^[A-Z][A-Z0-9]{2,11}$'", name="ck_bi_labels"),
     CheckConstraint("multiplier > 0 AND multiplier < 1e30 AND scale(multiplier) <= 12", name="ck_bi_multiplier"),
-    CheckConstraint("(asset_class = 'option' AND expiration IS NOT NULL AND strike IS NOT NULL AND strike > 0 AND strike < 1e30 AND scale(strike) <= 12 AND option_right IS NOT NULL AND option_right IN ('C','P')) OR (asset_class <> 'option' AND strike IS NULL AND option_right IS NULL)", name="ck_bi_option"),
+    CheckConstraint("(asset_class = 'option' AND expiration IS NOT NULL AND isfinite(expiration) AND strike IS NOT NULL AND strike > 0 AND strike < 1e30 AND scale(strike) <= 12 AND option_right IS NOT NULL AND option_right IN ('C','P')) OR (asset_class <> 'option' AND (expiration IS NULL OR isfinite(expiration)) AND strike IS NULL AND option_right IS NULL)", name="ck_bi_option"),
 )
 
 sources = Table(
@@ -95,7 +96,7 @@ sources = Table(
     UniqueConstraint("brokerage_account_id", "source_type", "content_sha256", name="uq_bes_content"),
     CheckConstraint("source_type = 'synthetic'", name="ck_bes_synthetic_only"),
     CheckConstraint("artifact_ref ~ '^fixture:[a-zA-Z0-9_-]{1,128}$'", name="ck_bes_artifact"),
-    CheckConstraint("octet_length(content_sha256) = 32 AND length(trim(parser_version)) > 0", name="ck_bes_provenance"),
+    CheckConstraint("octet_length(content_sha256) = 32 AND length(trim(parser_version)) > 0 AND isfinite(acquired_at)", name="ck_bes_provenance"),
 )
 
 batches = Table(
@@ -115,7 +116,7 @@ batches = Table(
     ),
     UniqueConstraint("source_id","content_sha256", name="uq_beb_content"),
     CheckConstraint("source_type = 'synthetic'", name="ck_beb_synthetic_only"),
-    CheckConstraint("coverage_start <= coverage_end AND coverage_end <= received_at", name="ck_beb_interval"),
+    CheckConstraint("isfinite(coverage_start) AND isfinite(coverage_end) AND isfinite(received_at) AND coverage_start <= coverage_end AND coverage_end <= received_at", name="ck_beb_interval"),
     CheckConstraint("schema_version > 0 AND record_count >= 0 AND octet_length(content_sha256) = 32", name="ck_beb_shape"),
     CheckConstraint("completion_status IN ('complete','incomplete','rejected')", name="ck_beb_status"),
 )
@@ -131,7 +132,7 @@ attestations = Table(
     account_fk("fk_bca_account"), scoped_fk("brokerage_evidence_batches","batch_id","fk_bca_batch"),
     scoped_unique("uq_bca_scope"),
     CheckConstraint("verified = false", name="ck_bca_never_verified"),
-    CheckConstraint("coverage_start <= coverage_end AND coverage_end <= reviewed_at", name="ck_bca_interval"),
+    CheckConstraint("isfinite(coverage_start) AND isfinite(coverage_end) AND isfinite(reviewed_at) AND coverage_start <= coverage_end AND coverage_end <= reviewed_at", name="ck_bca_interval"),
     CheckConstraint("length(trim(event_category)) > 0 AND length(trim(methodology)) > 0 AND length(trim(limitations)) > 0", name="ck_bca_review"),
 )
 
