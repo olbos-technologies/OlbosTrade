@@ -215,6 +215,56 @@ async def test_ops49_unsealed_commit_and_concurrent_late_state(ledger):
         assert (await c.execute(text("SELECT count(*) FROM brokerage_order_observations"))).scalar_one()==1
 
 @pytest.mark.asyncio
+async def test_ops49_capture_visibility_and_late_child_across_transactions(ledger):
+    """A capture is invisible until its complete sealed structure commits."""
+    engine, s = ledger
+    session = uuid4()
+    ready = asyncio.Event()
+    observed = asyncio.Event()
+    committed = asyncio.Event()
+    shared = {}
+
+    async def writer():
+        async with engine.begin() as c:
+            order = await identity(c, s)
+            inst = await instrument(c)
+            cap = await capture(c, s, session)
+            st = await state(c, s, session, cap, order)
+            await leg(c, s, session, st, order, inst)
+            shared.update(order=order, cap=cap, state=st)
+            ready.set()
+            await asyncio.wait_for(observed.wait(), 10)
+            await seal(c, st)
+            await seal(c, cap)
+        committed.set()
+
+    async def reader():
+        await asyncio.wait_for(ready.wait(), 10)
+        async with engine.begin() as c:
+            before = (await c.execute(text(
+                "SELECT count(*) FROM brokerage_order_observations WHERE id=:i"
+            ), dict(i=shared["cap"]))).scalar_one()
+            assert before == 0
+            observed.set()
+            await asyncio.wait_for(committed.wait(), 10)
+            rows = (await c.execute(text(
+                "SELECT record_kind, sealed FROM brokerage_order_observations "
+                "WHERE id IN (:cap, :st) OR parent_observation_id=:st"
+            ), dict(cap=shared["cap"], st=shared["state"]))).all()
+            assert sorted(rows) == [("CAPTURE", True), ("ORDER_LEG", True), ("ORDER_STATE", True)]
+            with pytest.raises(DBAPIError, match="invalid observation parent"):
+                async with c.begin_nested():
+                    await state(c, s, session, shared["cap"], shared["order"],
+                                broker_session_order_id=8)
+            count = (await c.execute(text(
+                "SELECT count(*) FROM brokerage_order_observations WHERE parent_observation_id=:cap"
+            ), dict(cap=shared["cap"]))).scalar_one()
+            assert count == 1
+
+    await asyncio.wait_for(asyncio.gather(writer(), reader()), 30)
+
+
+@pytest.mark.asyncio
 async def test_ops49_parent_graph_and_session_aliases(ledger):
     engine,s=ledger
     async with engine.begin() as c:
