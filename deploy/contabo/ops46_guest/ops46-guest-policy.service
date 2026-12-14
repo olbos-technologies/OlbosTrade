@@ -1,0 +1,6 @@
+[Unit]
+Description=Synthetic guest policy installation
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/ops46/guest.py policy
+RemainAfterExit=yes

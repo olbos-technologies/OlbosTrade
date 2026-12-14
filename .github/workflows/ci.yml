@@ -126,12 +126,30 @@ jobs:
           command -v ip
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_network_lab.py
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_backend_lab.py
+          sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_packet_lab.py
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_process_lab.py
+      - name: OPS-4.6 actual systemd dependency regression
+        working-directory: .
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 deploy/contabo/ibkr_ops46_systemd_lab.py
+      - name: OPS-4.6 policy executable and watchdog drift regression
+        working-directory: .
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_service_lab.py
+      - name: OPS-4.6 persistent unit template regression
+        working-directory: .
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 deploy/contabo/ibkr_ops46_units_lab.py
       - name: Disposable Docker DNS regression lab
         working-directory: .
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y busybox-static
           python3 deploy/contabo/ibkr_dns_lab.py
+      - name: OPS-4.6 isolated daemon DNS and cold-reload regression
+        working-directory: .
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_isolated_daemon_lab.py
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip

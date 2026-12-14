@@ -1,0 +1,37 @@
+name: OPS46 isolated guest reboot
+on:
+  pull_request:
+    paths:
+      - 'deploy/contabo/ops46_guest/**'
+      - 'deploy/contabo/ibkr_ops46_vm_harness.py'
+      - '.github/workflows/ops46-guest-reboot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ops46-guest-reboot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install disposable guest build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debootstrap qemu-system-x86 e2fsprogs
+      - name: Build fresh synthetic fixture
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash deploy/contabo/ops46_guest/build.sh "$RUNNER_TEMP/ops46-guest"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/ops46-guest"
+      - name: Actual guest reboot acceptance
+        run: python3 deploy/contabo/ops46_guest/run.py "$RUNNER_TEMP/ops46-guest"
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ops46-guest-evidence
+          path: |
+            ${{ runner.temp }}/ops46-guest/serial.log
+            ${{ runner.temp }}/ops46-guest/packages.txt
+            ${{ runner.temp }}/ops46-guest/fixture.sha256

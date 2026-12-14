@@ -1,0 +1,9 @@
+[Unit]
+Description=Synthetic TCP test workload only
+BindsTo=ops46-guest-policy.service ops46-guest-guard.service
+After=ops46-guest-policy.service ops46-guest-guard.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/ops46/guest.py workload
+TimeoutStartSec=20
+Restart=no
