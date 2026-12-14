@@ -49,8 +49,13 @@ def main():
     # exists, or if still in the initial PID namespace's network namespace.
     if os.geteuid() != 0 or os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net"):
         raise RuntimeError("requires separate outer network namespace")
-    if set(os.listdir("/sys/class/net")) != {"lo"}:
+    import json
+    links = json.loads(run("ip", "-j", "link", capture_output=True).stdout)
+    if {link["ifname"] for link in links} != {"lo"}:
         raise RuntimeError("outer namespace is not empty")
+    # sysfs may reflect the original mount namespace; ip queries netlink.
+    if run("ip", "route", "show", "default", capture_output=True).stdout.strip():
+        raise RuntimeError("unexpected default route")
     servers = []
     names = ("gw","peer","remote","broker","other")
     try:
