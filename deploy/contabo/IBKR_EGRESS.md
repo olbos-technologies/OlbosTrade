@@ -119,7 +119,7 @@ with no external interfaces, and uses synthetic addresses and listeners.
 It tests positive controls first, then allowed tuples, forbidden ports,
 same-bridge, cross-bridge, host access, unsolicited inbound, IPv6 and an
 unrelated path; finally an empty allowlist. It never runs the gateway.
-CI job ibkr-offline-network fails if tools or kernel support are missing.
+The required backend-tests CI job runs the offline lab and fails if tools or kernel support are missing. Required check names remain unchanged.
 Run only on disposable Linux: sudo unshare --net --mount --propagation
 private python3 deploy/contabo/ibkr_network_lab.py (one line).
 

@@ -34,12 +34,12 @@ def link(name, bridge, addr):
     ip("-n", name, "addr", "add", addr, "dev", name+"p")
 
 SERVER = "import socket,sys;s=socket.socket(socket.AF_INET6 if ':' in sys.argv[1] else socket.AF_INET);s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind((sys.argv[1],int(sys.argv[2])));s.listen();print('ready',flush=True)\nwhile True:\n c,a=s.accept();c.sendall(b'LAB');c.close()"
-CLIENT = "import socket,sys;s=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=1);assert s.recv(3)==b'LAB'"
+CLIENT = "import socket,sys;s=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=3);assert s.recv(3)==b'LAB'"
 
 def probe(source, addr, port, allowed):
     cmd = (sys.executable, "-c", CLIENT, addr, str(port))
     result = subprocess.run(ns(source,*cmd) if source else cmd,
-                            capture_output=True, timeout=4)
+                            capture_output=True, timeout=6)
     if (result.returncode == 0) != allowed:
         raise AssertionError((source,addr,port,allowed,result.stderr))
     print("PASS", source or "router", addr, port, "allowed" if allowed else "denied", flush=True)
@@ -79,6 +79,18 @@ def main():
         for name,addr,via in (("gw","fd91:1::2/64","fd91:1::1"),("remote","fd91:2::2/64","fd91:2::1")):
             ip("-n",name,"-6","addr","add",addr,"dev",name+"p","nodad")
             ip("-n",name,"-6","route","add","default","via",via)
+        # Pin synthetic neighbors to avoid IPv6 NDP timing and multicast
+        # behavior of disposable bridges; routing and packet filtering still
+        # must pass the same TCP positive and negative controls.
+        for name, bridge, endpoint, router in (
+            ("gw", "olbosibkr1", "fd91:1::2", "fd91:1::1"),
+            ("remote", "labwan", "fd91:2::2", "fd91:2::1"),
+        ):
+            endpoint_mac = json.loads(run("ip", "-n", name, "-j", "link", "show", "dev", name+"p", capture_output=True).stdout)[0]["address"]
+            bridge_mac = json.loads(run("ip", "-j", "link", "show", "dev", bridge, capture_output=True).stdout)[0]["address"]
+            ip("-6", "neigh", "replace", endpoint, "lladdr", endpoint_mac, "nud", "permanent", "dev", bridge)
+            ip("-n", name, "-6", "neigh", "replace", router, "lladdr", bridge_mac, "nud", "permanent", "dev", name+"p")
+            ip("link", "set", bridge, "type", "bridge", "mcast_snooping", "0")
         def server(name,addr,port):
             cmd=(sys.executable,"-u","-c",SERVER,addr,str(port))
             proc=subprocess.Popen(ns(name,*cmd) if name else cmd,stdout=subprocess.PIPE,text=True)
