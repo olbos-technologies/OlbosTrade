@@ -55,9 +55,12 @@ async def test_ops45_postgres_scoped_read_and_diagnostic():
             # Integrated adapter with real SQL and synthetic vendor wrapper.
             from ib_insync import IB
             ib=IB()
-            ib.isConnected=Mock(return_value=True)
+            ib.isConnected=Mock(return_value=False)
             ib.managedAccounts=Mock(return_value=["DU123"])
-            ib.connectAsync=AsyncMock()
+            async def connected(**kwargs):
+                ib.isConnected.return_value=True
+                ib.connectedEvent.emit()
+            ib.connectAsync=AsyncMock(side_effect=connected)
             ib.disconnect=Mock()
             ib.reqPositionsAsync=AsyncMock(return_value=[N(account="DU123",contract=N(conId=7),position=1)])
             ib.reqAllOpenOrdersAsync=AsyncMock(return_value=[])

@@ -8,19 +8,24 @@ from decimal import Decimal
 import re
 import time
 import uuid
+from typing import Mapping
+from types import MappingProxyType
 
 from sqlalchemy import text
-from app.broker.paper_commissioning import CommissioningRejected
+from app.broker.paper_commissioning import CommissioningRejected, validate_age
 
 
 @dataclass(frozen=True)
 class LedgerObservation:
     account: str
     organization_id: uuid.UUID
-    positions: dict
+    positions: Mapping[int, Decimal]
     observed_monotonic: float
     open_orders: None = None
     history_verified: bool = False
+
+    def __post_init__(self):
+        object.__setattr__(self, "positions", MappingProxyType(dict(self.positions)))
 
 
 async def read_scoped_fills(connection, *, authenticated_user_id, organization_id, account):
@@ -51,7 +56,8 @@ async def read_scoped_fills(connection, *, authenticated_user_id, organization_i
     result = await connection.execute(query, {"org": organization_id,
                                              "uid": authenticated_user_id, "account": account})
     rows = result.mappings().all()
-    if not rows or time.monotonic()-start > 30:
+    validate_age(start, time.monotonic())
+    if not rows:
         raise CommissioningRejected("ledger_unavailable")
     totals, seen = {}, set()
     for row in rows:
@@ -131,29 +137,51 @@ async def fresh_summary(session, account):
     """
     from types import SimpleNamespace
     wrapper = session.wrapper
-    req_id = session.client.getReqId()
     if getattr(wrapper, '_olbos_summary_active', False):
         raise CommissioningRejected('summary_already_active')
+    req_id = session.client.getReqId()
+    used = getattr(wrapper, '_olbos_summary_used_ids', None)
+    if used is None:
+        used = wrapper._olbos_summary_used_ids = set()
+    if type(req_id) is not int or req_id <= 0 or req_id in used:
+        raise CommissioningRejected('summary_request_id_reused_or_invalid')
     if any(req_id in mapping for mapping in (wrapper._futures, wrapper._results, wrapper._reqId2Contract)):
         raise CommissioningRejected('summary_request_collision')
     original = wrapper.accountSummary
+    original_end = wrapper.accountSummaryEnd
+    completed = False
     rows = []
     def capture(rid, acct, tag, value, currency):
         if rid == req_id:
             rows.append(SimpleNamespace(account=acct, tag=tag, value=value, currency=currency))
         original(rid, acct, tag, value, currency)
+    def capture_end(rid):
+        nonlocal completed
+        if rid == req_id:
+            completed = True
+        original_end(rid)
+    used.add(req_id)
     wrapper._olbos_summary_active = True
     future = None
     try:
         future = wrapper.startReq(req_id)
         wrapper.accountSummary = capture
+        wrapper.accountSummaryEnd = capture_end
         session.client.reqAccountSummary(req_id, "All", "NetLiquidation,TotalCashValue,BuyingPower")
         await future
+        if not completed:
+            raise CommissioningRejected('summary_completion_unverified')
         return balance_values(rows, account)
     finally:
+        import sys
+        primary_failure = sys.exc_info()[0] is not None
         try:
             wrapper.accountSummary = original
+            wrapper.accountSummaryEnd = original_end
             session.client.cancelAccountSummary(req_id)
+        except Exception:
+            if not primary_failure:
+                raise
         finally:
             # The pinned vendor's completion handler may leave state when
             # the future is cancelled. Remove ONLY this request's entries.
@@ -174,8 +202,9 @@ async def read_only_scoped_fills(connection, **scope):
     async with connection.begin():
         await connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         mode = (await connection.execute(text("SHOW transaction_read_only"))).scalar_one()
-        if mode != "on":
-            raise CommissioningRejected("read_only_required")
+        isolation = (await connection.execute(text("SHOW transaction_isolation"))).scalar_one()
+        if mode != "on" or isolation != "repeatable read":
+            raise CommissioningRejected("read_only_snapshot_required")
         return await read_scoped_fills(connection, **scope)
 
 
