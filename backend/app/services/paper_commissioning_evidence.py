@@ -121,3 +121,50 @@ def order_attributes(rows, account):
         result[o.permId]=(c.conId,c.secType,o.action,o.orderType,o.tif,total,filled,remaining,limit,stop,s.status,
                           bool(o.outsideRth),bool(o.transmit))
     return result
+
+async def fresh_summary(session, account):
+    """0.9.86 reqAccountSummaryAsync completes a request, not a row list.
+
+    Dedicated session only: use a unique request ID and capture the matching
+    wrapper callback, never the shared cache. Restore callback and cancel
+    subscription even on timeout. No concurrent summary consumers permitted.
+    """
+    from types import SimpleNamespace
+    wrapper = session.wrapper
+    req_id = session.client.getReqId()
+    original = wrapper.accountSummary
+    rows = []
+    def capture(rid, acct, tag, value, currency):
+        if rid == req_id:
+            rows.append(SimpleNamespace(account=acct, tag=tag, value=value, currency=currency))
+        original(rid, acct, tag, value, currency)
+    future = wrapper.startReq(req_id)
+    wrapper.accountSummary = capture
+    try:
+        session.client.reqAccountSummary(req_id, "All", "NetLiquidation,TotalCashValue,BuyingPower")
+        await future
+        return balance_values(rows, account)
+    finally:
+        wrapper.accountSummary = original
+        session.client.cancelAccountSummary(req_id)
+
+
+async def read_only_scoped_fills(connection, **scope):
+    """Require a fresh connection and transaction-level read-only enforcement."""
+    if connection.in_transaction():
+        raise CommissioningRejected("fresh_transaction_required")
+    async with connection.begin():
+        await connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        mode = (await connection.execute(text("SHOW transaction_read_only"))).scalar_one()
+        if mode != "on":
+            raise CommissioningRejected("read_only_required")
+        return await read_scoped_fills(connection, **scope)
+
+
+def require_authoritative_orders(ledger):
+    """Existing schema cannot attest a complete broker order snapshot.
+
+    No request flag, empty list or fill record can grant this authority.
+    Until a reviewed durable snapshot source exists, always refuse.
+    """
+    raise CommissioningRejected("authoritative_order_evidence_unavailable")

@@ -190,7 +190,7 @@ class PaperCommissioningClient:
         No cached accountSummaryAsync: request explicit account summary.
         The vendor request result is a fresh response, not a broker timestamp.
         """
-        from app.services.paper_commissioning_evidence import read_scoped_fills, balance_values, order_attributes
+        from app.services.paper_commissioning_evidence import read_only_scoped_fills, fresh_summary, order_attributes
         async with self.__lock:
             if not self.__connected:
                 return Diagnostic(False, False, False, reason="session_not_established")
@@ -198,9 +198,9 @@ class PaperCommissioningClient:
             try:
                 async def read():
                     validate_identity(self.__session, self.__account)
-                    ledger = await read_scoped_fills(connection, authenticated_user_id=authenticated_user_id,
+                    ledger = await read_only_scoped_fills(connection, authenticated_user_id=authenticated_user_id,
                         organization_id=expected_organization, account=self.__account)
-                    balances = balance_values(await self.__session.reqAccountSummaryAsync(), self.__account)
+                    balances = await fresh_summary(self.__session, self.__account)
                     validate_identity(self.__session, self.__account)
                     positions = quantities(await self.__session.reqPositionsAsync(), self.__account)
                     validate_identity(self.__session, self.__account)

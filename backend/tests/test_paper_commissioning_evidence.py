@@ -47,3 +47,28 @@ class EvidenceTests(IsolatedAsyncioTestCase):
         order.parentId=1
         with self.assertRaises(CommissioningRejected):
             order_attributes([row],"DU123")
+
+
+    async def test_actual_vendor_wrapper_summary_contract(self):
+        from ib_insync import IB
+        from app.services.paper_commissioning_evidence import fresh_summary
+        ib = IB()
+        ib.client.getReqId = Mock(return_value=41)
+        ib.client.cancelAccountSummary = Mock()
+        original = ib.wrapper.accountSummary
+        # Real wrapper methods, synthetic callbacks, no socket.
+        def request(rid, group, tags):
+            ib.wrapper.accountSummary(40,"DU123","NetLiquidation","999","USD")
+            for tag in tags.split(","):
+                ib.wrapper.accountSummary(rid,"DU123",tag,"100","USD")
+            ib.wrapper.accountSummaryEnd(rid)
+        ib.client.reqAccountSummary = Mock(side_effect=request)
+        balances = await fresh_summary(ib,"DU123")
+        self.assertEqual(balances["NetLiquidation"],Decimal(100))
+        self.assertEqual(ib.wrapper.accountSummary,original)
+        ib.client.cancelAccountSummary.assert_called_once_with(41)
+
+    def test_authoritative_order_evidence_required(self):
+        from app.services.paper_commissioning_evidence import require_authoritative_orders
+        with self.assertRaises(CommissioningRejected):
+            require_authoritative_orders(None)
