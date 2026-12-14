@@ -20,3 +20,7 @@ remain outstanding. The simulated cold reload is explicitly not a real reboot.
 No production startup path is changed. No gateway unlock is authorized.
 
 Evidence: CI must be inspected at the exact head; no pass claimed before logs.
+
+The synthetic upstream is a local outer-namespace address, so INPUT must also
+be denied (not only OUTPUT and FORWARD). Test direct container DNS in addition
+to embedded resolution during each protected phase.

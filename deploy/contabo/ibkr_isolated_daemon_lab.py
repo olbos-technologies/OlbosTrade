@@ -85,6 +85,11 @@ def main():
   ip daddr 192.0.2.53 udp dport 53 counter drop
   ip daddr 192.0.2.53 tcp dport 53 counter drop
  }
+ chain input_guard {
+  type filter hook input priority -300; policy accept;
+  ip daddr 192.0.2.53 udp dport 53 counter drop
+  ip daddr 192.0.2.53 tcp dport 53 counter drop
+ }
  chain forward_guard {
   type filter hook forward priority -300; policy accept;
   udp dport 53 counter drop
@@ -125,6 +130,8 @@ def main():
             baseline=hashes()
             def blocked():
                 before=log.read_text()
+                for proto in ("UDP","TCP"):
+                    query("probe","192.0.2.53",proto,False)
                 for proto in ("UDP","TCP"):
                     query("probe","127.0.0.11",proto,False)
                 time.sleep(.3)
