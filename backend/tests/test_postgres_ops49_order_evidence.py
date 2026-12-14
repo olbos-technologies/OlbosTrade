@@ -216,6 +216,52 @@ async def test_ops49_database_model_expression_parity(ledger):
 
 
 @pytest.mark.asyncio
+async def test_ops49_installed_trigger_contract(ledger):
+    """Verify trigger events, enablement, deferred sealing and pinned lookup path."""
+    engine, _ = ledger
+    async with engine.begin() as c:
+        schema = (await c.execute(text("SELECT current_schema()"))).scalar_one()
+        rows = (await c.execute(text("""
+            SELECT cls.relname, trg.tgname, trg.tgtype, trg.tgenabled,
+                   trg.tgdeferrable, trg.tginitdeferred, proc.proname,
+                   proc_ns.nspname, proc.proconfig
+              FROM pg_trigger trg
+              JOIN pg_class cls ON cls.oid=trg.tgrelid
+              JOIN pg_namespace ns ON ns.oid=cls.relnamespace
+              JOIN pg_proc proc ON proc.oid=trg.tgfoid
+              JOIN pg_namespace proc_ns ON proc_ns.oid=proc.pronamespace
+             WHERE ns.nspname=:schema AND NOT trg.tgisinternal
+               AND cls.relname IN ('brokerage_order_identities',
+                                   'brokerage_order_observations',
+                                   'brokerage_reconciliation_runs')
+        """), {"schema": schema})).all()
+        actual = {(r.relname, r.tgname):
+                  (r.tgtype, r.tgenabled, r.tgdeferrable, r.tginitdeferred,
+                   r.proname, r.nspname) for r in rows}
+        # tgtype bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8,
+        # UPDATE=16, TRUNCATE=32; a constraint trigger is AFTER ROW.
+        expected = {}
+        for table in ("brokerage_order_identities", "brokerage_order_observations",
+                      "brokerage_reconciliation_runs"):
+            expected[(table, "ops49_truncate")] = (34, "O", False, False, "ops49_immutable", schema)
+        for table in ("brokerage_order_identities", "brokerage_reconciliation_runs"):
+            expected[(table, "ops49_mutation")] = (27, "O", False, False, "ops49_immutable", schema)
+        for table in ("brokerage_order_identities", "brokerage_order_observations"):
+            expected[(table, "ops49_a_batch")] = (7, "O", False, False, "ops49_batch", schema)
+        expected[("brokerage_order_observations", "ops49_b_observation")] = (
+            31, "O", False, False, "ops49_observation", schema)
+        expected[("brokerage_order_observations", "ops49_seal")] = (
+            5, "O", True, True, "ops49_require_sealed", schema)
+        expected[("brokerage_reconciliation_runs", "ops49_run")] = (
+            7, "O", False, False, "ops49_run", schema)
+        assert actual == expected
+        for row in rows:
+            assert row.proconfig is not None
+            paths = [v for v in row.proconfig if v.startswith("search_path=")]
+            assert paths == [f"search_path=pg_catalog, {schema}, pg_temp"]
+
+
+@pytest.mark.asyncio
 async def test_ops49_capture_and_multileg(ledger):
     engine,s=ledger
     async with engine.begin() as c:
