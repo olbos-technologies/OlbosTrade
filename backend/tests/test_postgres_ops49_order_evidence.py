@@ -289,6 +289,8 @@ async def test_ops49_immutable_shadow_and_downgrade(ledger):
         cap=await capture(c,s,session,0)
         await seal(c,cap)
         await run(c,s,session,cap)
+        # Flush deferred seal checks so TRUNCATE reaches the immutability trigger.
+        await c.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
         for table in model.TABLES:
             for sql in (f"UPDATE {table.name} SET id=id",f"DELETE FROM {table.name}",f"TRUNCATE {table.name} CASCADE"):
                 with pytest.raises(DBAPIError) as err:
