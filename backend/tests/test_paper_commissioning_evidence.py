@@ -115,3 +115,32 @@ class EvidenceTests(IsolatedAsyncioTestCase):
         self.assertFalse(ib.wrapper._olbos_summary_active)
         for mapping in (ib.wrapper._futures, ib.wrapper._results, ib.wrapper._reqId2Contract):
             self.assertNotIn(41, mapping)
+
+    async def test_summary_cancel_preserved_when_cleanup_raises(self):
+        import asyncio
+        from ib_insync import IB
+        from app.services.paper_commissioning_evidence import fresh_summary
+        ib=IB()
+        ib.client.getReqId=Mock(return_value=41)
+        ib.client.cancelAccountSummary=Mock(side_effect=OSError("synthetic"))
+        started=asyncio.Event()
+        ib.client.reqAccountSummary=Mock(side_effect=lambda *args:started.set())
+        original=ib.wrapper.accountSummary
+        task=asyncio.create_task(fresh_summary(ib,"DU123"))
+        await started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(ib.wrapper.accountSummary,original)
+        self.assertFalse(ib.wrapper._olbos_summary_active)
+        for mapping in (ib.wrapper._futures,ib.wrapper._results,ib.wrapper._reqId2Contract):
+            self.assertNotIn(41,mapping)
+
+    def test_ledger_observation_immutable(self):
+        from app.services.paper_commissioning_evidence import LedgerObservation
+        positions={7:Decimal(2)}
+        obs=LedgerObservation("DU123",ORG,positions,100.0)
+        positions[7]=Decimal(9)
+        self.assertEqual(obs.positions,{7:Decimal(2)})
+        with self.assertRaises(TypeError):
+            obs.positions[7]=Decimal(3)

@@ -8,19 +8,24 @@ from decimal import Decimal
 import re
 import time
 import uuid
+from typing import Mapping
+from types import MappingProxyType
 
 from sqlalchemy import text
-from app.broker.paper_commissioning import CommissioningRejected
+from app.broker.paper_commissioning import CommissioningRejected, validate_age
 
 
 @dataclass(frozen=True)
 class LedgerObservation:
     account: str
     organization_id: uuid.UUID
-    positions: dict
+    positions: Mapping[int, Decimal]
     observed_monotonic: float
     open_orders: None = None
     history_verified: bool = False
+
+    def __post_init__(self):
+        object.__setattr__(self, "positions", MappingProxyType(dict(self.positions)))
 
 
 async def read_scoped_fills(connection, *, authenticated_user_id, organization_id, account):
@@ -51,7 +56,8 @@ async def read_scoped_fills(connection, *, authenticated_user_id, organization_i
     result = await connection.execute(query, {"org": organization_id,
                                              "uid": authenticated_user_id, "account": account})
     rows = result.mappings().all()
-    if not rows or time.monotonic()-start > 30:
+    validate_age(start, time.monotonic())
+    if not rows:
         raise CommissioningRejected("ledger_unavailable")
     totals, seen = {}, set()
     for row in rows:
@@ -151,9 +157,14 @@ async def fresh_summary(session, account):
         await future
         return balance_values(rows, account)
     finally:
+        import sys
+        primary_failure = sys.exc_info()[0] is not None
         try:
             wrapper.accountSummary = original
             session.client.cancelAccountSummary(req_id)
+        except Exception:
+            if not primary_failure:
+                raise
         finally:
             # The pinned vendor's completion handler may leave state when
             # the future is cancelled. Remove ONLY this request's entries.

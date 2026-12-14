@@ -11,11 +11,16 @@ from app.broker.paper_commissioning import PaperCommissioningClient, Commissioni
 
 def session():
     from eventkit import Event
-    return N(connectedEvent=Event(), disconnectedEvent=Event(), isConnected=Mock(return_value=True), managedAccounts=Mock(return_value=["DU123"]),
+    s = N(connectedEvent=Event(), disconnectedEvent=Event(), isConnected=Mock(return_value=False), managedAccounts=Mock(return_value=["DU123"]),
              connectAsync=AsyncMock(), disconnect=Mock(),
              reqPositionsAsync=AsyncMock(return_value=[
                  N(account="DU123", contract=N(conId=7), position=2)]),
              reqAllOpenOrdersAsync=AsyncMock(return_value=[N(order=N(account="DU123", permId=9))]))
+    async def connected(**kwargs):
+        s.isConnected.return_value=True
+        s.connectedEvent.emit()
+    s.connectAsync.side_effect=connected
+    return s
 
 
 def client(s, **overrides):
@@ -81,6 +86,7 @@ class CommissioningTests(IsolatedAsyncioTestCase):
         async def slow():
             await asyncio.sleep(1)
         s.reqPositionsAsync.side_effect = slow
+        s.isConnected.return_value=True
         result = await reconcile(s, expected_account="DU123", ledger_positions={},
                                  ledger_open_orders=set(), timeout=.01)
         self.assertFalse(result.available)
@@ -167,3 +173,83 @@ class CommissioningTests(IsolatedAsyncioTestCase):
         self.assertFalse((await diagnose(c, {}, set())).available)
         with self.assertRaises(CommissioningRejected):
             await c.connect()
+
+    async def test_preconnected_session_rejected_without_touching_transport(self):
+        s=session()
+        s.isConnected.return_value=True
+        with self.assertRaisesRegex(CommissioningRejected,"vendor_session_preconnected"):
+            client(s)
+        s.connectAsync.assert_not_awaited()
+        s.disconnect.assert_not_called()
+
+    async def test_preconnected_between_construction_and_connect(self):
+        s=session()
+        c=client(s)
+        s.isConnected.return_value=True
+        with self.assertRaisesRegex(CommissioningRejected,"vendor_session_preconnected"):
+            await c.connect()
+        s.connectAsync.assert_not_awaited()
+
+    async def test_duplicate_connected_event_during_handshake(self):
+        s=session()
+        async def duplicate(**kwargs):
+            s.isConnected.return_value=True
+            s.connectedEvent.emit()
+            s.connectedEvent.emit()
+        s.connectAsync.side_effect=duplicate
+        with self.assertRaises(CommissioningRejected):
+            await client(s).connect()
+        s.disconnect.assert_called_once()
+
+    async def test_generation_drift_blocks_next_request(self):
+        s=session()
+        c=client(s)
+        await c.connect()
+        async def drift():
+            s.disconnectedEvent.emit()
+            return []
+        s.reqPositionsAsync.side_effect=drift
+        result=await diagnose(c,{},set())
+        self.assertFalse(result.available)
+        s.reqAllOpenOrdersAsync.assert_not_awaited()
+
+    async def test_immutable_evidence_defensive_copy(self):
+        positions={7:Decimal(2)}
+        orders={9}
+        ev=evidence(positions,orders)
+        positions[7]=Decimal(99)
+        orders.add(10)
+        self.assertEqual(ev.positions,{7:Decimal(2)})
+        self.assertEqual(ev.open_orders,{9})
+        with self.assertRaises(TypeError):
+            ev.positions[7]=Decimal(3)
+        with self.assertRaises(AttributeError):
+            ev.open_orders.add(11)
+
+    async def test_cancel_preserved_when_disconnect_raises(self):
+        s=session()
+        c=client(s)
+        await c.connect()
+        started=asyncio.Event()
+        async def slow():
+            started.set()
+            await asyncio.sleep(10)
+        s.reqPositionsAsync.side_effect=slow
+        s.disconnect.side_effect=OSError("synthetic")
+        task=asyncio.create_task(diagnose(c,{},set()))
+        await started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse((await diagnose(c,{},set())).available)
+
+    async def test_stale_mid_collection_blocks_orders(self):
+        from unittest.mock import patch
+        s=session()
+        c=client(s)
+        await c.connect()
+        ev=evidence({},set(),observed_monotonic=100.0)
+        with patch("app.broker.paper_commissioning._monotonic",side_effect=[100.0,100.0,100.0,131.0]):
+            result=await c.diagnose(evidence=ev,expected_organization=ORG)
+        self.assertFalse(result.available)
+        s.reqAllOpenOrdersAsync.assert_not_awaited()
