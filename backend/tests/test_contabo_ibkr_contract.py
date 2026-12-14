@@ -43,8 +43,8 @@ class IBKRMigrationContract(unittest.TestCase):
     def test_shell_preflight_always_locked(self):
         compose = (ROOT / "docker-compose.coolify.ibkr.yml").read_text()
         block = compose.split("    command:\n      - |\n", 1)[1].split("    secrets:\n", 1)[0]
-        self.assertNotRegex(block.replace("$", ""), r"\$")
-        script = "\n".join(line[8:] for line in block.splitlines()).replace("$", "$")
+        self.assertNotRegex(block.replace("$$", ""), r"\$")
+        script = "\n".join(line[8:] for line in block.splitlines()).replace("$$", "$")
         with tempfile.TemporaryDirectory() as directory:
             password = Path(directory) / "dummy"
             password.write_text("synthetic-not-a-real-password")
