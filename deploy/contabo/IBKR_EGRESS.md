@@ -107,3 +107,27 @@ ownership, resource limits, independent security review, backend attachment
 with no general internet route and application-level read-only checks.
 The unconditional startup lock stays until a separate activation PR and
 explicit operator approval. OPS-3 staging and production unchanged.
+
+## OPS-4.3 audit and offline lab
+
+The original forward allow could precede broker-interface denial; broker
+isolation now takes precedence. A separate bridge-family forward table
+olbos_ibkr_l2 denies same-bridge forwarding. Both tables must be installed
+and inspected together; rollback deletes both owned tables only after
+endpoints stop. The lab runs in a fresh outer network and mount namespace,
+with no external interfaces, and uses synthetic addresses and listeners.
+It tests positive controls first, then allowed tuples, forbidden ports,
+same-bridge, cross-bridge, host access, unsolicited inbound, IPv6 and an
+unrelated path; finally an empty allowlist. It never runs the gateway.
+CI job ibkr-offline-network fails if tools or kernel support are missing.
+Run only on disposable Linux: sudo unshare --net --mount --propagation
+private python3 deploy/contabo/ibkr_network_lab.py (one line).
+
+Snapshot validate_gateway checks exact attachments, network IDs, member
+identity and selected privileges. It is not a monitoring service.
+Docker DNS forwarding (including UDP and embedded resolver), NAT behavior,
+live membership drift and reload/reboot persistence remain unverified.
+A host-level guard must detect missing/changed tables and stop the gateway
+before permitting restart; do not activate until that design is implemented
+and tested on the actual Engine. A namespace lab cannot prove Docker behavior.
+The unconditional startup lock remains unchanged.

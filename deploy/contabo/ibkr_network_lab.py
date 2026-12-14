@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Synthetic packet lab. Must execute inside an isolated outer net namespace.
+
+No Docker, real broker, DNS queries or external interfaces. Fail, never skip,
+if the kernel lacks the required support.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ibkr_egress import render
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+def ip(*args):
+    run("ip", *args)
+
+def ns(name, *args):
+    return ("ip", "netns", "exec", name, *args)
+
+def link(name, bridge, addr):
+    ip("netns", "add", name)
+    ip("link", "add", name+"h", "type", "veth", "peer", "name", name+"p")
+    ip("link", "set", name+"h", "master", bridge)
+    ip("link", "set", name+"h", "up")
+    ip("link", "set", name+"p", "netns", name)
+    ip("-n", name, "link", "set", name+"p", "up")
+    ip("-n", name, "link", "set", "lo", "up")
+    ip("-n", name, "addr", "add", addr, "dev", name+"p")
+
+SERVER = "import socket,sys;s=socket.socket(socket.AF_INET6 if ':' in sys.argv[1] else socket.AF_INET);s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind((sys.argv[1],int(sys.argv[2])));s.listen();print('ready',flush=True)\nwhile True:\n c,a=s.accept();c.sendall(b'LAB');c.close()"
+CLIENT = "import socket,sys;s=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=1);assert s.recv(3)==b'LAB'"
+
+def probe(source, addr, port, allowed):
+    cmd = (sys.executable, "-c", CLIENT, addr, str(port))
+    result = subprocess.run(ns(source,*cmd) if source else cmd,
+                            capture_output=True, timeout=4)
+    if (result.returncode == 0) != allowed:
+        raise AssertionError((source,addr,port,allowed,result.stderr))
+    print("PASS", source or "router", addr, port, "allowed" if allowed else "denied", flush=True)
+
+def main():
+    # The caller must unshare before any mutation. Refuse if any real NIC
+    # exists, or if still in the initial PID namespace's network namespace.
+    if os.geteuid() != 0 or os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net"):
+        raise RuntimeError("requires separate outer network namespace")
+    if set(os.listdir("/sys/class/net")) != {"lo"}:
+        raise RuntimeError("outer namespace is not empty")
+    servers = []
+    names = ("gw","peer","remote","broker","other")
+    try:
+        ip("link","set","lo","up")
+        for bridge, addr in (("olbosibkr1","10.91.1.1/24"),("olbosibkr0","10.91.2.1/24"),
+                             ("labwan","8.8.8.1/24"),("labother","10.91.3.1/24")):
+            ip("link","add",bridge,"type","bridge")
+            ip("addr","add",addr,"dev",bridge)
+            ip("link","set",bridge,"up")
+        for name, bridge, addr, gateway in (
+            ("gw","olbosibkr1","10.91.1.2/24","10.91.1.1"),
+            ("peer","olbosibkr1","10.91.1.3/24","10.91.1.1"),
+            ("remote","labwan","8.8.8.8/24","8.8.8.1"),
+            ("broker","olbosibkr0","10.91.2.2/24","10.91.2.1"),
+            ("other","labother","10.91.3.2/24","10.91.3.1")):
+            link(name,bridge,addr)
+            ip("-n",name,"route","add","default","via",gateway)
+        run("sysctl","-w","net.ipv4.ip_forward=1","net.ipv6.conf.all.forwarding=1")
+        for dev,addr in (("olbosibkr1","fd91:1::1/64"),("labwan","fd91:2::1/64")):
+            ip("-6","addr","add",addr,"dev",dev,"nodad")
+        for name,addr,via in (("gw","fd91:1::2/64","fd91:1::1"),("remote","fd91:2::2/64","fd91:2::1")):
+            ip("-n",name,"-6","addr","add",addr,"dev",name+"p","nodad")
+            ip("-n",name,"-6","route","add","default","via",via)
+        def server(name,addr,port):
+            cmd=(sys.executable,"-u","-c",SERVER,addr,str(port))
+            proc=subprocess.Popen(ns(name,*cmd) if name else cmd,stdout=subprocess.PIPE,text=True)
+            servers.append(proc)
+            import select
+            if not select.select([proc.stdout],[],[],5)[0] or proc.stdout.readline().strip()!="ready":
+                raise RuntimeError("lab listener failed")
+        for name,addr,port in (("remote","8.8.8.8",4000),("remote","8.8.8.8",443),
+                               ("remote","8.8.8.8",53),("peer","10.91.1.3",4000),
+                               ("broker","10.91.2.2",4000),("gw","10.91.1.2",4000),
+                               ("remote","fd91:2::2",4000),(None,"10.91.1.1",4000)):
+            server(name,addr,port)
+        cases=[("gw","8.8.8.8",4000,True),("gw","8.8.8.8",443,False),
+               ("gw","8.8.8.8",53,False),("gw","10.91.1.3",4000,False),
+               ("gw","10.91.2.2",4000,False),("gw","10.91.1.1",4000,False),
+               ("remote","10.91.1.2",4000,False),(None,"10.91.1.2",4000,False),
+               ("gw","fd91:2::2",4000,False),("other","8.8.8.8",443,True)]
+        # Positive controls: every endpoint works before installing policy.
+        for source,addr,port,_ in cases:
+            probe(source,addr,port,True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"policy.nft"
+            path.write_text(render([{"hostname":"ndc1.ibllc.com","ipv4":"8.8.8.8"}]))
+            run("nft","-c","-f",str(path))
+            run("nft","-f",str(path))
+            for case in cases:
+                probe(*case)
+            run("nft","list","table","inet","olbos_ibkr_guard")
+            run("nft","list","table","bridge","olbos_ibkr_l2")
+            run("nft","delete","table","inet","olbos_ibkr_guard")
+            run("nft","delete","table","bridge","olbos_ibkr_l2")
+            path.write_text(render([]))
+            run("nft","-f",str(path))
+            probe("gw","8.8.8.8",4000,False)
+            probe("other","8.8.8.8",443,True)
+    finally:
+        for proc in servers:
+            proc.terminate()
+            proc.wait(timeout=5)
+        for name in names:
+            subprocess.run(["ip","netns","delete",name],capture_output=True)
+
+if __name__=="__main__":
+    main()

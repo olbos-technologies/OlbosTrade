@@ -28,6 +28,21 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  ibkr-offline-network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline policy unit tests
+        run: python3 -m unittest discover -s backend/tests -p 'test_contabo_ibkr*.py' -v
+      - name: Isolated namespace packet tests
+        run: |
+          command -v nft
+          command -v ip
+          sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_network_lab.py
+
   backend-tests:
     # Pinned, not `ubuntu-latest`, because this job now depends on what the
     # runner image CONTAINS: the PostgreSQL it starts below. `ubuntu-latest`

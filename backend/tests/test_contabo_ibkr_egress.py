@@ -63,3 +63,23 @@ class EgressContract(unittest.TestCase):
                 m.render([{**r, "ipv4": addr}])
         with self.assertRaises(ValueError):
             m.render([{**r, "hostname": "example.com"}])
+
+    def test_gateway_attachment_drift(self):
+        n = networks()
+        for i, net in enumerate(n):
+            net["Id"] = str(i)
+            net["Containers"] = {"gateway": {}}
+        c = {"Id": "gateway", "NetworkSettings": {"Networks": {
+            net["Name"]: {"NetworkID": net["Id"]} for net in n}},
+            "HostConfig": {"CapDrop": ["NET_ADMIN", "NET_RAW"]}}
+        m.validate_gateway(n, c)
+        c["NetworkSettings"]["Networks"]["extra"] = {}
+        with self.assertRaises(ValueError):
+            m.validate_gateway(n, c)
+
+    def test_l2_and_broker_priority(self):
+        s = m.render([])
+        self.assertIn("table bridge olbos_ibkr_l2", s)
+        self.assertIn("meta ibrname", s)
+        self.assertLess(s.index('oifname "olbosibkr0" counter drop'),
+                        s.index('tcp dport'))

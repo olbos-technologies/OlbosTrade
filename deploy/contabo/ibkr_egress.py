@@ -54,6 +54,8 @@ def approved_addresses(records):
     for record in records:
         if set(record) != {"hostname", "ipv4"} or record["hostname"] not in HOSTS:
             raise ValueError("unapproved destination hostname")
+        if not isinstance(record["ipv4"], str):
+            raise ValueError("IPv4 must be a literal string")
         addr = ipaddress.IPv4Address(record["ipv4"])
         if not addr.is_global or addr.is_multicast or addr.is_reserved:
             raise ValueError("destination must be a global unicast IPv4 address")
@@ -71,13 +73,14 @@ def render(records):
         type filter hook forward priority -10; policy accept;
         iifname {{ "olbosibkr0", "olbosibkr1" }} meta nfproto ipv6 counter drop
         oifname {{ "olbosibkr0", "olbosibkr1" }} meta nfproto ipv6 counter drop
+        iifname "olbosibkr0" counter drop
+        oifname "olbosibkr0" counter drop
+        iifname "olbosibkr1" oifname "olbosibkr1" counter drop
         iifname "olbosibkr1" ct state invalid counter drop
         iifname "olbosibkr1" ip daddr @ibkr4 tcp dport {{ 4000, 4001 }} ct state {{ new, established }} counter accept
         iifname "olbosibkr1" counter drop
         oifname "olbosibkr1" ip saddr @ibkr4 tcp sport {{ 4000, 4001 }} ct state established counter accept
         oifname "olbosibkr1" counter drop
-        iifname "olbosibkr0" counter drop
-        oifname "olbosibkr0" counter drop
     }}
     chain host_guard {{
         type filter hook input priority -10; policy accept;
@@ -88,7 +91,33 @@ def render(records):
         oifname {{ "olbosibkr0", "olbosibkr1" }} counter drop
     }}
 }}
+table bridge olbos_ibkr_l2 {{
+    chain isolated_forward {{
+        type filter hook forward priority -300; policy accept;
+        meta ibrname {{ "olbosibkr0", "olbosibkr1" }} counter drop
+        meta obrname {{ "olbosibkr0", "olbosibkr1" }} counter drop
+    }}
+}}
 """
+
+
+def validate_gateway(networks, container):
+    """Offline snapshot check, not continuous enforcement."""
+    cid = container["Id"]
+    if not cid:
+        raise ValueError("missing gateway identity")
+    validate_networks(networks, cid)
+    actual = container["NetworkSettings"]["Networks"]
+    if set(actual) != set(BRIDGES):
+        raise ValueError("unexpected gateway attachment")
+    for n in networks:
+        if actual[n["Name"]].get("NetworkID") != n.get("Id") or not n.get("Id"):
+            raise ValueError("network identity drift")
+    host = container["HostConfig"]
+    if host.get("Privileged") or host.get("PortBindings") or host.get("CapAdd"):
+        raise ValueError("unsafe gateway privileges or published ports")
+    if not {"NET_ADMIN", "NET_RAW"}.issubset(host.get("CapDrop") or []):
+        raise ValueError("missing capability restrictions")
 
 
 def main():
