@@ -35,11 +35,12 @@ def require_isolation():
 def main():
     require_isolation()
     run("ip","link","set","lo","up")
-    run("mount","-t","sysfs","sysfs","/sys")
     # Synthetic upstream is local to the outer namespace. No path to Internet.
     run("ip","addr","add","192.0.2.53/32","dev","lo")
     with tempfile.TemporaryDirectory(prefix="ops46-") as tmp:
         p=pathlib.Path(tmp)
+        sysfs=p/"sysfs"
+        sysfs.mkdir()
         sock=p/"docker.sock"
         log=p/"dns.log"
         log.touch()
@@ -115,7 +116,17 @@ def main():
 }
 """
         saved=p/"policy.nft";saved.write_text(policy)
+        sysfs_mounted=False
+        net_sysfs_mounted=False
         try:
+            run("mount","-t","sysfs","sysfs",str(sysfs))
+            sysfs_mounted=True
+            run("mount","--bind",str(sysfs/"class"/"net"),"/sys/class/net")
+            net_sysfs_mounted=True
+            if not os.path.ismount("/sys/fs/cgroup"):
+                raise RuntimeError("runner cgroup mount is not visible")
+            if set(os.listdir("/sys/class/net"))!={"lo"}:
+                raise RuntimeError("sysfs interface view is not isolated")
             sink=subprocess.Popen([sys.executable,"-u","-c",SERVER,str(log)],stdout=subprocess.PIPE,text=True)
             if not select.select([sink.stdout],[],[],5)[0] or sink.stdout.readline().strip()!="ready":
                 raise RuntimeError("synthetic upstream not ready")
@@ -186,6 +197,10 @@ def main():
             stop()
             if sink is not None:
                 sink.terminate();sink.wait(timeout=5)
+            if net_sysfs_mounted:
+                run("umount","/sys/class/net")
+            if sysfs_mounted:
+                run("umount",str(sysfs))
             daemonlog.close()
 
 if __name__=="__main__":
