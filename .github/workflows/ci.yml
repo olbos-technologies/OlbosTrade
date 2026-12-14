@@ -132,6 +132,10 @@ jobs:
         working-directory: .
         run: |
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 deploy/contabo/ibkr_ops46_systemd_lab.py
+      - name: OPS-4.6 policy executable and watchdog drift regression
+        working-directory: .
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_service_lab.py
       - name: Disposable Docker DNS regression lab
         working-directory: .
         run: |

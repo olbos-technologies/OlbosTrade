@@ -14,6 +14,8 @@ import time
 
 from ibkr_dns_capture import SERVER, QUERY
 from ibkr_guard import fingerprint
+from ibkr_ops46_inventory import collect
+from ibkr_ops46_endpoint import validate
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, timeout=45, **kwargs)
@@ -141,7 +143,7 @@ def main():
                 raise RuntimeError("synthetic upstream not ready")
             for proto in ("UDP","TCP"):
                 run(sys.executable,"-c",QUERY,"10.46.1.1","host-baseline-"+proto.lower()+".invalid",proto)
-            docker("network","create","--internal","--subnet","10.46.2.0/24","ops46-private")
+            docker("network","create","--internal","--subnet","10.46.2.0/24","-o","com.docker.network.bridge.name=ops46priv0","ops46-private")
             docker("run","-d","--name","probe","--network","ops46-egress","--dns","10.46.1.1","--restart","no","ops46-local:lab","/busybox","sleep","600")
             docker("network","connect","ops46-private","probe")
             pid=dout("inspect","-f","{{.State.Pid}}","probe")
@@ -149,6 +151,28 @@ def main():
             print("Outer routes:",output("ip","-4","route","show"),flush=True)
             if output("ip","-4","route","show","default") or output("ip","-6","route","show","default"):
                 raise RuntimeError("unexpected external route after Docker startup")
+            # Two real disposable Docker endpoints; no synthetic identity strings.
+            docker("run","-d","--name","inventory-peer","--network","ops46-private","--restart","no","ops46-local:lab","/busybox","sleep","600")
+            nid=dout("network","inspect","-f","{{.Id}}","ops46-private")
+            roles={role:dout("inspect","-f","{{.Id}}",name) for role,name in (("diag","probe"),("gateway","inventory-peer"))}
+            def peer_links(pid):
+                if os.readlink(f"/proc/{pid}/ns/net") in (os.readlink("/proc/1/ns/net"),os.readlink("/proc/self/ns/net")):
+                    raise RuntimeError("unsafe peer namespace")
+                return json.loads(output("nsenter","-t",str(pid),"-n","ip","-j","-d","addr","show"))
+            def inventory():
+                return collect(nid,"ops46priv0",roles,lambda n:json.loads(dout("network","inspect",n))[0],lambda c:json.loads(dout("inspect","--type","container",c))[0],lambda:json.loads(output("ip","-j","-d","link","show")),peer_links)
+            expected=inventory()
+            validate(expected,inventory())
+            docker("run","-d","--name","inventory-stranger","--network","ops46-private","--restart","no","ops46-local:lab","/busybox","sleep","600")
+            try:
+                inventory()
+            except ValueError as exc:
+                if str(exc)!="membership drift":raise
+            else:raise AssertionError("unexpected real Docker member accepted")
+            docker("rm","-f","inventory-stranger")
+            validate(expected,inventory())
+            docker("rm","-f","inventory-peer")
+            print("PASS actual Docker and kernel endpoint inventory and membership drift",flush=True)
             before_direct=log.read_text().splitlines()
             for proto in ("UDP","TCP"):
                 query("probe","10.46.1.1",proto,True)

@@ -50,3 +50,13 @@ and uses synthetic processes only; actual boot/reboot and production integration
 remain blocked.
 
 Baseline 029dfaf: all three CI jobs green; backend 4716 passed, one expected failure; PostgreSQL 230 passed zero skipped; frontend 1292; E2E 592. Added read-only Docker/kernel inventory contract and mandatory discovery tests, locked systemd unit templates, and offline QEMU serial-evidence harness. Actual inventory against live disposable Docker, executable boot-service integration, independent watchdog enforcement and reviewed guest fixture/reboot evidence are still outstanding. No production startup path changed.
+
+Baseline ef73814: all three checks passed, backend 4721 passed/1 xfailed,
+PostgreSQL 230 passed/0 skipped, frontend 1292, E2E 592. New mandatory lab
+collects real Docker/kernel endpoint inventory and rejects a third attached
+container. Added namespace-only policy and watchdog executables and actual
+policy digest/guard drift test. The persistent service templates remain locked
+and are not connected to these executables; the watchdog test is not a complete
+systemd integration test. Reboot evidence validator now rejects malformed UUIDs
+and rechecks the copied image digest; mandatory unit tests validate evidence
+shape, not a real reboot. Reviewed guest fixture remains unavailable.
