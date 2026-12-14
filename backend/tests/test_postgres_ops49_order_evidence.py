@@ -417,6 +417,90 @@ async def test_ops49_parent_graph_and_session_aliases(ledger):
             await seal(c,cap)
 
 @pytest.mark.asyncio
+async def test_ops49_oms_mapping_claim_scope_and_attempts(ledger):
+    """OMS mappings are tenant-scoped, paper-only, and remain unverified claims."""
+    engine, s = ledger
+    async with engine.begin() as c:
+        async def oms_order(org, environment):
+            intent, order, correlation = uuid4(), uuid4(), uuid4()
+            await c.execute(text("""
+                INSERT INTO trade_intents
+                    (id,organization_id,source,execution_mode,environment,asset_class,
+                     symbol_display,side,quantity,order_type,idempotency_key,correlation_id)
+                VALUES (:i,:o,'manual','manual',:env,'equity','TEST','buy',1,
+                        'limit',:key,:corr)
+            """), dict(i=intent, o=org, env=environment, key=str(intent), corr=correlation))
+            await c.execute(text("""
+                INSERT INTO oms_orders
+                    (id,organization_id,intent_id,environment,symbol_display,asset_class,
+                     side,order_type,quantity,correlation_id,updated_at)
+                VALUES (:i,:o,:intent,:env,'TEST','equity','buy','limit',1,:corr,now())
+            """), dict(i=order, o=org, intent=intent, env=environment, corr=correlation))
+            return order
+
+        async def attempt(order):
+            ident = uuid4()
+            await c.execute(text("""
+                INSERT INTO oms_order_attempts
+                    (id,order_id,attempt_number,client_order_id)
+                VALUES (:i,:order,1,:client)
+            """), dict(i=ident, order=order, client=str(ident)))
+            return ident
+
+        foreign_org = uuid4()
+        await c.execute(text(
+            "INSERT INTO organizations (id,name,kind) VALUES (:i,'foreign fixture','team')"
+        ), dict(i=foreign_org))
+        good = await oms_order(s["o"], "paper")
+        other = await oms_order(s["o"], "paper")
+        live = await oms_order(s["o"], "live")
+        foreign = await oms_order(foreign_org, "paper")
+        good_attempt = await attempt(good)
+        other_attempt = await attempt(other)
+        session = uuid4()
+        identity_id = await identity(c, s)
+        inst = await instrument(c)
+        cap = await capture(c, s, session)
+        st = await state(c, s, session, cap, identity_id, expected_claim_count=2)
+        await leg(c, s, session, st, identity_id, inst)
+
+        async def claim(order, attempt_id=None, **extra):
+            return await observation(
+                c, s, "OMS_MAPPING_CLAIM", session, parent_observation_id=st,
+                order_identity_id=identity_id, oms_order_id=order,
+                oms_attempt_id=attempt_id, sealed=True, **extra
+            )
+
+        for order, attempt_id, message in (
+            (foreign, None, "invalid OMS claim scope"),
+            (live, None, "invalid OMS claim scope"),
+            (good, other_attempt, "invalid attempt claim"),
+            (uuid4(), None, "invalid OMS claim scope"),
+            (good, uuid4(), "invalid attempt claim"),
+        ):
+            with pytest.raises(DBAPIError, match=message):
+                async with c.begin_nested():
+                    await claim(order, attempt_id)
+
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await claim(good, good_attempt, verified=True)
+        await claim(good)
+        await claim(good, good_attempt)
+        await seal(c, st)
+        await seal(c, cap)
+        claims = (await c.execute(text("""
+            SELECT oms_order_id, oms_attempt_id, verified
+              FROM brokerage_order_observations
+             WHERE parent_observation_id=:state AND record_kind='OMS_MAPPING_CLAIM'
+        """), dict(state=st))).all()
+        assert len(claims) == 2
+        assert {(row.oms_order_id, row.oms_attempt_id, row.verified) for row in claims} == {
+            (good, None, False), (good, good_attempt, False)
+        }
+
+
+@pytest.mark.asyncio
 async def test_ops49_scope_and_financial_link(ledger):
     engine,s=ledger
     async with engine.begin() as c:
