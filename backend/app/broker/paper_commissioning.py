@@ -136,22 +136,52 @@ class PaperCommissioningClient:
             raise CommissioningRejected("unsafe_commissioning_configuration")
         if not isinstance(expected_account, str) or not re.fullmatch(r"DU[0-9]+", expected_account):
             raise CommissioningRejected("paper_account_required")
+        # A session is permanently dedicated to its first adapter. No reuse
+        # after disconnect: late callbacks must not cross ownership boundaries.
+        if getattr(session, "_olbos_commissioning_owned", False):
+            raise CommissioningRejected("vendor_session_already_owned")
+        session._olbos_commissioning_owned = True
         self.__session = session
         self.__account = expected_account
         self.__connected = False
         self.__lock = asyncio.Lock()
         self.__generation = 0
+        self.__connecting = False
+        self.__retired = False
+        # Require lifecycle events rather than guessing from isConnected().
+        try:
+            session.connectedEvent += self.__vendor_connected
+            session.disconnectedEvent += self.__vendor_disconnected
+        except Exception:
+            self.__retired = True
+            raise CommissioningRejected("vendor_lifecycle_unavailable") from None
+
+    def __vendor_connected(self, *args):
+        if not self.__connecting:
+            self.__invalidate()
+
+    def __vendor_disconnected(self, *args):
+        self.__invalidate()
+
+    def __invalidate(self):
+        self.__generation += 1
+        self.__connected = False
+        self.__retired = True
 
     async def connect(self):
         async with self.__lock:
-            if self.__connected:
-                raise CommissioningRejected("already_connected")
+            if self.__connected or self.__retired:
+                raise CommissioningRejected("session_not_reusable")
+            generation = self.__generation
+            self.__connecting = True
             try:
                 await asyncio.wait_for(self.__session.connectAsync(
                     host="ibkr-gateway", port=4004, clientId=2,
                     readonly=True, account=self.__account, timeout=5,
                     raiseSyncErrors=True), timeout=6)
                 validate_identity(self.__session, self.__account)
+                if self.__retired or generation != self.__generation:
+                    raise CommissioningRejected("session_invalidated")
                 self.__connected = True
                 self.__generation += 1
             except asyncio.CancelledError:
@@ -160,6 +190,8 @@ class PaperCommissioningClient:
             except Exception:
                 self.disconnect()
                 raise CommissioningRejected("paper_connection_rejected") from None
+            finally:
+                self.__connecting = False
 
     async def diagnose(self, *, evidence, expected_organization):
         async with self.__lock:
@@ -223,8 +255,7 @@ class PaperCommissioningClient:
                 return Diagnostic(False, False, False, reason="reconciliation_unavailable")
 
     def disconnect(self):
-        self.__connected = False
-        self.__generation += 1
+        self.__invalidate()
         try:
             self.__session.disconnect()
         except Exception:

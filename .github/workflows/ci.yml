@@ -252,7 +252,8 @@ jobs:
             tests/test_worker_scope_pg.py \
             tests/test_postgres_broker_execution_ledger.py \
             tests/test_postgres_broker_fill_concurrency.py \
-            tests/test_postgres_execution_recovery.py
+            tests/test_postgres_execution_recovery.py \
+            tests/test_postgres_ops45_commissioning.py
           rc=$?
           set -e
           echo "pytest exit status: $rc"

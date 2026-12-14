@@ -72,3 +72,46 @@ class EvidenceTests(IsolatedAsyncioTestCase):
         from app.services.paper_commissioning_evidence import require_authoritative_orders
         with self.assertRaises(CommissioningRejected):
             require_authoritative_orders(None)
+
+    async def test_summary_timeout_and_cancel_cleanup(self):
+        import asyncio
+        from ib_insync import IB
+        from app.services.paper_commissioning_evidence import fresh_summary
+        for cancel in (False, True):
+            ib = IB()
+            ib.client.getReqId = Mock(return_value=41)
+            ib.client.cancelAccountSummary = Mock()
+            started = asyncio.Event()
+            ib.client.reqAccountSummary = Mock(side_effect=lambda *args: started.set())
+            original = ib.wrapper.accountSummary
+            if cancel:
+                task = asyncio.create_task(fresh_summary(ib, "DU123"))
+                await started.wait()
+                with self.assertRaises(CommissioningRejected):
+                    await fresh_summary(ib, "DU123")
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            else:
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(fresh_summary(ib, "DU123"), .05)
+            self.assertEqual(ib.wrapper.accountSummary, original)
+            ib.client.cancelAccountSummary.assert_called_once_with(41)
+            for mapping in (ib.wrapper._futures, ib.wrapper._results, ib.wrapper._reqId2Contract):
+                self.assertNotIn(41, mapping)
+            self.assertFalse(ib.wrapper._olbos_summary_active)
+
+    async def test_summary_transport_failure_cleanup(self):
+        from ib_insync import IB
+        from app.services.paper_commissioning_evidence import fresh_summary
+        ib = IB()
+        ib.client.getReqId = Mock(return_value=41)
+        ib.client.reqAccountSummary = Mock(side_effect=OSError("synthetic"))
+        ib.client.cancelAccountSummary = Mock(side_effect=OSError("synthetic"))
+        original = ib.wrapper.accountSummary
+        with self.assertRaises(OSError):
+            await fresh_summary(ib, "DU123")
+        self.assertEqual(ib.wrapper.accountSummary, original)
+        self.assertFalse(ib.wrapper._olbos_summary_active)
+        for mapping in (ib.wrapper._futures, ib.wrapper._results, ib.wrapper._reqId2Contract):
+            self.assertNotIn(41, mapping)

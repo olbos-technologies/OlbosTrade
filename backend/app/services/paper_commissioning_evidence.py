@@ -132,21 +132,39 @@ async def fresh_summary(session, account):
     from types import SimpleNamespace
     wrapper = session.wrapper
     req_id = session.client.getReqId()
+    if getattr(wrapper, '_olbos_summary_active', False):
+        raise CommissioningRejected('summary_already_active')
+    if any(req_id in mapping for mapping in (wrapper._futures, wrapper._results, wrapper._reqId2Contract)):
+        raise CommissioningRejected('summary_request_collision')
     original = wrapper.accountSummary
     rows = []
     def capture(rid, acct, tag, value, currency):
         if rid == req_id:
             rows.append(SimpleNamespace(account=acct, tag=tag, value=value, currency=currency))
         original(rid, acct, tag, value, currency)
-    future = wrapper.startReq(req_id)
-    wrapper.accountSummary = capture
+    wrapper._olbos_summary_active = True
+    future = None
     try:
+        future = wrapper.startReq(req_id)
+        wrapper.accountSummary = capture
         session.client.reqAccountSummary(req_id, "All", "NetLiquidation,TotalCashValue,BuyingPower")
         await future
         return balance_values(rows, account)
     finally:
-        wrapper.accountSummary = original
-        session.client.cancelAccountSummary(req_id)
+        try:
+            wrapper.accountSummary = original
+            session.client.cancelAccountSummary(req_id)
+        finally:
+            # The pinned vendor's completion handler may leave state when
+            # the future is cancelled. Remove ONLY this request's entries.
+            if future is not None and not future.done():
+                future.cancel()
+            elif future is not None and not future.cancelled():
+                future.exception()
+            wrapper._futures.pop(req_id, None)
+            wrapper._results.pop(req_id, None)
+            wrapper._reqId2Contract.pop(req_id, None)
+            wrapper._olbos_summary_active = False
 
 
 async def read_only_scoped_fills(connection, **scope):

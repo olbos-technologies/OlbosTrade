@@ -10,7 +10,8 @@ from app.broker.paper_commissioning import PaperCommissioningClient, Commissioni
 
 
 def session():
-    return N(isConnected=Mock(return_value=True), managedAccounts=Mock(return_value=["DU123"]),
+    from eventkit import Event
+    return N(connectedEvent=Event(), disconnectedEvent=Event(), isConnected=Mock(return_value=True), managedAccounts=Mock(return_value=["DU123"]),
              connectAsync=AsyncMock(), disconnect=Mock(),
              reqPositionsAsync=AsyncMock(return_value=[
                  N(account="DU123", contract=N(conId=7), position=2)]),
@@ -139,3 +140,30 @@ class CommissioningTests(IsolatedAsyncioTestCase):
             await task
         s.disconnect.assert_called_once()
         self.assertFalse((await diagnose(c, {}, set())).available)
+
+    async def test_session_exclusive_even_after_disconnect(self):
+        s = session()
+        c = client(s)
+        with self.assertRaises(CommissioningRejected):
+            client(s)
+        await c.connect()
+        c.disconnect()
+        with self.assertRaises(CommissioningRejected):
+            client(s)
+        with self.assertRaises(CommissioningRejected):
+            await c.connect()
+
+    async def test_vendor_reconnect_invalidates_inflight_read(self):
+        s = session()
+        c = client(s)
+        await c.connect()
+        async def drift():
+            s.disconnectedEvent.emit()
+            s.connectedEvent.emit()
+            return []
+        s.reqPositionsAsync.side_effect = drift
+        result = await diagnose(c, {}, {9})
+        self.assertFalse(result.available or result.execution_authorized)
+        self.assertFalse((await diagnose(c, {}, set())).available)
+        with self.assertRaises(CommissioningRejected):
+            await c.connect()
