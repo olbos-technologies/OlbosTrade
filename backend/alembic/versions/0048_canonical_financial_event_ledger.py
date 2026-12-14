@@ -96,8 +96,8 @@ down_revision="0047"
 branch_labels=None
 depends_on=None
 FUNCTIONS=(
-    """CREATE FUNCTION ops48_parent() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE prior record;
+    """CREATE FUNCTION ops48_parent() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $
+DECLARE prior record; evidence record;
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'immutable ledger' USING ERRCODE='55000'; END IF;
  IF TG_OP='UPDATE' THEN
@@ -110,18 +110,20 @@ BEGIN
      IF NEW.expected_movement_count<>(SELECT count(*) FROM brokerage_event_movements WHERE event_id=NEW.id) THEN RAISE EXCEPTION 'movement count mismatch'; END IF;
      IF NEW.expected_movement_count>0 AND (SELECT max(movement_index) FROM brokerage_event_movements WHERE event_id=NEW.id)<>NEW.expected_movement_count-1 THEN RAISE EXCEPTION 'movement index gap'; END IF;
      IF NEW.event_type='SETTLEMENT' AND NEW.record_kind='CANONICAL_EVENT' AND NEW.revision_action<>'VOID' THEN
-       IF EXISTS (SELECT 1 FROM brokerage_event_movements WHERE event_id=NEW.id AND (movement_type<>'CASH' OR balance_category='UNCLASSIFIED'))
-       OR EXISTS (SELECT 1 FROM brokerage_event_movements WHERE event_id=NEW.id GROUP BY currency HAVING sum(signed_amount)<>0 OR count(DISTINCT balance_category)<2)
+       IF EXISTS (SELECT 1 FROM brokerage_event_movements WHERE event_id=NEW.id AND (movement_type<>'CASH' OR balance_category='UNCLASSIFIED' OR (balance_category='UNSETTLED_PAYABLE' AND signed_amount<=0) OR (balance_category='UNSETTLED_RECEIVABLE' AND signed_amount>=0)))
+       OR EXISTS (SELECT 1 FROM brokerage_event_movements WHERE event_id=NEW.id GROUP BY currency HAVING sum(signed_amount)<>0 OR count(*) FILTER (WHERE balance_category='SETTLED_CASH')=0 OR count(*) FILTER (WHERE balance_category IN ('UNSETTLED_PAYABLE','UNSETTLED_RECEIVABLE'))=0)
        THEN RAISE EXCEPTION 'invalid settlement transfer'; END IF;
      END IF;
    END IF;
    RETURN NEW;
  END IF;
  IF NEW.sealed THEN RAISE EXCEPTION 'insert unsealed then seal'; END IF;
+ SELECT * INTO evidence FROM brokerage_evidence_batches WHERE id=NEW.evidence_batch_id;
+ IF NOT FOUND OR evidence.organization_id<>NEW.organization_id OR evidence.brokerage_account_id<>NEW.brokerage_account_id OR evidence.source_type<>'synthetic' OR evidence.completion_status<>'complete' OR NEW.recorded_at<evidence.received_at THEN RAISE EXCEPTION 'invalid evidence batch'; END IF;
  IF TG_TABLE_NAME='brokerage_account_baselines' THEN
    IF NEW.supersedes_baseline_id IS NOT NULL THEN
      SELECT * INTO prior FROM brokerage_account_baselines WHERE id=NEW.supersedes_baseline_id;
-     IF NOT FOUND OR NOT prior.sealed OR prior.organization_id<>NEW.organization_id OR prior.brokerage_account_id<>NEW.brokerage_account_id OR prior.effective_at<>NEW.effective_at OR prior.baseline_version+1<>NEW.baseline_version THEN RAISE EXCEPTION 'invalid baseline predecessor'; END IF;
+     IF NOT FOUND OR NOT prior.sealed OR prior.organization_id<>NEW.organization_id OR prior.brokerage_account_id<>NEW.brokerage_account_id OR prior.effective_at<>NEW.effective_at OR prior.baseline_version+1<>NEW.baseline_version OR NEW.recorded_at<prior.recorded_at THEN RAISE EXCEPTION 'invalid baseline predecessor'; END IF;
    END IF;
  ELSE
    IF NEW.record_kind='SOURCE_OBSERVATION' THEN
@@ -129,19 +131,19 @@ BEGIN
      IF NOT FOUND OR NOT prior.sealed OR prior.record_kind<>'CANONICAL_EVENT' OR prior.organization_id<>NEW.organization_id OR prior.brokerage_account_id<>NEW.brokerage_account_id OR prior.event_namespace<>NEW.event_namespace OR prior.provider_event_key<>NEW.provider_event_key OR prior.event_version<>NEW.event_version OR prior.event_type<>NEW.event_type OR prior.effective_at<>NEW.effective_at OR prior.economic_sha256<>NEW.economic_sha256 OR prior.normalization_version<>NEW.normalization_version THEN RAISE EXCEPTION 'observation mismatch'; END IF;
    ELSIF NEW.supersedes_event_id IS NOT NULL THEN
      SELECT * INTO prior FROM brokerage_account_events WHERE id=NEW.supersedes_event_id;
-     IF NOT FOUND OR NOT prior.sealed OR prior.record_kind<>'CANONICAL_EVENT' OR prior.revision_action='VOID' OR prior.organization_id<>NEW.organization_id OR prior.brokerage_account_id<>NEW.brokerage_account_id OR prior.event_namespace<>NEW.event_namespace OR prior.provider_event_key<>NEW.provider_event_key OR prior.event_version+1<>NEW.event_version OR prior.event_type<>NEW.event_type OR prior.normalization_version<>NEW.normalization_version THEN RAISE EXCEPTION 'invalid event predecessor'; END IF;
+     IF NOT FOUND OR NOT prior.sealed OR prior.record_kind<>'CANONICAL_EVENT' OR prior.revision_action='VOID' OR prior.organization_id<>NEW.organization_id OR prior.brokerage_account_id<>NEW.brokerage_account_id OR prior.event_namespace<>NEW.event_namespace OR prior.provider_event_key<>NEW.provider_event_key OR prior.event_version+1<>NEW.event_version OR NEW.recorded_at<prior.recorded_at OR prior.event_type<>NEW.event_type OR prior.normalization_version<>NEW.normalization_version THEN RAISE EXCEPTION 'invalid event predecessor'; END IF;
    END IF;
  END IF;
  RETURN NEW;
 END $$""",
-    """CREATE FUNCTION ops48_require_sealed() RETURNS trigger LANGUAGE plpgsql AS $$
+    """CREATE FUNCTION ops48_require_sealed() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $
 DECLARE ok boolean;
 BEGIN
  EXECUTE format('SELECT sealed FROM %I.%I WHERE id=$1',TG_TABLE_SCHEMA,TG_TABLE_NAME) INTO ok USING NEW.id;
  IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'unsealed ledger parent at commit'; END IF;
  RETURN NULL;
 END $$""",
-    """CREATE FUNCTION ops48_child() RETURNS trigger LANGUAGE plpgsql AS $$
+    """CREATE FUNCTION ops48_child() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $
 DECLARE p record; inst record;
 BEGIN
  IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'immutable ledger child' USING ERRCODE='55000'; END IF;
@@ -164,13 +166,18 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$""",
-    """CREATE FUNCTION ops48_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable ledger' USING ERRCODE='55000'; END $$""",
+    """CREATE FUNCTION ops48_no_truncate() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $ BEGIN RAISE EXCEPTION 'immutable ledger' USING ERRCODE='55000'; END $$""",
 )
 def upgrade():
     for table in TABLES:
         table.create(op.get_bind())
+    # Pin the actual ledger schema; pg_catalog first, pg_temp last.
+    # Avoid temporary or alternate-schema tables shadowing integrity lookups.
+    bind=op.get_bind()
+    schema=bind.execute(text('SELECT current_schema()')).scalar_one()
+    quoted=bind.dialect.identifier_preparer.quote_schema(schema)
     for statement in FUNCTIONS:
-        op.execute(statement)
+        op.execute(statement.replace('SET search_path FROM CURRENT', f'SET search_path TO pg_catalog, {quoted}, pg_temp'))
     for table in (baselines,events):
         op.execute(f"CREATE TRIGGER ops48_parent BEFORE INSERT OR UPDATE OR DELETE ON {table.name} FOR EACH ROW EXECUTE FUNCTION ops48_parent()")
         op.execute(f"CREATE CONSTRAINT TRIGGER ops48_seal AFTER INSERT ON {table.name} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ops48_require_sealed()")

@@ -7,7 +7,7 @@ from uuid import uuid4
 from decimal import Decimal
 import pytest
 import pytest_asyncio
-from sqlalchemy import text, inspect
+from sqlalchemy import text, inspect, UniqueConstraint
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -102,6 +102,20 @@ async def test_ops48_chain_parity_and_baseline(ledger):
                     assert x["type"].compile(dialect=sync.dialect)==t.c[x["name"]].type.compile(dialect=sync.dialect)
                 assert {x["name"] for x in ins.get_foreign_keys(t.name)}=={x.name for x in t.foreign_key_constraints}
                 assert {x["name"] for x in ins.get_check_constraints(t.name)}=={x.name for x in t.constraints if x.__class__.__name__=="CheckConstraint"}
+                expected={x.name:x for x in t.foreign_key_constraints}
+                for fk in ins.get_foreign_keys(t.name):
+                    constraint=expected[fk["name"]]
+                    assert fk["constrained_columns"]==[e.parent.name for e in constraint.elements]
+                    assert fk["referred_table"]==constraint.elements[0].target_fullname.split(".")[0]
+                    assert fk["referred_columns"]==[e.target_fullname.split(".")[-1] for e in constraint.elements]
+                    assert fk["options"]["ondelete"]=="RESTRICT"
+                assert {x["name"]:tuple(x["column_names"]) for x in ins.get_unique_constraints(t.name)}=={x.name:tuple(x.columns.keys()) for x in t.constraints if isinstance(x,UniqueConstraint)}
+                indexes={x["name"]:x for x in ins.get_indexes(t.name) if not x.get("duplicates_constraint")}
+                assert {n:(tuple(x["column_names"]),x["unique"]) for n,x in indexes.items()}=={x.name:(tuple(x.columns.keys()),x.unique) for x in t.indexes}
+                if t is model.events:
+                    predicate=indexes["uq_bae_canonical_revision"]["dialect_options"]["postgresql_where"]
+                    assert "record_kind" in predicate and "CANONICAL_EVENT" in predicate
+                assert ins.get_pk_constraint(t.name)["constrained_columns"]==list(t.primary_key.columns.keys())
         await c.run_sync(parity)
         i=uuid4()
         await c.execute(text("""INSERT INTO brokerage_account_baselines
@@ -191,3 +205,86 @@ async def test_ops48_concurrent_event_and_late_child(ledger):
             async with c.begin_nested():
                 await movement(c,s,i,index=1)
         assert (await c.execute(text("SELECT count(*) FROM brokerage_event_movements"))).scalar_one()==1
+
+@pytest.mark.asyncio
+async def test_ops48_concurrent_uncommitted_parent_and_seal(ledger):
+    engine,s=ledger
+    async with engine.connect() as owner:
+        async with owner.begin():
+            i=await event(owner,s)
+            await movement(owner,s,i)
+            # A separate transaction cannot see an uncommitted parent.
+            async with engine.begin() as rival:
+                await rejected(rival,"INSERT INTO brokerage_event_movements (id,organization_id,brokerage_account_id,event_id,movement_index,movement_type,currency,balance_category,signed_amount,effective_at) VALUES (:id,:o,:a,:e,1,'CASH','USD','SETTLED_CASH',1,'2026-01-01 00:00:00+00')",dict(s,id=uuid4(),e=i))
+            await seal(owner,"brokerage_account_events",i)
+            async with engine.begin() as rival:
+                with pytest.raises(DBAPIError):
+                    async with rival.begin_nested():
+                        await movement(rival,s,i,index=1)
+        # After commit the parent is visible but sealed. No late insertion.
+        async with engine.begin() as rival:
+            with pytest.raises(DBAPIError):
+                async with rival.begin_nested():
+                    await movement(rival,s,i,index=1)
+            assert (await rival.execute(text("SELECT count(*) FROM brokerage_event_movements WHERE event_id=:i"),dict(i=i))).scalar_one()==1
+
+@pytest.mark.asyncio
+async def test_ops48_cross_account_revision_and_observation(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        first=await event(c,s)
+        await movement(c,s,first)
+        await seal(c,"brokerage_account_events",first)
+        other=uuid4()
+        await c.execute(text("INSERT INTO organizations (id,name,kind) VALUES (:o,'fixture2','team')"),dict(o=other))
+        for org,token in ((s["o"],b"x"*32),(other,b"y"*32)):
+            a=await account(c,org,token)
+            src=await source(c,org,a)
+            b=await batch(c,org,a,src)
+            foreign=dict(o=org,a=a,b=b)
+            for kwargs in (dict(version=2,action="REPLACE",prior=first),dict(kind="SOURCE_OBSERVATION",action="OBSERVE",canonical=first,count=0)):
+                with pytest.raises(DBAPIError):
+                    async with c.begin_nested():
+                        await event(c,foreign,**kwargs)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await event(c,s,kind="SOURCE_OBSERVATION",action="OBSERVE",canonical=first,count=0,digest=b"z"*32)
+        obs=await event(c,s,kind="SOURCE_OBSERVATION",action="OBSERVE",canonical=first,count=0)
+        await seal(c,"brokerage_account_events",obs)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await event(c,s,kind="SOURCE_OBSERVATION",action="OBSERVE",canonical=obs,count=0)
+        void=await event(c,s,version=2,action="VOID",prior=first,count=0)
+        await seal(c,"brokerage_account_events",void)
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await event(c,s,version=3,action="REPLACE",prior=void)
+
+@pytest.mark.asyncio
+async def test_ops48_settlement_must_clear_obligation(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        for key,legs in (("bad1",[("UNSETTLED_PAYABLE","100"),("UNSETTLED_RECEIVABLE","-100")]),("bad2",[("SETTLED_CASH","100"),("UNSETTLED_PAYABLE","-100")]),("bad3",[("SETTLED_CASH","-100"),("UNSETTLED_PAYABLE","99")])):
+            with pytest.raises(DBAPIError):
+                async with c.begin_nested():
+                    i=await event(c,s,key=key,count=2,event_type="SETTLEMENT")
+                    for n,(category,amount) in enumerate(legs):
+                        await movement(c,s,i,amount,n,category)
+                    await seal(c,"brokerage_account_events",i)
+        assert (await c.execute(text("SELECT count(*) FROM brokerage_account_events"))).scalar_one()==0
+
+@pytest.mark.asyncio
+async def test_ops48_temp_shadow_cannot_bypass_seal(ledger):
+    engine,s=ledger
+    async with engine.begin() as c:
+        i=await event(c,s)
+        await movement(c,s,i)
+        await seal(c,"brokerage_account_events",i)
+        await c.execute(text("CREATE TEMP TABLE brokerage_account_events AS SELECT * FROM public.brokerage_account_events"))
+        await c.execute(text("UPDATE pg_temp.brokerage_account_events SET sealed=false"))
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await c.execute(text("""INSERT INTO public.brokerage_event_movements
+                (id,organization_id,brokerage_account_id,event_id,movement_index,movement_type,currency,balance_category,signed_amount,effective_at)
+                VALUES (:id,:o,:a,:e,1,'CASH','USD','SETTLED_CASH',1,'2026-01-01 00:00:00+00')"""),dict(s,id=uuid4(),e=i))
+        assert (await c.execute(text("SELECT count(*) FROM public.brokerage_event_movements"))).scalar_one()==1
