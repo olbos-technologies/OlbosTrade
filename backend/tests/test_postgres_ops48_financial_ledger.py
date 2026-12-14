@@ -288,3 +288,14 @@ async def test_ops48_temp_shadow_cannot_bypass_seal(ledger):
                 (id,organization_id,brokerage_account_id,event_id,movement_index,movement_type,currency,balance_category,signed_amount,effective_at)
                 VALUES (:id,:o,:a,:e,1,'CASH','USD','SETTLED_CASH',1,'2026-01-01 00:00:00+00')"""),dict(s,id=uuid4(),e=i))
         assert (await c.execute(text("SELECT count(*) FROM public.brokerage_event_movements"))).scalar_one()==1
+
+def test_ops48_function_dollar_quote_integrity():
+    path=Path(__file__).resolve().parents[1]/"alembic/versions/0048_canonical_financial_event_ledger.py"
+    spec=importlib.util.spec_from_file_location("ops48_delimiter_revision",path)
+    mod=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert len(mod.FUNCTIONS)==4
+    for statement in mod.FUNCTIONS:
+        assert statement.count("$$")==2
+        assert "AS $$" in statement
+        assert statement.endswith("END $$")

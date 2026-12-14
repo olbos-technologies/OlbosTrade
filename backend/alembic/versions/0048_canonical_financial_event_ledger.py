@@ -96,7 +96,7 @@ down_revision="0047"
 branch_labels=None
 depends_on=None
 FUNCTIONS=(
-    """CREATE FUNCTION ops48_parent() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $
+    """CREATE FUNCTION ops48_parent() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 DECLARE prior record; evidence record;
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'immutable ledger' USING ERRCODE='55000'; END IF;
@@ -136,14 +136,14 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$""",
-    """CREATE FUNCTION ops48_require_sealed() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $
+    """CREATE FUNCTION ops48_require_sealed() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 DECLARE ok boolean;
 BEGIN
  EXECUTE format('SELECT sealed FROM %I.%I WHERE id=$1',TG_TABLE_SCHEMA,TG_TABLE_NAME) INTO ok USING NEW.id;
  IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'unsealed ledger parent at commit'; END IF;
  RETURN NULL;
 END $$""",
-    """CREATE FUNCTION ops48_child() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $
+    """CREATE FUNCTION ops48_child() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 DECLARE p record; inst record;
 BEGIN
  IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'immutable ledger child' USING ERRCODE='55000'; END IF;
@@ -166,7 +166,7 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$""",
-    """CREATE FUNCTION ops48_no_truncate() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $ BEGIN RAISE EXCEPTION 'immutable ledger' USING ERRCODE='55000'; END $$""",
+    """CREATE FUNCTION ops48_no_truncate() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$ BEGIN RAISE EXCEPTION 'immutable ledger' USING ERRCODE='55000'; END $$""",
 )
 def upgrade():
     for table in TABLES:
