@@ -731,10 +731,25 @@ async def test_ops49_oms_mapping_claim_scope_and_attempts(ledger):
         with pytest.raises(DBAPIError):
             async with c.begin_nested():
                 await claim(good, good_attempt, verified=True)
+        with pytest.raises(DBAPIError, match="OMS snapshot is database populated"):
+            async with c.begin_nested():
+                await claim(good, good_attempt, oms_snapshot_organization_id=s["o"])
         await claim(good)
         await claim(good, good_attempt)
         await seal(c, st)
         await seal(c, cap)
+        # Share locks protect the observed OMS fields until this capture commits.
+        async with engine.begin() as rival:
+            await rival.execute(text("SET LOCAL lock_timeout='500ms'"))
+            for statement, params in (
+                ("UPDATE oms_orders SET environment='live' WHERE id=:id",dict(id=good)),
+                ("UPDATE oms_order_attempts SET order_id=:other, attempt_number=2 WHERE id=:id",
+                 dict(other=other,id=good_attempt)),
+            ):
+                with pytest.raises(DBAPIError) as err:
+                    async with rival.begin_nested():
+                        await rival.execute(text(statement),params)
+                assert getattr(err.value.orig,"sqlstate",None)=="55P03"
         claims = (await c.execute(text("""
             SELECT oms_order_id, oms_attempt_id, verified
               FROM brokerage_order_observations
@@ -744,6 +759,51 @@ async def test_ops49_oms_mapping_claim_scope_and_attempts(ledger):
         assert {(row.oms_order_id, row.oms_attempt_id, row.verified) for row in claims} == {
             (good, None, False), (good, good_attempt, False)
         }
+
+
+
+    # Legacy OMS rows are mutable. The claim records what the database saw at
+    # insertion time, not the mutable row's current identity or authorization.
+    async with engine.begin() as c:
+        await c.execute(text("""
+            UPDATE oms_orders SET organization_id=:org, environment='live'
+             WHERE id=:id
+        """),dict(org=foreign_org,id=good))
+        await c.execute(text("""
+            UPDATE oms_order_attempts SET order_id=:other, attempt_number=2
+             WHERE id=:id
+        """),dict(other=other,id=good_attempt))
+        rows = (await c.execute(text("""
+            SELECT x.oms_attempt_id,x.oms_snapshot_organization_id,
+                   x.oms_snapshot_environment,x.oms_snapshot_attempt_order_id,x.verified,
+                   o.organization_id AS current_org,o.environment AS current_environment,
+                   a.order_id AS current_attempt_order
+              FROM brokerage_order_observations x
+              JOIN oms_orders o ON o.id=x.oms_order_id
+              LEFT JOIN oms_order_attempts a ON a.id=x.oms_attempt_id
+             WHERE x.parent_observation_id=:state AND x.record_kind='OMS_MAPPING_CLAIM'
+        """),dict(state=st))).all()
+        assert len(rows)==2
+        for row in rows:
+            assert row.oms_snapshot_organization_id==s["o"]
+            assert row.oms_snapshot_environment=="paper"
+            assert row.verified is False
+            assert row.current_org==foreign_org and row.current_environment=="live"
+            if row.oms_attempt_id is None:
+                assert row.oms_snapshot_attempt_order_id is None
+            else:
+                assert row.oms_snapshot_attempt_order_id==good
+                assert row.current_attempt_order==other
+
+        # A new claim cannot rely on the old snapshot after the OMS row moves.
+        with pytest.raises(DBAPIError, match="invalid OMS claim scope"):
+            async with c.begin_nested():
+                next_session=uuid4()
+                next_cap=await capture(c,s,next_session)
+                next_state=await state(c,s,next_session,next_cap,identity_id,expected_claim_count=1)
+                await observation(c,s,"OMS_MAPPING_CLAIM",next_session,
+                    parent_observation_id=next_state,order_identity_id=identity_id,
+                    oms_order_id=good,oms_attempt_id=good_attempt,sealed=True)
 
 
 @pytest.mark.asyncio

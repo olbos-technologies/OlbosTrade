@@ -84,6 +84,8 @@ observations=Table("brokerage_order_observations",metadata,uid(primary_key=True)
     Column("leg_action",String(8)),Column("leg_ratio",Integer),Column("leg_exchange",String(32)),
     Column("oms_order_id",UUID(as_uuid=True),ForeignKey("oms_orders.id",name="fk_boo_oms_order",ondelete="RESTRICT")),
     Column("oms_attempt_id",UUID(as_uuid=True),ForeignKey("oms_order_attempts.id",name="fk_boo_oms_attempt",ondelete="RESTRICT")),
+    uid("oms_snapshot_organization_id"),Column("oms_snapshot_environment",String(10)),
+    uid("oms_snapshot_attempt_order_id"),
     uid("linked_financial_event_id"),Column("expected_state_count",Integer),Column("expected_leg_count",Integer),
     Column("expected_claim_count",Integer),Column("capture_completed",Boolean),
     ts("observed_at"),ts("recorded_at"),Column("source_row_sha256",LargeBinary,nullable=False),
@@ -136,6 +138,17 @@ observations=Table("brokerage_order_observations",metadata,uid(primary_key=True)
     ck("boo","oca","(oca_group_key IS NULL AND oca_type IS NULL) OR (oca_group_key IS NOT NULL AND length(trim(oca_group_key))>0 AND oca_type IS NOT NULL AND oca_type IN (1,2,3))"),
     ck("boo","leg","(record_kind='ORDER_LEG' AND leg_index IS NOT NULL AND leg_index>=0 AND instrument_id IS NOT NULL AND leg_action IS NOT NULL AND leg_action IN ('BUY','SELL') AND leg_ratio IS NOT NULL AND leg_ratio>0 AND leg_exchange IS NOT NULL AND length(trim(leg_exchange))>0) OR (record_kind<>'ORDER_LEG' AND leg_index IS NULL AND instrument_id IS NULL AND leg_action IS NULL AND leg_ratio IS NULL AND leg_exchange IS NULL)"),
     ck("boo","mapping","(record_kind='OMS_MAPPING_CLAIM' AND oms_order_id IS NOT NULL) OR (record_kind<>'OMS_MAPPING_CLAIM' AND oms_order_id IS NULL AND oms_attempt_id IS NULL)"),
+    ck("boo","oms_snapshot","""(
+      record_kind='OMS_MAPPING_CLAIM'
+      AND oms_snapshot_organization_id IS NOT NULL AND oms_snapshot_organization_id=organization_id
+      AND oms_snapshot_environment IS NOT NULL AND oms_snapshot_environment='paper'
+      AND ((oms_attempt_id IS NULL AND oms_snapshot_attempt_order_id IS NULL)
+        OR (oms_attempt_id IS NOT NULL AND oms_snapshot_attempt_order_id IS NOT NULL
+            AND oms_snapshot_attempt_order_id=oms_order_id))
+    ) OR (
+      record_kind<>'OMS_MAPPING_CLAIM' AND oms_snapshot_organization_id IS NULL
+      AND oms_snapshot_environment IS NULL AND oms_snapshot_attempt_order_id IS NULL
+    )"""),
     ck("boo","execution","(record_kind='EXECUTION_LINK_CLAIM')=(linked_financial_event_id IS NOT NULL)"))
 Index("uq_boo_capture_order",observations.c.parent_observation_id,observations.c.order_identity_id,unique=True,postgresql_where=text("record_kind='ORDER_STATE'"))
 Index("uq_boo_leg_index",observations.c.parent_observation_id,observations.c.leg_index,unique=True,postgresql_where=text("record_kind='ORDER_LEG'"))
@@ -213,11 +226,16 @@ BEGIN
  ELSE
    IF p.record_kind<>'ORDER_STATE' OR p.order_identity_id<>NEW.order_identity_id THEN RAISE EXCEPTION 'child requires same order state'; END IF;
    IF NEW.record_kind='OMS_MAPPING_CLAIM' THEN
+     IF NEW.oms_snapshot_organization_id IS NOT NULL OR NEW.oms_snapshot_environment IS NOT NULL
+        OR NEW.oms_snapshot_attempt_order_id IS NOT NULL THEN RAISE EXCEPTION 'OMS snapshot is database populated'; END IF;
      SELECT * INTO o FROM oms_orders WHERE id=NEW.oms_order_id FOR SHARE;
      IF NOT FOUND OR o.organization_id<>NEW.organization_id OR o.environment<>'paper' THEN RAISE EXCEPTION 'invalid OMS claim scope'; END IF;
+     NEW.oms_snapshot_organization_id := o.organization_id;
+     NEW.oms_snapshot_environment := o.environment;
      IF NEW.oms_attempt_id IS NOT NULL THEN
        SELECT * INTO a FROM oms_order_attempts WHERE id=NEW.oms_attempt_id FOR SHARE;
        IF NOT FOUND OR a.order_id<>NEW.oms_order_id THEN RAISE EXCEPTION 'invalid attempt claim'; END IF;
+       NEW.oms_snapshot_attempt_order_id := a.order_id;
      END IF;
    ELSIF NEW.record_kind='EXECUTION_LINK_CLAIM' THEN
      SELECT * INTO e FROM brokerage_account_events WHERE id=NEW.linked_financial_event_id;
