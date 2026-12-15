@@ -703,6 +703,8 @@ async def test_ops49_oms_mapping_claim_scope_and_attempts(ledger):
         foreign = await oms_order(foreign_org, "paper")
         good_attempt = await attempt(good)
         other_attempt = await attempt(other)
+    # Commit the OMS fixtures so a rival transaction can see and lock them.
+    async with engine.begin() as c:
         session = uuid4()
         identity_id = await identity(c, s)
         inst = await instrument(c)
