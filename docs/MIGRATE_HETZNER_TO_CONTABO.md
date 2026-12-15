@@ -1,5 +1,12 @@
 # Migrating the VPS from Hetzner to Contabo
 
+> **Read this first.** `deploy/contabo/README.md` (OPS-2) and
+> `deploy/contabo/PRODUCTION_MIGRATION.md` (OPS-3, with OPS-4 to OPS-4.6C) are the
+> authoritative, stricter plan: Coolify Raw-mode networking checks, a fresh
+> restore rehearsal, and separate approvals for cutover and for enabling
+> execution. Where they differ from this page, they win. This page is the
+> plain-Docker alternative and a general checklist.
+
 Status: **plan, not yet executed.** Written from the repo's deploy files
 (`docker-compose.hetzner.yml`, `deploy/hetzner/*`). Nothing here has been run
 against either server; every command is for the operator to run and check.
