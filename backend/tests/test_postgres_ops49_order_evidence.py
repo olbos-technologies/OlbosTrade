@@ -35,16 +35,55 @@ async def ledger():
             await c.execute(text("""INSERT INTO broker_execution_fills
                 (id,broker,broker_account_id,broker_execution_id,contract_id,underlying,expiration,strike,option_type,signed_filled_quantity,fill_price,filled_at)
                 VALUES (:i,'ibkr','DU_SYNTHETIC','fixture-exec','123','TEST','2026-12-31',100,'put',-2,1.25,now())"""),dict(i=legacy))
-            before=(await c.execute(text("SELECT * FROM broker_execution_fills"))).all()
+            # Seed pre-existing OMS and reconciliation data before 0049.
+            legacy_org, legacy_intent, legacy_order, legacy_attempt = (uuid4() for _ in range(4))
+            corr, snapshot = uuid4(), uuid4()
+            await c.execute(text(
+                "INSERT INTO organizations (id,name,kind) VALUES (:i,'legacy fixture','team')"
+            ), dict(i=legacy_org))
+            await c.execute(text("""
+                INSERT INTO trade_intents
+                    (id,organization_id,source,execution_mode,environment,asset_class,
+                     symbol_display,side,quantity,order_type,idempotency_key,correlation_id)
+                VALUES (:i,:org,'manual','manual','paper','equity','TEST','buy',1,
+                        'limit',:key,:corr)
+            """), dict(i=legacy_intent, org=legacy_org, key=str(legacy_intent), corr=corr))
+            await c.execute(text("""
+                INSERT INTO oms_orders
+                    (id,organization_id,intent_id,environment,symbol_display,asset_class,
+                     side,order_type,quantity,correlation_id,updated_at)
+                VALUES (:i,:org,:intent,'paper','TEST','equity','buy','limit',1,:corr,now())
+            """), dict(i=legacy_order, org=legacy_org, intent=legacy_intent, corr=corr))
+            await c.execute(text("""
+                INSERT INTO oms_order_attempts (id,order_id,attempt_number,client_order_id)
+                VALUES (:i,:order,1,:client)
+            """), dict(i=legacy_attempt, order=legacy_order, client=str(legacy_attempt)))
+            await c.execute(text("""
+                INSERT INTO reconciliation_snapshots
+                    (id,status,clean,source,broker_name,broker_position_count,
+                     db_open_trade_count,untracked_at_broker,phantom_in_db,
+                     quantity_mismatches,warnings,checked_at)
+                VALUES (:i,'warning',false,'system','synthetic',1,0,
+                        CAST('["TEST"]' AS jsonb),CAST('[]' AS jsonb),
+                        CAST('[]' AS jsonb),CAST('["fixture"]' AS jsonb),now())
+            """), dict(i=snapshot))
+            preserved_tables = ("broker_execution_fills", "trade_intents", "oms_orders",
+                                "oms_order_attempts", "reconciliation_snapshots")
+            async def read_preserved():
+                return {table: (await c.execute(text("SELECT * FROM " + table))).all()
+                        for table in preserved_tables}
+            before = await read_preserved()
+            assert all(len(rows) == 1 for rows in before.values())
             existing=set(await c.run_sync(lambda s:inspect(s).get_table_names()))
             await c.run_sync(chain,"0049")
             assert (await c.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()=="0049"
             assert set(await c.run_sync(lambda s:inspect(s).get_table_names()))==existing|{t.name for t in model.TABLES}
-            assert (await c.execute(text("SELECT * FROM broker_execution_fills"))).all()==before
+            assert await read_preserved() == before
             await c.run_sync(chain,"0048",True)
             assert set(await c.run_sync(lambda s:inspect(s).get_table_names()))==existing
+            assert await read_preserved() == before
             await c.run_sync(chain,"0049")
-            assert (await c.execute(text("SELECT * FROM broker_execution_fills"))).all()==before
+            assert await read_preserved() == before
             # Personal ownership is not attested by these synthetic fixtures.
             org=uuid4()
             await c.execute(text("INSERT INTO organizations (id,name,kind) VALUES (:o,'fixture','team')"),dict(o=org))
