@@ -469,6 +469,40 @@ async def test_ops49_alias_binding_cannot_be_forged_or_inferred(ledger):
 
 
 @pytest.mark.asyncio
+async def test_ops49_alias_first_observed_chronology(ledger):
+    engine, s = ledger
+    async with engine.begin() as c:
+        session = uuid4()
+        await register_session(c,s,session)
+        order = await identity(c,s)
+        inst = await instrument(c)
+
+        async def insert_alias(first_observed):
+            await c.execute(text("""
+                INSERT INTO brokerage_session_order_aliases
+                    (id,organization_id,brokerage_account_id,session_generation_id,
+                     order_identity_id,evidence_batch_id,broker_client_id,broker_session_order_id,
+                     first_observed_at,recorded_at)
+                VALUES (:i,:o,:a,:ses,:ord,:b,2,7,:first,now())
+            """),dict(s,i=uuid4(),ses=session,ord=order,first=first_observed))
+
+        with pytest.raises(DBAPIError, match="alias predates session generation"):
+            async with c.begin_nested():
+                await insert_alias(datetime(2025,12,31,tzinfo=timezone.utc))
+        await insert_alias(datetime(2026,1,2,tzinfo=timezone.utc))
+        cap = await capture(c,s,session)
+        # The capture was observed January 1; its alias cannot first appear January 2.
+        with pytest.raises(DBAPIError, match="alias first observed after order state"):
+            async with c.begin_nested():
+                await state(c,s,session,cap,order)
+        # Unknown aliases remain representable.
+        st = await state(c,s,session,cap,order,broker_client_id=None,broker_session_order_id=None)
+        await leg(c,s,session,st,order,inst)
+        await seal(c,st)
+        await seal(c,cap)
+
+
+@pytest.mark.asyncio
 async def test_ops49_concurrent_conflicting_alias_bindings(ledger):
     engine, s = ledger
     session = uuid4()

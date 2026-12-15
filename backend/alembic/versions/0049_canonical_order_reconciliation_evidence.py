@@ -187,6 +187,14 @@ DECLARE b record;
 BEGIN
  SELECT * INTO b FROM brokerage_evidence_batches WHERE id=NEW.evidence_batch_id;
  IF NOT FOUND OR b.organization_id<>NEW.organization_id OR b.brokerage_account_id<>NEW.brokerage_account_id OR b.source_type<>'synthetic' OR b.completion_status<>'complete' OR NEW.recorded_at<b.received_at THEN RAISE EXCEPTION 'invalid synthetic evidence batch'; END IF;
+ IF TG_TABLE_NAME='brokerage_session_order_aliases' THEN
+   IF EXISTS (
+     SELECT 1 FROM brokerage_session_generations sg
+      WHERE sg.id=NEW.session_generation_id AND sg.organization_id=NEW.organization_id
+        AND sg.brokerage_account_id=NEW.brokerage_account_id
+        AND NEW.first_observed_at<sg.first_observed_at
+   ) THEN RAISE EXCEPTION 'alias predates session generation'; END IF;
+ END IF;
  RETURN NEW;
 END $$""",
     """CREATE FUNCTION ops49_observation() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
@@ -223,6 +231,13 @@ BEGIN
    IF p.record_kind<>'CAPTURE' THEN RAISE EXCEPTION 'state requires capture'; END IF;
    SELECT * INTO i FROM brokerage_order_identities WHERE id=NEW.order_identity_id;
    IF NOT FOUND OR i.organization_id<>NEW.organization_id OR i.brokerage_account_id<>NEW.brokerage_account_id OR NEW.observed_at<i.first_observed_at THEN RAISE EXCEPTION 'invalid order identity'; END IF;
+   IF NEW.broker_client_id IS NOT NULL AND EXISTS (
+     SELECT 1 FROM brokerage_session_order_aliases al
+      WHERE al.organization_id=NEW.organization_id AND al.brokerage_account_id=NEW.brokerage_account_id
+        AND al.session_generation_id=NEW.session_generation_id AND al.order_identity_id=NEW.order_identity_id
+        AND al.broker_client_id=NEW.broker_client_id AND al.broker_session_order_id=NEW.broker_session_order_id
+        AND al.first_observed_at>NEW.observed_at
+   ) THEN RAISE EXCEPTION 'alias first observed after order state'; END IF;
  ELSE
    IF p.record_kind<>'ORDER_STATE' OR p.order_identity_id<>NEW.order_identity_id THEN RAISE EXCEPTION 'child requires same order state'; END IF;
    IF NEW.record_kind='OMS_MAPPING_CLAIM' THEN
