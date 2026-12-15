@@ -406,6 +406,69 @@ async def test_ops49_alias_binding_across_captures(ledger):
 
 
 @pytest.mark.asyncio
+async def test_ops49_alias_binding_cannot_be_forged_or_inferred(ledger):
+    """Use direct inserts so the fixture's alias registration cannot mask a missing FK."""
+    engine, s = ledger
+    async with engine.begin() as c:
+        session, other_session = uuid4(), uuid4()
+        order = await identity(c,s)
+        inst = await instrument(c)
+        await register_session(c,s,other_session)
+        await register_alias(c,s,other_session,order)
+        cap = await capture(c,s,session)
+        values = dict(parent_observation_id=cap,order_identity_id=order,
+            expected_leg_count=1,expected_claim_count=0,broker_status="Submitted",
+            order_type="LMT",side="BUY",time_in_force="DAY",relationship_state="NONE",
+            origin_classification="UNATTRIBUTED",broker_client_id=2,broker_session_order_id=7)
+
+        # The same numbers in another session do not provide a binding.
+        with pytest.raises(DBAPIError, match="fk_boo_alias_binding") as err:
+            async with c.begin_nested():
+                await observation(c,s,"ORDER_STATE",session,**values)
+        assert getattr(err.value.orig,"sqlstate",None) == "23503"
+
+        # Missing alias is unknown, not inferred from the other session.
+        unknown = dict(values,broker_client_id=None,broker_session_order_id=None)
+        st = await observation(c,s,"ORDER_STATE",session,**unknown)
+        await leg(c,s,session,st,order,inst)
+        await seal(c,st)
+        await seal(c,cap)
+
+        # Registering an alias with a verification claim must fail.
+        with pytest.raises(DBAPIError) as err:
+            async with c.begin_nested():
+                await c.execute(text("""
+                    INSERT INTO brokerage_session_order_aliases
+                      (id,organization_id,brokerage_account_id,session_generation_id,
+                       order_identity_id,evidence_batch_id,broker_client_id,broker_session_order_id,
+                       first_observed_at,recorded_at,verified)
+                    VALUES (:i,:o,:a,:ses,:ord,:b,2,7,'2026-01-01 00:00:00+00',now(),true)
+                """),dict(s,i=uuid4(),ses=session,ord=order))
+        assert getattr(err.value.orig,"sqlstate",None) == "23514"
+
+        # A session in another account cannot bind to this account's order.
+        foreign_account = await account(c,s["o"],b"x"*32)
+        foreign_source = await source(c,s["o"],foreign_account)
+        foreign_batch = await batch(c,s["o"],foreign_account,foreign_source)
+        foreign = dict(o=s["o"],a=foreign_account,b=foreign_batch)
+        foreign_session = uuid4()
+        await register_session(c,foreign,foreign_session)
+        with pytest.raises(DBAPIError, match="fk_bsa_identity") as err:
+            async with c.begin_nested():
+                await register_alias(c,foreign,foreign_session,order)
+        assert getattr(err.value.orig,"sqlstate",None) == "23503"
+
+        # Once the correct binding exists, a direct observation is accepted.
+        await register_alias(c,s,session,order)
+        cap2 = await capture(c,s,session)
+        values["parent_observation_id"] = cap2
+        st2 = await observation(c,s,"ORDER_STATE",session,**values)
+        await leg(c,s,session,st2,order,inst)
+        await seal(c,st2)
+        await seal(c,cap2)
+
+
+@pytest.mark.asyncio
 async def test_ops49_concurrent_conflicting_alias_bindings(ledger):
     engine, s = ledger
     session = uuid4()
