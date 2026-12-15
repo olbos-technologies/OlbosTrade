@@ -37,6 +37,13 @@ def lock(n):
 def number(n):
     return f"({n} > -1e24 AND {n} < 1e24 AND scale({n}) <= 12)"
 
+sessions=Table("brokerage_session_generations",metadata,uid(primary_key=True),*scope(),
+    uid("evidence_batch_id",nullable=False),ts("first_observed_at"),ts("recorded_at"),
+    lock("verified"),
+    *common("bsg"),fk("brokerage_evidence_batches","evidence_batch_id","fk_bsg_batch"),
+    ck("bsg","locked","verified=false"),
+    ck("bsg","time","isfinite(first_observed_at) AND isfinite(recorded_at) AND first_observed_at<=recorded_at"))
+
 identities=Table("brokerage_order_identities",metadata,uid(primary_key=True),*scope(),
     uid("evidence_batch_id",nullable=False),Column("provider_permanent_order_id",BigInteger,nullable=False),
     ts("first_observed_at"),ts("recorded_at"),Column("identity_sha256",LargeBinary,nullable=False),
@@ -67,6 +74,7 @@ observations=Table("brokerage_order_observations",metadata,uid(primary_key=True)
     Column("normalized_sha256",LargeBinary,nullable=False),Column("schema_version",Integer,nullable=False),
     lock("sealed"),lock("verified"),
     *common("boo"),fk("brokerage_evidence_batches","evidence_batch_id","fk_boo_batch"),
+    fk("brokerage_session_generations","session_generation_id","fk_boo_session"),
     fk("brokerage_order_identities","order_identity_id","fk_boo_identity"),
     fk("brokerage_order_identities","parent_order_identity_id","fk_boo_parent_identity"),
     fk("brokerage_order_observations","parent_observation_id","fk_boo_parent"),
@@ -120,6 +128,7 @@ runs=Table("brokerage_reconciliation_runs",metadata,uid(primary_key=True),*scope
     lock("history_verified"),lock("full_orders_verified"),lock("balances_verified"),lock("execution_authorized"),
     Column("findings",JSONB,nullable=False),
     *common("brr"),fk("brokerage_order_observations","order_capture_id","fk_brr_capture"),
+    fk("brokerage_session_generations","session_generation_id","fk_brr_session"),
     fk("brokerage_evidence_batches","position_evidence_batch_id","fk_brr_positions"),
     fk("brokerage_evidence_batches","balance_evidence_batch_id","fk_brr_balances"),
     fk("brokerage_account_baselines","baseline_id","fk_brr_baseline"),
@@ -128,7 +137,7 @@ runs=Table("brokerage_reconciliation_runs",metadata,uid(primary_key=True),*scope
     ck("brr","shape","algorithm_version>0 AND octet_length(input_manifest_sha256)=32 AND octet_length(result_sha256)=32 AND jsonb_typeof(findings)='array'"),
     ck("brr","status","diagnostic_status IN ('UNAVAILABLE','INCOMPLETE','MISMATCH','REJECTED')"),
     ck("brr","no_match","positions_match IS DISTINCT FROM true AND orders_match IS DISTINCT FROM true AND balances_match IS DISTINCT FROM true"))
-TABLES=(identities,observations,runs)
+TABLES=(sessions,identities,observations,runs)
 
 revision="0049"
 down_revision="0048"
@@ -145,7 +154,7 @@ BEGIN
  RETURN NEW;
 END $$""",
     """CREATE FUNCTION ops49_observation() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
-DECLARE p record; i record; e record; o record; a record;
+DECLARE p record; i record; e record; o record; a record; sess record;
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'immutable observation' USING ERRCODE='55000'; END IF;
  IF TG_OP='UPDATE' THEN
@@ -168,6 +177,8 @@ BEGIN
    ELSE RAISE EXCEPTION 'child cannot be resealed'; END IF;
    RETURN NEW;
  END IF;
+ SELECT * INTO sess FROM brokerage_session_generations WHERE id=NEW.session_generation_id;
+ IF NOT FOUND OR sess.organization_id<>NEW.organization_id OR sess.brokerage_account_id<>NEW.brokerage_account_id OR NEW.observed_at<sess.first_observed_at THEN RAISE EXCEPTION 'invalid session generation'; END IF;
  IF NEW.record_kind IN ('CAPTURE','ORDER_STATE') AND NEW.sealed THEN RAISE EXCEPTION 'insert unsealed header'; END IF;
  IF NEW.record_kind='CAPTURE' THEN RETURN NEW; END IF;
  SELECT * INTO p FROM brokerage_order_observations WHERE id=NEW.parent_observation_id FOR UPDATE;
@@ -226,9 +237,9 @@ def upgrade():
         op.execute(statement.replace("SET search_path FROM CURRENT",f"SET search_path TO pg_catalog, {quoted}, pg_temp"))
     for table in TABLES:
         op.execute(f"CREATE TRIGGER ops49_truncate BEFORE TRUNCATE ON {table.name} FOR EACH STATEMENT EXECUTE FUNCTION ops49_immutable()")
-    for table in (identities,runs):
+    for table in (sessions,identities,runs):
         op.execute(f"CREATE TRIGGER ops49_mutation BEFORE UPDATE OR DELETE ON {table.name} FOR EACH ROW EXECUTE FUNCTION ops49_immutable()")
-    for table in (identities,observations):
+    for table in (sessions,identities,observations):
         op.execute(f"CREATE TRIGGER ops49_a_batch BEFORE INSERT ON {table.name} FOR EACH ROW EXECUTE FUNCTION ops49_batch()")
     op.execute("CREATE TRIGGER ops49_b_observation BEFORE INSERT OR UPDATE OR DELETE ON brokerage_order_observations FOR EACH ROW EXECUTE FUNCTION ops49_observation()")
     op.execute("CREATE CONSTRAINT TRIGGER ops49_seal AFTER INSERT ON brokerage_order_observations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ops49_require_sealed()")

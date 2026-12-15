@@ -30,6 +30,13 @@ def lock(n):
 def number(n):
     return f"({n} > -1e24 AND {n} < 1e24 AND scale({n}) <= 12)"
 
+sessions=Table("brokerage_session_generations",metadata,uid(primary_key=True),*scope(),
+    uid("evidence_batch_id",nullable=False),ts("first_observed_at"),ts("recorded_at"),
+    lock("verified"),
+    *common("bsg"),fk("brokerage_evidence_batches","evidence_batch_id","fk_bsg_batch"),
+    ck("bsg","locked","verified=false"),
+    ck("bsg","time","isfinite(first_observed_at) AND isfinite(recorded_at) AND first_observed_at<=recorded_at"))
+
 identities=Table("brokerage_order_identities",metadata,uid(primary_key=True),*scope(),
     uid("evidence_batch_id",nullable=False),Column("provider_permanent_order_id",BigInteger,nullable=False),
     ts("first_observed_at"),ts("recorded_at"),Column("identity_sha256",LargeBinary,nullable=False),
@@ -60,6 +67,7 @@ observations=Table("brokerage_order_observations",metadata,uid(primary_key=True)
     Column("normalized_sha256",LargeBinary,nullable=False),Column("schema_version",Integer,nullable=False),
     lock("sealed"),lock("verified"),
     *common("boo"),fk("brokerage_evidence_batches","evidence_batch_id","fk_boo_batch"),
+    fk("brokerage_session_generations","session_generation_id","fk_boo_session"),
     fk("brokerage_order_identities","order_identity_id","fk_boo_identity"),
     fk("brokerage_order_identities","parent_order_identity_id","fk_boo_parent_identity"),
     fk("brokerage_order_observations","parent_observation_id","fk_boo_parent"),
@@ -113,6 +121,7 @@ runs=Table("brokerage_reconciliation_runs",metadata,uid(primary_key=True),*scope
     lock("history_verified"),lock("full_orders_verified"),lock("balances_verified"),lock("execution_authorized"),
     Column("findings",JSONB,nullable=False),
     *common("brr"),fk("brokerage_order_observations","order_capture_id","fk_brr_capture"),
+    fk("brokerage_session_generations","session_generation_id","fk_brr_session"),
     fk("brokerage_evidence_batches","position_evidence_batch_id","fk_brr_positions"),
     fk("brokerage_evidence_batches","balance_evidence_batch_id","fk_brr_balances"),
     fk("brokerage_account_baselines","baseline_id","fk_brr_baseline"),
@@ -121,7 +130,7 @@ runs=Table("brokerage_reconciliation_runs",metadata,uid(primary_key=True),*scope
     ck("brr","shape","algorithm_version>0 AND octet_length(input_manifest_sha256)=32 AND octet_length(result_sha256)=32 AND jsonb_typeof(findings)='array'"),
     ck("brr","status","diagnostic_status IN ('UNAVAILABLE','INCOMPLETE','MISMATCH','REJECTED')"),
     ck("brr","no_match","positions_match IS DISTINCT FROM true AND orders_match IS DISTINCT FROM true AND balances_match IS DISTINCT FROM true"))
-TABLES=(identities,observations,runs)
+TABLES=(sessions,identities,observations,runs)
 
 class BrokerageOrderIdentity(Base):
     __table__=identities

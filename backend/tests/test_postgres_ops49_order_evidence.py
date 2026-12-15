@@ -120,7 +120,18 @@ async def observation(c,s,kind,session,**kw):
     await c.execute(text("INSERT INTO brokerage_order_observations ("+columns+") VALUES ("+binds+")"),values)
     return i
 
+async def register_session(c,s,session,**extra):
+    values=dict(i=session,o=s["o"],a=s["a"],b=s["b"])
+    values.update(extra)
+    await c.execute(text("""
+        INSERT INTO brokerage_session_generations
+            (id,organization_id,brokerage_account_id,evidence_batch_id,first_observed_at,recorded_at)
+        VALUES (:i,:o,:a,:b,'2026-01-01 00:00:00+00',now())
+        ON CONFLICT (id) DO NOTHING
+    """), values)
+
 async def capture(c,s,session,n=1,complete=True):
+    await register_session(c,s,session)
     return await observation(c,s,"CAPTURE",session,expected_state_count=n,capture_completed=complete)
 
 async def state(c,s,session,cap,order,**kw):
@@ -272,7 +283,8 @@ async def test_ops49_installed_trigger_contract(ledger):
              WHERE ns.nspname=:schema AND NOT trg.tgisinternal
                AND cls.relname IN ('brokerage_order_identities',
                                    'brokerage_order_observations',
-                                   'brokerage_reconciliation_runs')
+                                   'brokerage_reconciliation_runs',
+                                   'brokerage_session_generations')
         """), {"schema": schema})).all()
         actual = {(r.relname, r.tgname):
                   (r.tgtype, r.tgenabled, r.tgdeferrable, r.tginitdeferred,
@@ -281,11 +293,13 @@ async def test_ops49_installed_trigger_contract(ledger):
         # UPDATE=16, TRUNCATE=32; a constraint trigger is AFTER ROW.
         expected = {}
         for table in ("brokerage_order_identities", "brokerage_order_observations",
-                      "brokerage_reconciliation_runs"):
+                      "brokerage_reconciliation_runs", "brokerage_session_generations"):
             expected[(table, "ops49_truncate")] = (34, "O", False, False, "ops49_immutable", schema)
-        for table in ("brokerage_order_identities", "brokerage_reconciliation_runs"):
+        for table in ("brokerage_order_identities", "brokerage_reconciliation_runs",
+                      "brokerage_session_generations"):
             expected[(table, "ops49_mutation")] = (27, "O", False, False, "ops49_immutable", schema)
-        for table in ("brokerage_order_identities", "brokerage_order_observations"):
+        for table in ("brokerage_order_identities", "brokerage_order_observations",
+                      "brokerage_session_generations"):
             expected[(table, "ops49_a_batch")] = (7, "O", False, False, "ops49_batch", schema)
         expected[("brokerage_order_observations", "ops49_b_observation")] = (
             31, "O", False, False, "ops49_observation", schema)
@@ -298,6 +312,43 @@ async def test_ops49_installed_trigger_contract(ledger):
             assert row.proconfig is not None
             paths = [v for v in row.proconfig if v.startswith("search_path=")]
             assert paths == [f"search_path=pg_catalog, {schema}, pg_temp"]
+
+
+@pytest.mark.asyncio
+async def test_ops49_scoped_unverified_session_generation(ledger):
+    engine, s = ledger
+    async with engine.begin() as c:
+        session = uuid4()
+        with pytest.raises(DBAPIError, match="invalid session generation"):
+            async with c.begin_nested():
+                await observation(c,s,"CAPTURE",session,expected_state_count=0,capture_completed=True)
+        await register_session(c,s,session)
+        assert (await c.execute(text(
+            "SELECT verified FROM brokerage_session_generations WHERE id=:i"
+        ),dict(i=session))).scalar_one() is False
+        with pytest.raises(DBAPIError):
+            async with c.begin_nested():
+                await c.execute(text("""
+                    INSERT INTO brokerage_session_generations
+                      (id,organization_id,brokerage_account_id,evidence_batch_id,first_observed_at,recorded_at,verified)
+                    VALUES (:i,:o,:a,:b,'2026-01-01 00:00:00+00',now(),true)
+                """),dict(s,i=uuid4()))
+        foreign_account = await account(c,s["o"],b"x"*32)
+        foreign_source = await source(c,s["o"],foreign_account)
+        foreign_batch = await batch(c,s["o"],foreign_account,foreign_source)
+        foreign = dict(o=s["o"],a=foreign_account,b=foreign_batch)
+        with pytest.raises(DBAPIError, match="invalid session generation"):
+            async with c.begin_nested():
+                await observation(c,foreign,"CAPTURE",session,expected_state_count=0,capture_completed=True)
+        cap = await capture(c,s,session,0)
+        await seal(c,cap)
+        with pytest.raises(DBAPIError) as exc:
+            async with c.begin_nested():
+                await c.execute(text(
+                    "UPDATE brokerage_session_generations SET verified=true WHERE id=:i"
+                ),dict(i=session))
+        assert getattr(exc.value.orig,"sqlstate",None)=="55000"
+        await run(c,s,session,cap)
 
 
 @pytest.mark.asyncio
