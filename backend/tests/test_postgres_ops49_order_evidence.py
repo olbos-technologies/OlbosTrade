@@ -134,11 +134,23 @@ async def capture(c,s,session,n=1,complete=True):
     await register_session(c,s,session)
     return await observation(c,s,"CAPTURE",session,expected_state_count=n,capture_completed=complete)
 
+async def register_alias(c,s,session,order,client=2,order_id=7,ignore_conflict=True):
+    suffix = " ON CONFLICT ON CONSTRAINT uq_bsa_alias DO NOTHING" if ignore_conflict else ""
+    await c.execute(text("""
+        INSERT INTO brokerage_session_order_aliases
+            (id,organization_id,brokerage_account_id,session_generation_id,
+             order_identity_id,evidence_batch_id,broker_client_id,broker_session_order_id,
+             first_observed_at,recorded_at)
+        VALUES (:i,:o,:a,:ses,:ord,:b,:client,:orderid,'2026-01-01 00:00:00+00',now())
+    """ + suffix),dict(s,i=uuid4(),ses=session,ord=order,client=client,orderid=order_id))
+
 async def state(c,s,session,cap,order,**kw):
     values=dict(parent_observation_id=cap,order_identity_id=order,expected_leg_count=1,expected_claim_count=0,
       broker_status="Submitted",order_type="LMT",side="BUY",time_in_force="DAY",relationship_state="NONE",
       origin_classification="UNATTRIBUTED",broker_client_id=2,broker_session_order_id=7)
     values.update(kw)
+    if values["broker_client_id"] is not None and values["broker_session_order_id"] is not None:
+        await register_alias(c,s,session,order,values["broker_client_id"],values["broker_session_order_id"])
     return await observation(c,s,"ORDER_STATE",session,**values)
 
 async def instrument(c):
@@ -284,7 +296,8 @@ async def test_ops49_installed_trigger_contract(ledger):
                AND cls.relname IN ('brokerage_order_identities',
                                    'brokerage_order_observations',
                                    'brokerage_reconciliation_runs',
-                                   'brokerage_session_generations')
+                                   'brokerage_session_generations',
+                                   'brokerage_session_order_aliases')
         """), {"schema": schema})).all()
         actual = {(r.relname, r.tgname):
                   (r.tgtype, r.tgenabled, r.tgdeferrable, r.tginitdeferred,
@@ -293,13 +306,13 @@ async def test_ops49_installed_trigger_contract(ledger):
         # UPDATE=16, TRUNCATE=32; a constraint trigger is AFTER ROW.
         expected = {}
         for table in ("brokerage_order_identities", "brokerage_order_observations",
-                      "brokerage_reconciliation_runs", "brokerage_session_generations"):
+                      "brokerage_reconciliation_runs", "brokerage_session_generations", "brokerage_session_order_aliases"):
             expected[(table, "ops49_truncate")] = (34, "O", False, False, "ops49_immutable", schema)
         for table in ("brokerage_order_identities", "brokerage_reconciliation_runs",
-                      "brokerage_session_generations"):
+                      "brokerage_session_generations", "brokerage_session_order_aliases"):
             expected[(table, "ops49_mutation")] = (27, "O", False, False, "ops49_immutable", schema)
         for table in ("brokerage_order_identities", "brokerage_order_observations",
-                      "brokerage_session_generations"):
+                      "brokerage_session_generations", "brokerage_session_order_aliases"):
             expected[(table, "ops49_a_batch")] = (7, "O", False, False, "ops49_batch", schema)
         expected[("brokerage_order_observations", "ops49_b_observation")] = (
             31, "O", False, False, "ops49_observation", schema)
@@ -349,6 +362,86 @@ async def test_ops49_scoped_unverified_session_generation(ledger):
                 ),dict(i=session))
         assert getattr(exc.value.orig,"sqlstate",None)=="55000"
         await run(c,s,session,cap)
+
+
+@pytest.mark.asyncio
+async def test_ops49_alias_binding_across_captures(ledger):
+    engine, s = ledger
+    async with engine.begin() as c:
+        session = uuid4()
+        first = await identity(c,s,1)
+        second = await identity(c,s,2)
+        inst = await instrument(c)
+        cap = await capture(c,s,session)
+        st = await state(c,s,session,cap,first)
+        await leg(c,s,session,st,first,inst)
+        await seal(c,st)
+        await seal(c,cap)
+
+        cap2 = await capture(c,s,session)
+        with pytest.raises(DBAPIError) as err:
+            async with c.begin_nested():
+                await state(c,s,session,cap2,second)
+        assert getattr(err.value.orig,"sqlstate",None) == "23503"
+        st2 = await state(c,s,session,cap2,first)
+        await leg(c,s,session,st2,first,inst)
+        await seal(c,st2)
+        await seal(c,cap2)
+
+        # Alias values can be reused in a different generation.
+        other_session = uuid4()
+        cap3 = await capture(c,s,other_session)
+        st3 = await state(c,s,other_session,cap3,second)
+        await leg(c,s,other_session,st3,second,inst)
+        await seal(c,st3)
+        await seal(c,cap3)
+        rows = (await c.execute(text("""
+            SELECT session_generation_id,order_identity_id,verified
+              FROM brokerage_session_order_aliases
+             WHERE broker_client_id=2 AND broker_session_order_id=7
+        """))).all()
+        assert {(r.session_generation_id,r.order_identity_id,r.verified) for r in rows} == {
+            (session,first,False), (other_session,second,False)
+        }
+
+
+@pytest.mark.asyncio
+async def test_ops49_concurrent_conflicting_alias_bindings(ledger):
+    engine, s = ledger
+    session = uuid4()
+    async with engine.begin() as c:
+        await register_session(c,s,session)
+        first = await identity(c,s,1)
+        second = await identity(c,s,2)
+    ready = asyncio.Event()
+    count = 0
+
+    async def contender(order):
+        nonlocal count
+        try:
+            async with engine.begin() as c:
+                count += 1
+                if count == 2:
+                    ready.set()
+                await asyncio.wait_for(ready.wait(),5)
+                await register_alias(c,s,session,order,ignore_conflict=False)
+            return True
+        except DBAPIError as exc:
+            assert getattr(exc.orig,"sqlstate",None) == "23505"
+            return False
+
+    assert sorted(await asyncio.wait_for(
+        asyncio.gather(contender(first),contender(second)),15
+    )) == [False,True]
+    async with engine.begin() as c:
+        rows = (await c.execute(text("""
+            SELECT order_identity_id,verified FROM brokerage_session_order_aliases
+             WHERE session_generation_id=:session AND broker_client_id=2
+               AND broker_session_order_id=7
+        """),dict(session=session))).all()
+        assert len(rows) == 1
+        assert rows[0].order_identity_id in (first,second)
+        assert rows[0].verified is False
 
 
 @pytest.mark.asyncio
@@ -415,7 +508,7 @@ async def test_ops49_unsealed_commit_and_concurrent_late_state(ledger):
         async with engine.begin() as rival:
             with pytest.raises(DBAPIError):
                 async with rival.begin_nested():
-                    await state(rival,s,session,cap,o)
+                    await state(rival,s,session,cap,o,broker_client_id=None,broker_session_order_id=None)
         await seal(c,cap)
     async with engine.begin() as c:
         with pytest.raises(DBAPIError):
@@ -630,6 +723,7 @@ async def test_ops49_immutable_shadow_and_downgrade(ledger):
         session=uuid4()
         o=await identity(c,s)
         cap=await capture(c,s,session,0)
+        await register_alias(c,s,session,o)
         await seal(c,cap)
         await run(c,s,session,cap)
         # Flush deferred seal checks so TRUNCATE reaches the immutability trigger.

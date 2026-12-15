@@ -45,6 +45,22 @@ identities=Table("brokerage_order_identities",metadata,uid(primary_key=True),*sc
     ck("boi","shape","provider_permanent_order_id>0 AND octet_length(identity_sha256)=32"),
     ck("boi","time","isfinite(first_observed_at) AND isfinite(recorded_at) AND first_observed_at<=recorded_at"))
 
+aliases=Table("brokerage_session_order_aliases",metadata,uid(primary_key=True),*scope(),
+    uid("session_generation_id",nullable=False),uid("order_identity_id",nullable=False),
+    uid("evidence_batch_id",nullable=False),Column("broker_client_id",BigInteger,nullable=False),
+    Column("broker_session_order_id",BigInteger,nullable=False),
+    ts("first_observed_at"),ts("recorded_at"),lock("verified"),
+    *common("bsa"),fk("brokerage_evidence_batches","evidence_batch_id","fk_bsa_batch"),
+    fk("brokerage_session_generations","session_generation_id","fk_bsa_session"),
+    fk("brokerage_order_identities","order_identity_id","fk_bsa_identity"),
+    UniqueConstraint("organization_id","brokerage_account_id","session_generation_id",
+        "broker_client_id","broker_session_order_id",name="uq_bsa_alias"),
+    UniqueConstraint("organization_id","brokerage_account_id","session_generation_id",
+        "broker_client_id","broker_session_order_id","order_identity_id",name="uq_bsa_binding"),
+    ck("bsa","locked","verified=false"),
+    ck("bsa","client","broker_client_id>=0"),
+    ck("bsa","time","isfinite(first_observed_at) AND isfinite(recorded_at) AND first_observed_at<=recorded_at"))
+
 # A capture is a typed header in the observation table. Each state is a child
 # of a capture; legs and claims are children of states. One-way seals only.
 observations=Table("brokerage_order_observations",metadata,uid(primary_key=True),*scope(),
@@ -68,6 +84,13 @@ observations=Table("brokerage_order_observations",metadata,uid(primary_key=True)
     lock("sealed"),lock("verified"),
     *common("boo"),fk("brokerage_evidence_batches","evidence_batch_id","fk_boo_batch"),
     fk("brokerage_session_generations","session_generation_id","fk_boo_session"),
+    ForeignKeyConstraint(
+        ["organization_id","brokerage_account_id","session_generation_id",
+         "broker_client_id","broker_session_order_id","order_identity_id"],
+        ["brokerage_session_order_aliases.organization_id","brokerage_session_order_aliases.brokerage_account_id",
+         "brokerage_session_order_aliases.session_generation_id","brokerage_session_order_aliases.broker_client_id",
+         "brokerage_session_order_aliases.broker_session_order_id","brokerage_session_order_aliases.order_identity_id"],
+        name="fk_boo_alias_binding",ondelete="RESTRICT"),
     fk("brokerage_order_identities","order_identity_id","fk_boo_identity"),
     fk("brokerage_order_identities","parent_order_identity_id","fk_boo_parent_identity"),
     fk("brokerage_order_observations","parent_observation_id","fk_boo_parent"),
@@ -130,7 +153,7 @@ runs=Table("brokerage_reconciliation_runs",metadata,uid(primary_key=True),*scope
     ck("brr","shape","algorithm_version>0 AND octet_length(input_manifest_sha256)=32 AND octet_length(result_sha256)=32 AND jsonb_typeof(findings)='array'"),
     ck("brr","status","diagnostic_status IN ('UNAVAILABLE','INCOMPLETE','MISMATCH','REJECTED')"),
     ck("brr","no_match","positions_match IS DISTINCT FROM true AND orders_match IS DISTINCT FROM true AND balances_match IS DISTINCT FROM true"))
-TABLES=(sessions,identities,observations,runs)
+TABLES=(sessions,identities,aliases,observations,runs)
 
 class BrokerageOrderIdentity(Base):
     __table__=identities
