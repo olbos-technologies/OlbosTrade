@@ -89,7 +89,8 @@ def test_it_is_registered_and_needs_a_session():
     assert route.router.prefix == "/api/admin/position-trades"
     assert is_public_path("/api/health") is True, "the check is not reading the real allowlist"
     assert is_public_path("/api/admin/position-trades") is False
-    assert "/api/admin/position-trades" in {r.path for r in app.routes}
+    from route_paths import route_paths
+    assert "/api/admin/position-trades" in route_paths(app.routes)
 
 
 # ── an unreadable broker is not "no positions" ─────────────────────────────

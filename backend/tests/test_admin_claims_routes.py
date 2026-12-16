@@ -245,7 +245,8 @@ async def test_the_routes_are_under_the_admin_prefix():
 
 async def test_the_routes_are_registered_on_the_app():
     from app.main import app
+    from route_paths import route_paths
 
-    paths = {r.path for r in app.routes}
+    paths = route_paths(app.routes)
     assert "/api/admin/position-claims" in paths
     assert "/api/admin/position-claims/{claim_token}/release" in paths

@@ -39,8 +39,13 @@ def _fixture(name: str):
     import conftest
 
     fn = getattr(conftest, name)
-    marker = getattr(fn, "_pytestfixturefunction", None)
+    # pytest 8.3 and earlier mark the plain function with `_pytestfixturefunction`; pytest 8.4 and later
+    # return a FixtureFunctionDefinition carrying `_fixture_function_marker`, with the original function
+    # behind `_get_wrapped_function()`. Read either, and never fall back to "no marker means fine".
+    marker = getattr(fn, "_pytestfixturefunction", None) or getattr(fn, "_fixture_function_marker", None)
     assert marker is not None, f"{name} is not a fixture any more"
+    if hasattr(fn, "_get_wrapped_function"):
+        fn = fn._get_wrapped_function()
     return fn, marker
 
 

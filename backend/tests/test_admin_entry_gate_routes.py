@@ -155,7 +155,8 @@ def test_the_routes_sit_under_the_admin_prefix_and_outside_the_public_allowlist(
 
 def test_the_routes_are_registered_on_the_app():
     from app.main import app
+    from route_paths import route_paths
 
-    paths = {r.path for r in app.routes}
+    paths = route_paths(app.routes)
     assert "/api/admin/entry-gate" in paths
     assert "/api/admin/entry-gate/records" in paths

@@ -206,6 +206,7 @@ def test_every_route_requires_the_operator_key_and_is_rate_limited():
 
 def test_the_router_is_mounted_in_the_app():
     import app.main as m
-    paths = {r.path for r in m.app.routes}
+    from route_paths import route_paths
+    paths = route_paths(m.app.routes)
     assert {"/api/edge-ledger", "/api/edge-ledger/{hypothesis_id}/results",
             "/api/edge-ledger/{hypothesis_id}/retire"} <= paths
