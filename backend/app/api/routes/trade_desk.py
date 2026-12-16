@@ -1266,7 +1266,9 @@ async def close_position(req: ClosePositionRequest, conn: HTTPConnection):
         )
 
     from app.broker.broker_factory import get_broker
-    from app.services.position_rotation import close_equity_trade, close_options_trade
+    from app.services.position_rotation import (
+        ClosePending, CloseOutcomeUnknown, close_equity_trade, close_options_trade,
+    )
 
     broker = get_broker()
     try:
@@ -1283,6 +1285,13 @@ async def close_position(req: ClosePositionRequest, conn: HTTPConnection):
                 order_type=req.order_type,
                 limit_price=req.limit_price,
             )
+    except ClosePending as exc:
+        # Subclass of RuntimeError, so it must be caught first. 409: the
+        # request conflicts with a close that is already resting or in flight.
+        raise HTTPException(409, str(exc)) from exc
+    except CloseOutcomeUnknown as exc:
+        # 504, not 500: the order may well have been placed.
+        raise HTTPException(504, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc
     except ValueError as exc:
@@ -1354,16 +1363,24 @@ async def close_untracked_position(req: CloseUntrackedPositionRequest, conn: HTT
     close_side = "SELL" if pos.quantity > 0 else "BUY"
     qty = abs(int(pos.quantity))
 
-    cancelled = await broker.cancel_open_orders(ticker)
-
-    result = await ibkr_coordinator.submit(
-        Priority.P0,
-        lambda: broker.place_equity_order(
-            ticker=ticker, qty=qty, side=close_side,
-            order_type=req.order_type, limit_price=req.limit_price,
-        ),
-        req_type="PLACE_ORDER", symbol=ticker, increases_risk=False,
+    from app.services.position_rotation import (
+        ClosePending, CloseOutcomeUnknown, close_submission_guard,
     )
+    try:
+        async with close_submission_guard(broker, ticker, close_side, qty):
+            cancelled = await broker.cancel_open_orders(ticker)
+            result = await ibkr_coordinator.submit(
+                Priority.P0,
+                lambda: broker.place_equity_order(
+                    ticker=ticker, qty=qty, side=close_side,
+                    order_type=req.order_type, limit_price=req.limit_price,
+                ),
+                req_type="PLACE_ORDER", symbol=ticker, increases_risk=False,
+            )
+    except ClosePending as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except CloseOutcomeUnknown as exc:
+        raise HTTPException(504, str(exc)) from exc
 
     if result.status in ("cancelled", "rejected"):
         raise HTTPException(502, f"Broker did not accept the close order: {result.status}")
