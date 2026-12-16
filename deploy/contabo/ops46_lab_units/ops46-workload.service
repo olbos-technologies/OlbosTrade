@@ -1,0 +1,9 @@
+[Unit]
+Description=OPS46 locked synthetic workload
+BindsTo=ops46-policy.service ops46-daemon.service ops46-guard.service
+After=ops46-policy.service ops46-daemon.service ops46-guard.service
+[Service]
+Type=exec
+ExecStart=/usr/bin/false
+Restart=no
+KillMode=control-group

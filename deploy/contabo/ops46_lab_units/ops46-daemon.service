@@ -1,0 +1,14 @@
+[Unit]
+Description=OPS46 lab isolated runtime
+Requires=ops46-policy.service
+After=ops46-policy.service
+BindsTo=ops46-policy.service
+[Service]
+EnvironmentFile=/opt/ops46-lab/acceptance.env
+NetworkNamespacePath=/run/netns/ops46-lab
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 /opt/ops46-lab/ibkr_ops46_service.py runtime --digest ${FIREWALL_DIGEST}
+Restart=no
+TimeoutStartSec=30
+KillMode=control-group
