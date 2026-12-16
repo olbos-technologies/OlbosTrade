@@ -43,7 +43,10 @@ def _walk(routes, prefix: str = ""):
             yield from _walk(original.routes, prefix + getattr(ctx, "prefix", ""))
             continue
         path = getattr(r, "path", None)
-        if path:
+        # An EMPTY path is the root of its prefix (`@router.post("")` under prefix /api/x is /api/x). The
+        # old `if path:` dropped those under the newer FastAPI shape, so the default-deny audit never saw
+        # them: a blind spot, not a clean result. Keep them.
+        if path is not None and (prefix + path):
             yield prefix + path
 
 
@@ -79,6 +82,12 @@ def test_enough_routes_are_visible_to_audit():
         "enumeration is broken, not the app — every coverage assertion below "
         "is passing vacuously. See _walk()."
     )
+
+
+def test_routes_registered_at_the_root_of_their_prefix_are_enumerated():
+    """`@router.post("")` under a prefix is the prefix itself. The enumeration once skipped empty paths."""
+    paths = _registered_paths()
+    assert "/api/edge-ledger" in paths, "a route registered at the root of its prefix is invisible to the audit"
 
 
 def test_websocket_routes_are_enumerated():
