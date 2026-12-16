@@ -1,0 +1,6 @@
+table inet ops46_reboot {
+ chain output {
+  type filter hook output priority 0; policy accept;
+  oifname "lo" tcp dport 4005 counter drop
+ }
+}
