@@ -1,0 +1,11 @@
+[Unit]
+Description=Synthetic guest independent firewall guard
+BindsTo=ops46-guest-policy.service
+After=ops46-guest-policy.service
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 /usr/local/lib/ops46/guest.py guard
+WatchdogSec=5s
+TimeoutStartSec=15
+Restart=no

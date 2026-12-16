@@ -1,0 +1,14 @@
+[Unit]
+Description=OPS46 lab independent guard
+BindsTo=ops46-policy.service ops46-daemon.service
+After=ops46-policy.service ops46-daemon.service
+[Service]
+EnvironmentFile=/opt/ops46-lab/acceptance.env
+NetworkNamespacePath=/run/netns/ops46-lab
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 /opt/ops46-lab/ibkr_ops46_service.py guard --digest ${FIREWALL_DIGEST}
+WatchdogSec=5s
+Restart=no
+TimeoutStartSec=10
+KillMode=control-group

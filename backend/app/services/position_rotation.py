@@ -31,6 +31,9 @@ Never closes the incoming ticker's underlying.
 
 from __future__ import annotations
 
+import asyncio
+import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
@@ -46,6 +49,62 @@ ROTATION_CLOSED_BY = "position_rotation"
 
 class RotationApprovalRequired(RuntimeError):
     """Raised when a rotation-sourced close is attempted without approval."""
+
+
+class ClosePending(RuntimeError):
+    """A close for this ticker is already resting, in flight, or unconfirmed.
+
+    Raised INSTEAD of submitting a second close. A retry that is not refused
+    here cancels the first close and sends another, or races it and sends two:
+    on a short that fills as a net long, and in between it strips the
+    position's protective stop. The route maps this to HTTP 409.
+    """
+
+
+class CloseOutcomeUnknown(RuntimeError):
+    """The close submission timed out; the order may still reach the broker.
+
+    The coordinator's timeout stops the CALLER waiting, not the queued job
+    (it is shielded), so an IBKR PLACE_ORDER that takes 35-60 s completes after
+    the HTTP request has already failed. The operator must check the broker's
+    orders before trying again. The route maps this to HTTP 504.
+    """
+
+
+# How long after a timed-out close the same ticker is refused a new one. The
+# shielded job has been observed running 35-60 s past the 30 s timeout; 180 s
+# covers that with margin. The broker-side check below is the durable guard;
+# this window only covers the moment before the order shows in the book.
+UNCONFIRMED_CLOSE_WINDOW_SECONDS = 180.0
+
+_closes_in_flight: set[str] = set()
+_unconfirmed_closes: dict[str, float] = {}
+
+
+def _reset_close_guards_for_tests() -> None:
+    _closes_in_flight.clear()
+    _unconfirmed_closes.clear()
+
+
+def _pending_close_orders(orders: list[dict], ticker: str, close_side: str) -> list[dict]:
+    """Resting, parentless, non-protective orders on the closing side.
+
+    A bracket's take-profit child is also on the closing side, but it has a
+    parent and is exactly what a close is meant to replace, so it does not
+    count. A stop is protective and never a close.
+    """
+    out = []
+    for o in orders:
+        if (o.get("symbol") or "").upper() != ticker.upper():
+            continue
+        if (o.get("action") or "").upper() != close_side:
+            continue
+        if o.get("is_protective") or o.get("parent_id"):
+            continue
+        if (o.get("remaining") or 0) <= 0:
+            continue
+        out.append(o)
+    return out
 
 
 def _assert_rotation_approved(closed_by: str, rotation_approval: Optional[str]) -> None:
@@ -241,6 +300,95 @@ async def _unrealized_by_position(broker: Any) -> dict[tuple[str, str], float]:
     return totals
 
 
+async def _refuse_if_close_already_resting(
+    broker: Any, ticker: str, close_side: str, qty: int,
+) -> None:
+    """Raise ClosePending if the broker already holds a close for this ticker.
+
+    Fail-closed: when the broker can list its orders but the read is not a
+    fresh one, or the read fails, we do not know whether a close is resting, so
+    we refuse rather than risk a second one. Brokers with no async order book
+    (simulators, non-IBKR) skip the check; they have no shielded-job timeout.
+    """
+    import inspect
+
+    from app.broker.ibkr_coordinator import Priority, ibkr_coordinator
+
+    reader = getattr(broker, "get_open_orders", None)
+    if not inspect.iscoroutinefunction(reader):
+        return
+    try:
+        book = await ibkr_coordinator.submit(
+            Priority.P1, reader,
+            key="open_orders", req_type="OPEN_ORDERS", timeout=15.0,
+        )
+    except Exception as exc:
+        raise ClosePending(
+            f"Could not read the broker's open orders to check for a resting "
+            f"close on {ticker} ({type(exc).__name__}). Not submitting a "
+            f"second close blind; try again once the broker connection is healthy."
+        ) from exc
+    if book.get("source") != "refreshed":
+        raise ClosePending(
+            f"The broker's order list for {ticker} is not a fresh read "
+            f"(source={book.get('source')}), so a resting close cannot be ruled "
+            f"out. Try again in a moment."
+        )
+    resting = _pending_close_orders(book.get("orders", []), ticker, close_side)
+    if resting:
+        o = resting[0]
+        raise ClosePending(
+            f"A close for {ticker} is already resting at the broker "
+            f"({o.get('action')} {o.get('remaining'):g} {o.get('order_type')}, "
+            f"{o.get('status')}). Not submitting another; it will execute "
+            f"when the market opens, or cancel it at the broker first."
+        )
+
+
+@asynccontextmanager
+async def close_submission_guard(broker: Any, ticker: str, close_side: str, qty: int):
+    """Retry safety for every manual close of a live equity position.
+
+    Observed 2026-12-15: three manual closes of one ticker each timed out in
+    the app (HTTP 500) while the broker call kept running and completed, and
+    each retry cancelled the previous close and sent another, stripping the
+    position's stop on the way. Within the block: refuse if a close for this
+    ticker is already in flight, was left unconfirmed by a timeout, or is
+    resting at the broker; and turn a timeout into CloseOutcomeUnknown rather
+    than a bare failure, remembering that the order may still arrive.
+    """
+    ticker_key = str(ticker).upper()
+    if ticker_key in _closes_in_flight:
+        raise ClosePending(
+            f"A close for {ticker} is already being submitted. Wait for it to "
+            f"finish and check the broker's orders before trying again."
+        )
+    stamped = _unconfirmed_closes.get(ticker_key)
+    if stamped is not None:
+        age = time.monotonic() - stamped
+        if age < UNCONFIRMED_CLOSE_WINDOW_SECONDS:
+            raise ClosePending(
+                f"A close for {ticker} was submitted {age:.0f}s ago and its "
+                f"outcome is unconfirmed (the broker call timed out but may "
+                f"still complete). Check the broker's orders before trying again."
+            )
+        _unconfirmed_closes.pop(ticker_key, None)
+
+    _closes_in_flight.add(ticker_key)
+    try:
+        await _refuse_if_close_already_resting(broker, ticker, close_side, qty)
+        yield
+    except asyncio.TimeoutError as exc:
+        _unconfirmed_closes[ticker_key] = time.monotonic()
+        raise CloseOutcomeUnknown(
+            f"The close for {ticker} timed out, but the order may still be "
+            f"placed at the broker. Check the broker's orders before trying "
+            f"again; do not click Close twice."
+        ) from exc
+    finally:
+        _closes_in_flight.discard(ticker_key)
+
+
 async def close_equity_trade(
     trade: Any,
     *,
@@ -299,15 +447,16 @@ async def close_equity_trade(
     close_side = "SELL" if live_qty > 0 else "BUY"
     qty = abs(live_qty)
 
-    cancelled = await broker.cancel_open_orders(ticker)
-    result = await ibkr_coordinator.submit(
-        Priority.P0,
-        lambda: broker.place_equity_order(
-            ticker=ticker, qty=qty, side=close_side,
-            order_type=order_type, limit_price=limit_price,
-        ),
-        req_type="PLACE_ORDER", symbol=ticker, increases_risk=False,
-    )
+    async with close_submission_guard(broker, ticker, close_side, qty):
+        cancelled = await broker.cancel_open_orders(ticker)
+        result = await ibkr_coordinator.submit(
+            Priority.P0,
+            lambda: broker.place_equity_order(
+                ticker=ticker, qty=qty, side=close_side,
+                order_type=order_type, limit_price=limit_price,
+            ),
+            req_type="PLACE_ORDER", symbol=ticker, increases_risk=False,
+        )
     if result.status in ("cancelled", "rejected"):
         raise RuntimeError(f"broker rejected close for {ticker}: {result.status}")
 

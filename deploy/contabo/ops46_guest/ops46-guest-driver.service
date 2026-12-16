@@ -1,0 +1,9 @@
+[Unit]
+Description=Three-boot synthetic acceptance driver
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/ops46/guest.py driver
+TimeoutStartSec=90
+[Install]
+WantedBy=multi-user.target
