@@ -159,4 +159,5 @@ def test_the_route_is_registered_and_needs_a_session():
 
     assert is_public_path("/api/health") is True, "the check is not reading the real allowlist"
     assert is_public_path("/api/trade-desk/capacity") is False
-    assert "/api/trade-desk/capacity" in {r.path for r in app.routes}
+    from route_paths import route_paths
+    assert "/api/trade-desk/capacity" in route_paths(app.routes)
