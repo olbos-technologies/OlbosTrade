@@ -226,3 +226,135 @@ disabled until Phase 6.
   IBKR re-login. Do it outside market hours.
 - References to "Hetzner" in file and script names are cosmetic; renaming them
   is a separate change, because guard tests and `update.sh` refer to them.
+
+---
+
+# Amended IBKR gateway handover — single paper account (owner decision 2026-12-16)
+
+**Status: proposed procedure, nothing here is executed or authorised.** It amends
+`deploy/contabo/IBKR_HANDOVER.md` (OPS-4), which asks for a distinct approved paper
+account for any earlier test. The owner has **no second paper account** and has
+decided to accept a single-account, sequential handover instead. That is a
+deviation from OPS-4 and from the OPS-3 cutover steps; Codex's activation PR must be
+reviewed against this page, and whichever is stricter wins on any point of conflict.
+It does not relax any of: no live orders as tests, no two eligible engines, no
+credentials in git, execution disabled until a separate activation approval.
+
+## Why this order is safe enough
+
+- Two gateways logged in to one paper account displace each other, and Hetzner's
+  gateway is configured to take over an existing session. So the Contabo gateway
+  must never log in while Hetzner's gateway is running.
+- Protective stops are GTC orders **held at the broker**. They keep working while
+  both gateways and both backends are down, which is what makes a short broker-less
+  window tolerable. A position with no resting stop makes the window unsafe, so this
+  is a hard precondition, not a nicety.
+- Everything except the login itself is tested offline first.
+
+## What is tested before the window, with no IBKR login on Contabo
+
+1. The pinned gateway image digest pulls on Contabo (linux/amd64) and its metadata
+   matches OPS-4; record the image ID and manifest digest.
+2. The egress policy (deny by default, IBKR destinations only, DNS as needed) is
+   installed and tested with **dummy** credentials and no vendor startup: from the
+   gateway's network namespace, an allowed destination connects and an arbitrary
+   other address, including by direct IP, does not.
+3. The dedicated internal broker network, the new settings volume (never the 317 MB
+   Hetzner session volume) and the password secret file are created with correct
+   ownership and mode; readable by the image user; contents never printed.
+4. The backend attaches to the broker network with **execution disabled**, still
+   rejects an external default route, and the database startup guard is unchanged.
+5. A rollback rehearsal on paper: the exact Hetzner restart commands are written out
+   and read through, including who approves 2FA on which phone.
+6. The restore rehearsal at the **current** Alembic revision has passed with exact
+   row counts (done 2026-12-16 at `0049`; repeat if the revision changes).
+
+## Preconditions on the day
+
+- Weekend, US market closed, with the operator holding the phone that approves IBKR
+  two-factor prompts, and enough time to roll back (allow the whole window).
+- No open order the operator does not understand; every open position has a
+  protective stop **resting at IBKR** (the app's "Stop coverage" shows none missing,
+  and the broker's own order list confirms it independently).
+- Kill switch engaged and autopilot off, so nothing new opens. Closing orders stay
+  possible.
+- Hetzner's off-site backup copy is current and a restore from it is proven.
+- The Hetzner database is backed up now, checksummed, and its exact row counts
+  recorded for the final comparison.
+- Hetzner's restart automation is understood: the gateway watchdog cron
+  (`ibkr_watchdog.sh`) would restart the gateway during the window. Disable it
+  first and note the time.
+- A stop condition list is agreed (below) and the operator can abort at any step.
+
+## Procedure
+
+1. **Freeze.** Engage the kill switch, switch autopilot off, confirm no working
+   entry orders. Record positions, open orders, protective stops and the account
+   state, without printing account numbers into notes.
+2. **Stop Hetzner's backend, then Hetzner's gateway.** Disable the watchdog cron
+   first. Confirm both are stopped and that nothing on Hetzner can still reach the
+   broker. From here there is exactly zero or one gateway session, never two.
+3. **Take the final database dump** on Hetzner after the backend is stopped, verify
+   its checksum, transfer it, and record exact row counts at the source.
+4. **Restore into the empty Contabo production database volume** with the backend
+   stopped, `--exit-on-error --single-transaction`. Confirm exit code, revision and
+   exact counts against step 3. Do not point staging at this database.
+5. **Start the Contabo gateway, read-only, paper, human-approved MFA.** Use the
+   pinned image and the secret file. The operator approves the 2FA prompt. Verify
+   without logging identifiers: the expected account identity, that the API is
+   read-only, no API or VNC port is published, and that the session behaves as
+   expected. **Do not submit any order to test.**
+6. **Read-only reconciliation.** Query positions, open orders and fills through the
+   read-only API; compare with the step 1 record. Every position, order and
+   protective stop must match. Any difference stops the procedure.
+7. **Start the Contabo backend with execution disabled**, attached to the broker
+   network. Verify authentication, authorisation, reconciliation, stale-data
+   handling and that the app does not mutate broker state. Keep Hetzner's database
+   as the authoritative record until step 8 passes.
+8. **Validate before DNS:** private access to the frontend, application login, the
+   dashboard auth decision applied, TLS, WebSockets, market-data freshness, backups
+   scheduled on Contabo. Lower the DNS TTL in an approved change beforehand, record
+   the old records, then switch only after validation.
+9. **Hold.** Execution stays disabled and the kill switch stays engaged on Contabo.
+   Enabling execution is a **separate activation approval** with its own checks:
+   exactly one eligible engine, a gateway able to place and maintain orders
+   (read-only mode cannot maintain stops), account and mode guards, and reconciled
+   protective exits. Hetzner remains stopped but intact, not deleted.
+
+## Stop conditions (abort and roll back)
+
+Any of: a stop missing at IBKR before the window; a position, order or stop that
+does not match after the Contabo login; the account identity not as expected; the
+gateway offering a read/write API when read-only was required; a published API or VNC
+port; an egress test that reaches an unapproved address; restore exit code non-zero or
+counts that differ; a second gateway session appearing; the operator unable to
+approve 2FA in time.
+
+## Rollback
+
+Before any write to the Contabo database and before any broker activity on Contabo:
+
+1. Stop the Contabo backend, then the Contabo gateway. Preserve its volumes.
+2. On Hetzner, start the gateway first, and the operator approves 2FA; confirm the
+   session is up and that positions, orders and stops still match the step 1 record.
+3. Start the Hetzner backend and confirm health; keep the kill switch engaged until
+   a reconciliation pass is clean, then release it through the normal workflow.
+4. Re-enable the watchdog cron.
+
+After any Contabo database write or broker activity, do **not** simply restart the
+stale Hetzner database: quiesce the new writers, reconcile broker state, preserve the
+new data, and recover forward or reverse-sync with approval. Never run two engines.
+
+## Evidence to record (no secrets)
+
+Image ID and digest; egress test results; restore exit code, checksum and exact
+counts; the position, order and stop comparison before and after; timestamps of each
+stop and start; who approved each 2FA; the rollback rehearsal. Keep these alongside
+`deploy/contabo/REHEARSAL_2026-12-15.md`.
+
+## Open questions for the owner
+
+- The weekend and the length of the window; whether the broker's own weekly paper
+  restart falls inside it.
+- Whether the dashboard Basic Auth layer is added before DNS moves.
+- Whether Codex's activation PR already assumes a second account anywhere else.
