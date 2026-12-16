@@ -69,3 +69,39 @@ unused. Nothing was restored into either.
    Basic Auth (`DASH_USER`/`DASH_PASS`) is not set.
 4. Review Docker-published ports on the shared Contabo host from outside.
 5. Fresh quiesced dump, checksum and baseline at cutover (OPS-5, separate approval).
+
+---
+
+# Addendum — 2026-12-16: rehearsal at revision 0049
+
+Evidence only; authorises nothing. Hetzner remains the sole execution instance.
+
+- Production moved to Alembic revision `0049` on 2026-12-15 (deploy of `ffec960`), so
+  the 2026-12-13 dump (`0046`) no longer represents the schema.
+- Fresh dump taken on Hetzner 2026-12-16 07:09:35 UTC (02:09 ET, market closed):
+  `olbostrade-0049-20261216T070935Z.dump`, 67,427,117 bytes, custom format,
+  `pg_restore -l` readable.
+- SHA-256 `855dc8bd9e85296bbe0cbb418f1474f2f8cf77f7fadcdcc44b42260749dd3343`,
+  identical on Hetzner and on Contabo after transfer.
+- Exact per-table row counts were taken immediately before and after the dump and were
+  identical (no writes during the dump), so the restore can be compared exactly.
+- Scratch container `olbos-rehearsal-0049-202612160711`, `postgres:16-alpine`,
+  `--network none`, new volume `olbos-rehearsal-0049-202612160711-data`, verified empty.
+- Restore: `pg_restore --exit-on-error --single-transaction --no-owner --no-privileges`.
+  **Exit code 0; stderr 0 bytes.**
+- Restored database: 64 public tables, 0 invalid indexes, Alembic revision 0049.
+- **Exact row counts of the restored database equal the source counts** (`diff` empty).
+- Scratch container and volume preserved offline. Do not delete or reuse.
+
+## Nightly off-site backup
+
+The 06:10 UTC cron run of 2026-12-16 (`olbostrade-20261216-061001.sql.gz`, ~64 MB)
+reached the Contabo backup folder, confirming the unattended copy path works.
+
+## Still not proven
+
+- Application behaviour on restored data (never start the app on it while Hetzner is the
+  writer; sanitise sessions and broker credentials first).
+- Anything about the IBKR gateway, network enforcement on the shared Contabo host, or
+  execution on Contabo.
+- A restore from a nightly `.sql.gz` (this drill used the custom-format dump).
