@@ -12,7 +12,7 @@ from typing import Any, Callable, Set
 from datetime import datetime, timezone
 from dataclasses import dataclass
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -140,6 +140,8 @@ class IBKRLiveDataBroker:
         """Get current broker status."""
         return {
             "is_paused": self.is_paused,
+            "available": False,
+            "data_source": "unavailable",
             "active_connections": len(self.active_connections),
             "subscriptions": len(self.subscriptions),
             "subscription_keys": list(self.subscriptions.keys()),
@@ -264,62 +266,17 @@ async def resume_live_data() -> dict:
 
 @router.websocket("/live")
 async def websocket_live_data(websocket: WebSocket):
-    """
-    WebSocket endpoint for real-time IBKR live data.
-
-    Clients connect and send JSON messages:
-    - Subscribe: {"action": "subscribe", "key": "TICKER" or "TICKER:SHORT:LONG:TYPE"}
-    - Unsubscribe: {"action": "unsubscribe", "key": "..."}
-    - Ping: {"action": "ping"}
-
-    Server broadcasts updates as JSON:
-    - For equity: {key, ticker, lastPrice, bid, ask, bidSize, askSize, timestamp}
-    - For options: {key, ticker, shortStrike, longStrike, optionType, credit, iv, delta, gamma, theta, vega, timestamp}
-    """
-    await _live_broker.connect(websocket)
-
-    try:
-        while True:
-            data = await websocket.receive_text()
-            try:
-                msg = json.loads(data)
-            except json.JSONDecodeError:
-                logger.debug(f"Invalid JSON received: {data}")
-                continue
-
-            action = msg.get("action", "").lower()
-            key = msg.get("key", "").upper()
-
-            if action == "subscribe" and key:
-                await _live_broker.subscribe(websocket, key)
-                logger.debug(f"Client subscribed to {key}")
-
-            elif action == "unsubscribe" and key:
-                _live_broker.unsubscribe(websocket, key)
-                logger.debug(f"Client unsubscribed from {key}")
-
-            elif action == "ping":
-                try:
-                    await websocket.send_json({"action": "pong", "timestamp": datetime.now(timezone.utc).isoformat()})
-                except Exception:
-                    pass
-
-            else:
-                logger.debug(f"Unknown action: {action}")
-
-    except WebSocketDisconnect:
-        _live_broker.disconnect(websocket)
-    except Exception as exc:
-        logger.error(f"WebSocket error: {exc}")
-        _live_broker.disconnect(websocket)
+    """Reserved for a genuine broker-backed market data stream."""
+    # This implementation only has a random quote generator. Until an actual
+    # broker-backed stream is implemented, reject the handshake so consumers
+    # cannot mistake generated prices for executable market data.
+    await websocket.close(code=1013, reason="Live market data unavailable")
 
 
 async def startup_ibkr_live():
     """Called on app startup to initialize the live data broker."""
     global _live_broker
-    if _live_broker.update_task is None:
-        _live_broker.update_task = asyncio.create_task(_live_broker.start_update_loop())
-        logger.info("IBKR Live data broker initialized")
+    logger.info("IBKR live stream unavailable: no broker-backed implementation")
 
 
 async def shutdown_ibkr_live():
