@@ -2,7 +2,7 @@
 
 Several services here spawn long-lived asyncio tasks on whatever loop is
 running — the request coordinator's worker pool, execution_mode's retry, the
-live-data update loop. Nothing stopped them in tests, so each test's loop
+former live-data update loop (since removed). Nothing stopped them in tests, so each test's loop
 closed with tasks pending and every one printed "Task was destroyed but it is
 pending!" at garbage-collection: 54 per full run.
 
@@ -124,13 +124,11 @@ def test_the_listed_owners_all_still_exist():
 
     assert conftest.BACKGROUND_TASK_OWNERS, "the owner list is empty"
 
-    from app.api.routes import ibkr_live
     from app.broker.ibkr_coordinator import ibkr_coordinator
     from app.services.execution_mode import execution_mode_manager
 
     assert callable(ibkr_coordinator.stop)
     assert callable(execution_mode_manager._cancel_retry)
-    assert callable(ibkr_live.shutdown_ibkr_live)
 
 
 @pytest.mark.asyncio

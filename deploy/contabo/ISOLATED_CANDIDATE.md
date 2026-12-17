@@ -16,3 +16,5 @@ Read-only inspection on December 17, 2026 confirmed the reserved DB was healthy,
 - Before any production redeploy, explicitly approve replacing the old DB container with the tested digest, verify the resolved Compose, and recheck the empty database, image identity, network, mounts and health. Do not start the commission profile solely to validate this candidate.
 - Before handover, verify a fresh backup and restore, gateway egress and startup controls, current positions and stops, rollback plan, and account/session exclusivity. Stop for any discrepancy. Separate activation approval required; retain Hetzner for at least seven days.
 - The WebSocket route fails closed until a genuine broker-backed stream exists; it must never present generated prices as live quotes.
+
+- The dashboard stream indicator stays disabled and does not describe or control gateway session state. Pause and resume requests return 503; the frontend opens no market-data WebSocket until separately reviewed broker-backed streaming is implemented.

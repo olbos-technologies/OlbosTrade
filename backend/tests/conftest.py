@@ -76,7 +76,6 @@ def stub_position_claim():
 BACKGROUND_TASK_OWNERS = (
     "ibkr_coordinator",
     "execution_mode",
-    "ibkr_live",
 )
 
 
@@ -102,10 +101,6 @@ async def _stop_background_task_owners() -> None:
     from app.services.execution_mode import execution_mode_manager
     execution_mode_manager._cancel_retry()
 
-    # The live-data broker's update loop.
-    from app.api.routes import ibkr_live
-    if getattr(ibkr_live._live_broker, "update_task", None):
-        await ibkr_live.shutdown_ibkr_live()
 
 
 @pytest_asyncio.fixture(autouse=True)
