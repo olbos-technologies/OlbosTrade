@@ -93,6 +93,17 @@ ${REAL_IP_BLOCK}
     # this, nginx would 504 the connection before the backend's own timeout
     # (and its clean error body) ever gets a chance to fire.
     location /api         { proxy_pass http://olbostrade-backend:8000; proxy_set_header Host \$host; proxy_set_header X-Forwarded-For \$remote_addr; ${SECRET_HEADER} proxy_read_timeout 130s; proxy_send_timeout 130s; }
+    # Forward the actual dashboard WebSocket path; inherit dashboard Basic Auth.
+    location = /api/ibkr/live {
+        proxy_pass http://olbostrade-backend:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        ${SECRET_HEADER}
+        proxy_read_timeout 130s;
+    }
     location /docs        { proxy_pass http://olbostrade-backend:8000; }
     location /openapi.json { proxy_pass http://olbostrade-backend:8000; }
     location /ws {

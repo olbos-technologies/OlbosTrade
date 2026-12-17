@@ -79,3 +79,95 @@ def test_websocket_with_a_forged_cookie_is_refused(ws_app, monkeypatch):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/api/ibkr/live"):
             pass
+
+
+def test_actual_ibkr_route_refuses_synthetic_quotes_even_with_session(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    from app.api.routes import ibkr_live
+    import app.api.auth_deps as auth_deps
+
+    async def authenticated_user(conn):
+        return {"id": "rehearsal-test", "tier": "admin"}
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(auth_deps, "load_session_user", authenticated_user)
+    app = FastAPI(dependencies=[Depends(require_session)])
+    app.include_router(ibkr_live.router, prefix="/api/ibkr")
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with TestClient(app).websocket_connect("/api/ibkr/live"):
+            pytest.fail("Synthetic stream must never accept a connection")
+    assert exc.value.code == 1013
+
+
+def test_actual_ibkr_route_requires_session(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    from app.api.routes import ibkr_live
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    app = FastAPI(dependencies=[Depends(require_session)])
+    app.include_router(ibkr_live.router, prefix="/api/ibkr")
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with TestClient(app).websocket_connect("/api/ibkr/live"):
+            pytest.fail("Unauthenticated stream must never accept a connection")
+    assert exc.value.code == 1008
+
+
+@pytest.fixture
+def actual_live_api(monkeypatch):
+    from app.api.routes import ibkr_live
+    import app.api.auth_deps as auth_deps
+
+    async def authenticated_user(conn):
+        return {"id": "rehearsal-test", "tier": "admin"} if conn.cookies.get(SESSION_COOKIE_NAME) == "unit-test-session" else None
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(auth_deps, "load_session_user", authenticated_user)
+    app = FastAPI(dependencies=[Depends(require_session)])
+    app.include_router(ibkr_live.router, prefix="/api/ibkr")
+    return TestClient(app)
+
+
+def test_live_status_is_unavailable_not_active(actual_live_api):
+    actual_live_api.cookies.set(SESSION_COOKIE_NAME, "unit-test-session")
+    response = actual_live_api.get("/api/ibkr/live/status")
+    assert response.status_code == 200
+    assert response.json() == {
+        "available": False,
+        "data_source": "unavailable",
+        "gateway_session_managed": False,
+        "is_paused": None,
+        "active_connections": 0,
+        "subscriptions": 0,
+        "subscription_keys": [],
+    }
+
+
+@pytest.mark.parametrize("action", ["pause", "resume"])
+def test_live_controls_refuse_even_with_session_and_do_not_change_status(actual_live_api, action):
+    actual_live_api.cookies.set(SESSION_COOKIE_NAME, "unit-test-session")
+    before = actual_live_api.get("/api/ibkr/live/status").json()
+    result = actual_live_api.post(f"/api/ibkr/live/{action}")
+    assert result.status_code == 503
+    assert result.json()["detail"] == (
+        "Live market data unavailable. This endpoint does not disconnect or manage the IBKR Gateway."
+    )
+    assert actual_live_api.get("/api/ibkr/live/status").json() == before
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "status"), ("POST", "pause"), ("POST", "resume"),
+])
+def test_live_http_routes_require_session(actual_live_api, method, path):
+    response = actual_live_api.request(method, f"/api/ibkr/live/{path}")
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_live_stream_lifecycle_does_not_spawn_simulator():
+    from app.api.routes import ibkr_live
+
+    assert not hasattr(ibkr_live, "_live_broker")
+    assert not hasattr(ibkr_live, "IBKRLiveDataBroker")
+    await ibkr_live.startup_ibkr_live()
+    assert (await ibkr_live.get_live_status())["available"] is False
+    await ibkr_live.shutdown_ibkr_live()
