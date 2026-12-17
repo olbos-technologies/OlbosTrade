@@ -26,7 +26,8 @@ class RehearsalContract(unittest.TestCase):
 
     def test_offline_guards(self):
         text = MODULE["render"](SOURCE)
-        for value in ('EXECUTION_ENABLED: "false"', 'AUTH_ENABLED: "true"',
+        for value in ("image: postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585",
+                      'EXECUTION_ENABLED: "false"', 'AUTH_ENABLED: "true"',
                       'IBKR_HOST: "127.0.0.1"', 'IBKR_PORT: "1"',
                       'BROKER_ENCRYPTION_KEY: ""', "internal: true",
                       'REHEARSAL_COMMISSION_APPROVED:-no',

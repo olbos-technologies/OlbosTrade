@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "docker-compose.coolify.prod.yml"
-EXPECTED = "2c49b0a9d6f6b59d23affa36abc864c5f734176ceb21f1872c9641e2ee087639"
+EXPECTED = "2e87d66c319345e39bc21b3e080556d4ae263bc457c6a3fd84c7e397a5f63e40"
 
 
 def render(source: bytes) -> str:
