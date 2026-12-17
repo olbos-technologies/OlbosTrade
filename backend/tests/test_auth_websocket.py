@@ -79,3 +79,34 @@ def test_websocket_with_a_forged_cookie_is_refused(ws_app, monkeypatch):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/api/ibkr/live"):
             pass
+
+
+def test_actual_ibkr_route_refuses_synthetic_quotes_even_with_session(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    from app.api.routes import ibkr_live
+    import app.api.auth_deps as auth_deps
+
+    async def authenticated_user(conn):
+        return {"id": "rehearsal-test", "tier": "admin"}
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(auth_deps, "load_session_user", authenticated_user)
+    app = FastAPI(dependencies=[Depends(require_session)])
+    app.include_router(ibkr_live.router, prefix="/api/ibkr")
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with TestClient(app).websocket_connect("/api/ibkr/live"):
+            pytest.fail("Synthetic stream must never accept a connection")
+    assert exc.value.code == 1013
+
+
+def test_actual_ibkr_route_requires_session(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    from app.api.routes import ibkr_live
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    app = FastAPI(dependencies=[Depends(require_session)])
+    app.include_router(ibkr_live.router, prefix="/api/ibkr")
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with TestClient(app).websocket_connect("/api/ibkr/live"):
+            pytest.fail("Unauthenticated stream must never accept a connection")
+    assert exc.value.code == 1008
