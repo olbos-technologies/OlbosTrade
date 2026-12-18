@@ -16,6 +16,7 @@ from ibkr_dns_capture import SERVER, QUERY
 from ibkr_guard import fingerprint
 from ibkr_ops46_inventory import collect
 from ibkr_ops46_endpoint import validate
+from ibkr_namespace_policy import render as render_namespace, static_hosts
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, timeout=45, **kwargs)
@@ -87,13 +88,14 @@ def main():
                 daemon=None
             if runtime is not None:
                 runtime.terminate();runtime.wait(timeout=30);runtime=None
-        def query(name, address, proto, required):
+        def query(name, address, proto, required, tag="ops46"):
             pid=dout("inspect","-f","{{.State.Pid}}",name)
             if not pid.isdigit() or int(pid)<=1 or os.readlink("/proc/"+pid+"/ns/net")==os.readlink("/proc/1/ns/net"):
                 raise RuntimeError("unsafe probe namespace")
-            result=subprocess.run(["nsenter","-t",pid,"-n",sys.executable,"-c",QUERY,address,"ops46-"+proto.lower()+".invalid",proto],timeout=8)
+            result=subprocess.run(["nsenter","-t",pid,"-n",sys.executable,"-c",QUERY,address,tag+"-"+proto.lower()+".invalid",proto],timeout=8)
             if required and result.returncode!=0 or not required and result.returncode not in (0,2):
                 raise AssertionError(("query",proto,result.returncode))
+            return result.returncode
         def hashes():
             return fingerprint(json.loads(output("nft","-j","list","table","inet","ops46_lab")))
         # Deny DNS at both the daemon host and routed container boundary.
@@ -144,7 +146,11 @@ def main():
             for proto in ("UDP","TCP"):
                 run(sys.executable,"-c",QUERY,"10.46.1.1","host-baseline-"+proto.lower()+".invalid",proto)
             docker("network","create","--internal","--subnet","10.46.2.0/24","-o","com.docker.network.bridge.name=ops46priv0","ops46-private")
-            docker("run","-d","--name","probe","--network","ops46-egress","--dns","10.46.1.1","--restart","no","ops46-local:lab","/busybox","sleep","600")
+            synthetic_mapping=static_hosts([{"hostname":"ndc1.ibllc.com","ipv4":"8.8.8.8"}])
+            docker("run","-d","--name","probe","--network","ops46-egress","--dns","10.46.1.1","--restart","no","--cap-drop","NET_ADMIN","--cap-drop","NET_RAW","--security-opt","no-new-privileges:true","--add-host",synthetic_mapping[0],"ops46-local:lab","/busybox","sleep","600")
+            hosts=dout("exec","probe","/busybox","cat","/etc/hosts")
+            assert any(line.split()==["8.8.8.8","ndc1.ibllc.com"] for line in hosts.splitlines())
+            print("PASS synthetic static host mapping in actual Docker hosts file",flush=True)
             docker("network","connect","ops46-private","probe")
             pid=dout("inspect","-f","{{.State.Pid}}","probe")
             print("Probe route:",output("nsenter","-t",pid,"-n","ip","-4","route","get","10.46.1.1"),flush=True)
@@ -223,6 +229,97 @@ def main():
             docker("start","probe")
             blocked()
             print("PASS policy cold-reload startup-order rehearsal (not VM reboot)",flush=True)
+            # Exercise independent default-deny in an actual dual-network
+            # Docker namespace without host guard. Only the non-networking
+            # synthetic sleep process is permitted before policy installation.
+            # All DNS probes are launched by the lab controller, not vendor code.
+            run("nft","delete","table","inet","ops46_lab")
+            expected_id=dout("inspect","-f","{{.Id}}","probe")
+            def target():
+                fmt='{"Id":{{json .Id}},"State":{{json .State}},"HostConfig":{{json .HostConfig}},"Networks":{{json .NetworkSettings.Networks}}}'
+                info=json.loads(dout("inspect","--type","container","--format",fmt,expected_id))
+                host=info["HostConfig"]
+                pid=info["State"]["Pid"]
+                if (info["Id"]!=expected_id or not info["State"]["Running"] or pid<=1
+                        or host["Privileged"] or host.get("CapAdd")
+                        or not {"NET_ADMIN","NET_RAW"}.issubset(host.get("CapDrop") or [])
+                        or not {"no-new-privileges:true","no-new-privileges"}.intersection(host.get("SecurityOpt") or [])
+                        or host.get("PortBindings") or host["RestartPolicy"]["Name"]!="no"
+                        or set(info["Networks"])!={"ops46-egress","ops46-private"}):
+                    raise RuntimeError("unexpected disposable target")
+                path=f"/proc/{pid}/ns/net"
+                identity=os.readlink(path)
+                if identity in (os.readlink("/proc/1/ns/net"),os.readlink("/proc/self/ns/net")):
+                    raise RuntimeError("refusing host namespace")
+                return pid,identity
+            def namespace_nft(*args, **kwargs):
+                pid,identity=target()
+                result=run("nsenter","-t",str(pid),"-n","nft",*args,**kwargs)
+                if target()!=(pid,identity):
+                    raise RuntimeError("target namespace changed")
+                return result
+            def attest_namespace(expected):
+                if expected is None:
+                    raise RuntimeError("missing approved namespace fingerprint")
+                actual=fingerprint(json.loads(namespace_nft("-j","list","table","inet","olbos_ibkr_namespace",capture_output=True).stdout))
+                if actual!=expected:
+                    raise RuntimeError("namespace policy drift")
+            def install_namespace():
+                approved=render_namespace([])
+                namespace_nft("-c","-f","-",input=approved)
+                namespace_nft("-f","-",input=approved)
+                expected=fingerprint(json.loads(namespace_nft("-j","list","table","inet","olbos_ibkr_namespace",capture_output=True).stdout))
+                attest_namespace(expected)
+                return expected
+            def capture_controls(tag, expected):
+                before=log.read_text().splitlines()
+                for address in ("10.46.1.1","127.0.0.11"):
+                    for proto in ("UDP","TCP"):
+                        if expected is not None:
+                            attest_namespace(expected)
+                        rc=query("probe",address,proto,expected is None,tag+"-"+address.replace(".","-"))
+                        if expected is not None:
+                            assert rc==2,"namespace DNS probe unexpectedly answered"
+                time.sleep(.3)
+                observations=log.read_text().splitlines()[len(before):]
+                if expected is None:
+                    assert len(observations)>=4 and {x.split()[0] for x in observations}=={"UDP","TCP"}, observations
+                else:
+                    assert not observations,"actual embedded or direct DNS escaped namespace"
+            capture_controls("ns-positive",None)
+            approved=install_namespace()
+            capture_controls("ns-blocked",approved)
+            docker("stop","probe")
+            assert dout("inspect","-f","{{.State.Running}}","probe")=="false"
+            docker("start","probe")
+            # Never run diagnostic workload against a new namespace before
+            # verifying the policy. A restarted idle container is not proof
+            # that the previous namespace's security state survived.
+            try:
+                attest_namespace(None)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("missing fingerprint admitted workload")
+            # Reinstall if Docker recreated the namespace; refuse unknown
+            # or altered existing policy rather than overwriting it.
+            exists=subprocess.run(["nsenter","-t",str(target()[0]),"-n","nft","list","table","inet","olbos_ibkr_namespace"],capture_output=True,timeout=5).returncode==0
+            if exists:
+                attest_namespace(approved)
+                # A surviving policy must still be identical and effective.
+            else:
+                capture_controls("ns-restart-positive",None)
+                assert install_namespace()==approved
+            capture_controls("ns-restart-blocked",approved)
+            namespace_nft("add","rule","inet","olbos_ibkr_namespace","output_guard","counter","drop")
+            try:
+                attest_namespace(approved)
+            except RuntimeError:
+                docker("stop","probe")
+            else:
+                raise AssertionError("namespace tampering admitted workload")
+            assert dout("inspect","-f","{{.State.Running}}","probe")=="false"
+            print("PASS actual Docker namespace DNS containment after restart",flush=True)
         except Exception:
             daemonlog.flush()
             daemonlog.seek(0)

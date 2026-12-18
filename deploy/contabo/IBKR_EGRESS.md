@@ -171,3 +171,42 @@ approved region/destinations, real Docker namespace lifecycle, packet capture,
 host reload/reboot, private API attachment and reconciliation still require
 reviewed evidence. Never apply the rendered policy to the shared host
 namespace. Production Compose and unconditional startup lock unchanged.
+
+## OPS-4.8 diagnostic integration candidate (offline only)
+
+Namespace policy now permits narrowly related IPv4 ICMP destination-unreachable
+(including fragmentation-needed) and time-exceeded only for conntrack's
+original TCP tuple to the currently reviewed 4000/4001 destination set.
+No general ICMP accept. The mandatory synthetic packet lab exercises a router
+reject and inspects the actual namespace rule counter; empty allowlist remains
+closed. This exercises error delivery, not all real path MTU discovery behavior.
+
+The optional namespace diagnostic API contract uses matched exact endpoint
+inventory and an explicit namespace interface. It permits only diag IP to
+gateway IP TCP 4004 and established reply traffic. It defaults absent, refuses
+partial/drifted input, and remains subordinate to the independent host bridge
+veth/MAC/identity enforcement. The synthetic lab exercises the two rulesets
+together with a separate private interface, wrong port, extra peer, reverse
+initiation and removal of the namespace exception. No production bridge
+replacement, real IBKR API, backend scheduler or vendor binary is invoked.
+
+The static_hosts helper derives deterministic Compose-style hostname:IPv4
+entries from the identical reviewed allowlist (`--format static-hosts` emits a
+JSON list). The isolated Docker probe checks its generated synthetic mapping in
+`/etc/hosts`. No DNS lookup, automatic address
+approval, actual IBKR region/address selection or HTTPS permission. Operator
+must independently verify account region, each address, TTL and expiry; fixed
+mappings alone do not establish compatibility with the gateway or Java resolver.
+
+The existing mandatory isolated daemon lab now exercises the namespace policy
+inside a real restricted, dual-network Docker probe with both host DNS guards
+removed. Synthetic capture requires positive controls, then direct and embedded
+UDP/TCP DNS denial and no upstream packets; after idle container restart it
+requires re-attestation/reinstallation before protected probes and stops the
+probe on policy drift. The idle PID is intentionally not vendor code. This
+checks lab restart and actual Docker resolver behavior, not a production
+launcher, atomic start, host reboot, or trusted-host guarantee. A reviewed
+namespace-holding design with capability restrictions and independently
+authorized provider addresses, actual destination runtime evidence, real
+read-only gateway/login checks and independent review remain mandatory. No
+gateway startup lock removed; no production or staging Compose changed.
