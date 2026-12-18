@@ -3,7 +3,10 @@
 services:
   ibkr-gateway:
     profiles: [paper-handover]
-    image: ghcr.io/gnzsnz/ib-gateway@sha256:827d7a5b8454ec19cff2abe0ae6983f15bde4a11c5d5dff4cd74d67ace85a3f2
+    # 10.50.1l. The earlier pin (10.45.1g) was retired by IBKR on 2026-12-18 and can no
+    # longer log in. Keep gateway_settings NEW when the image changes: an old volume
+    # hides the new install. See docs/runbook.md (gateway "Up" but never logs in).
+    image: ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
     restart: "no"
     cap_drop: [NET_ADMIN, NET_RAW]
     security_opt: [no-new-privileges:true]

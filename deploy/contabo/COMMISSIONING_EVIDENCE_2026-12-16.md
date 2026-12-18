@@ -78,3 +78,13 @@ pinned.
 - Gateway egress allowlist, secret-file provisioning and ownership, resource headroom
   during commissioning (swap in use on the shared host), and rollback readiness to be
   re-verified at the window.
+
+## Addendum 2026-12-18 — the gateway pin in section 9 is superseded
+
+IBKR retired Gateway 10.45.1g (the `827d7a5b…` image recorded above) on or before
+2026-12-18; it can no longer log in. The Hetzner gateway was replaced with 10.50.1l
+(linux/amd64 manifest `5b91c20f…`), and the Contabo candidate now pins that
+digest. The facts in section 9 about the image's user, Cmd and registry
+reachability were true of the old digest and are re-verified only for the new one
+by the offline preflight in `IBKR_HANDOVER.md`. This record is otherwise unchanged.
+

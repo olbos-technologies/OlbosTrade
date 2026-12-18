@@ -58,6 +58,59 @@ re-establishes the very connection that keeps failing, and this system has a
 recorded history of that making things worse. Only restart the backend if the
 gateway is confirmed logged in and the app still cannot reach it.
 
+### The gateway is "Up" but never logs in — check the login screen
+
+A restart only helps when the failure is a hung session. If a restart brings back
+the same failure, and the log shows `Login attempt: 1` / `Authenticating...` and
+then nothing — no `Login has completed` — the login window is waiting on a
+dialog. Read it before restarting again: every extra attempt is another login.
+
+The container has no screen tools and no VNC. A throwaway container sharing the
+gateway's network can take one screenshot (no credentials, nothing mounted
+except the output folder), then be removed:
+
+```bash
+mkdir -p /root/gw-shot && docker run --rm --network container:ibkr-gateway -e DISPLAY=:1 \
+  -v /root/gw-shot:/out alpine:3.20 sh -c \
+  'apk add --no-cache xwd imagemagick >/dev/null && xwd -root -silent | convert xwd:- /out/gw.png'
+# copy it to your own machine with scp, look at it, then:
+rm -rf /root/gw-shot; docker rmi alpine:3.20
+```
+
+**2026-12-18: "The version of the application you are running, 1045.1g, is no
+longer supported."** IBKR had retired Gateway 10.45. The text appears only on the
+screen — it is **not in `docker logs`**, so grepping the log for it finds nothing.
+The only log clue is the untitled `** no title **` dialog IBC reports opening
+right after `Authenticating...`. The Gateway was down from about 00:05 UTC; four
+watchdog restarts could not help and its breaker opened at about 07:00.
+
+The fix is a newer image, not a restart. The production gateway is a hand-started
+`docker run` (no compose project), so use the script, which dry-runs by default:
+
+```bash
+bash deploy/hetzner/replace_ibkr_gateway.sh \
+     --image ghcr.io/gnzsnz/ib-gateway@sha256:<digest> --volume ibkr-gateway_ibkr_settings_<tag>
+# review the plan, then the same command with --apply (outside market hours)
+```
+
+Two traps, both hit on the day and both encoded in the script:
+
+- **A new, empty settings volume is required.** The image installs the Gateway
+  inside `/home/ibgateway/Jts`; mounting the old volume over it hides the new
+  install (`Offline TWS/Gateway version … is not installed: can't find jars
+  folder`).
+- **Do not copy `IB_GATEWAY_VERSION` / `TWS_MAJOR_VRSN`** from the old container.
+  `docker inspect` shows them but they belong to the image.
+
+After `--apply`, wait about 3 minutes and read `Login has completed`, port 4002
+listening, then `broker_connected`. The backend can take a further minute or two
+to reconnect — **do not roll back on the first read.** The 2026-12-18 swap was
+rolled back once for exactly that reason while the new Gateway was healthy.
+
+Resolved on 2026-12-18 with image 10.50.1l (index digest `4fd5f2c8…`, linux/amd64
+manifest `5b91c20f…`). The previous container, volume and a settings backup were
+kept for a few days, then can be removed.
+
 ### `remove Client 2` in the gateway log
 
 Expect to see this **even on a healthy connection** — it reappears immediately

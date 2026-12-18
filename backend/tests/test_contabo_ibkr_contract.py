@@ -13,7 +13,7 @@ class IBKRMigrationContract(unittest.TestCase):
         text = (ROOT / "docker-compose.coolify.ibkr.yml").read_text()
         for value in (
             "profiles: [paper-handover]",
-            "ghcr.io/gnzsnz/ib-gateway@sha256:827d7a5b8454ec19cff2abe0ae6983f15bde4a11c5d5dff4cd74d67ace85a3f2",
+            "ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf",
             'restart: "no"', "TRADING_MODE: paper", 'READ_ONLY_API: "yes"',
             "EXISTING_SESSION_DETECTED_ACTION: secondary", "TWOFA_TIMEOUT_ACTION: exit",
             'RELOGIN_AFTER_TWOFA_TIMEOUT: "no"', 'ALLOW_BLIND_TRADING: "no"',
