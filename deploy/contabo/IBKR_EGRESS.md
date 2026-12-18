@@ -143,3 +143,31 @@ Docker DNS lab uses an internal disposable Docker bridge and a locally built scr
 The existing isolated namespace lab now fingerprints real kernel rules, detects an added rule and atomically reloads both tables from saved policy. It reruns allowed IPv4, denied HTTPS and denied IPv6 controls. The disposable Docker lab verifies that a missing approved baseline requests a real kill, observes exit 137 and confirms no automatic restart. These tests do not establish persistence across host reboot, nor prove absence of host-mediated DNS forwarding. Those remain activation gates; no production service installation or broker activation is permitted.
 
 The controlled DNS capture lab starts a synthetic UDP/TCP resolver inside the existing internal Docker network and verifies direct queries are captured. It compares an explicitly configured synthetic upstream with the localhost-DNS probe. Internal-network forwarding may be refused by Docker; observation counts are logged, not assumed. No packets observed at the synthetic sink is NOT evidence that host-mediated forwarding to other resolvers is impossible. Actual dual-network/daemon isolation and host reboot persistence remain release blockers. No production activation is authorized.
+
+## OPS-4.7 candidate — independent gateway namespace policy
+
+The new renderer generates a gateway-only inet policy with default-drop
+input/output/forward, explicit reviewed IPv4 TCP 4000/4001 and established
+replies, local loopback except the Docker embedded resolver and DNS, and
+IPv6 denial. Output hook priority -150 is after conntrack and before output
+DNAT, so the embedded resolver address is rejected before Docker port
+redirection. No inbound API or HTTPS exception. Empty destinations deny all
+remote traffic. It never applies rules.
+
+The existing mandatory isolated packet lab now removes both host guards
+and checks the namespace policy alone with synthetic positive/negative
+controls, including synthetic local TCP and UDP to the resolver address, UDP port 53
+and positive non-DNS loopback paths. An unrelated namespace must remain unaffected. This
+is not yet actual Docker embedded UDP/TCP DNS capture or a vendor runtime
+test: existing separate daemon lab remains required. No claim of production
+enforcement, reboot persistence, or broker connectivity from these tests.
+
+Before activation, a reviewed parent must hold an immutable gateway-only
+namespace, install and attest this policy BEFORE any vendor process, remove
+NET_ADMIN/NET_RAW and prevent namespace sharing, and bind startup/restart to
+both host and namespace policy integrity. The vendor and diagnostic workload
+must not rely on generic DNS; actual vendor static mapping requirements,
+approved region/destinations, real Docker namespace lifecycle, packet capture,
+host reload/reboot, private API attachment and reconciliation still require
+reviewed evidence. Never apply the rendered policy to the shared host
+namespace. Production Compose and unconditional startup lock unchanged.
