@@ -1,13 +1,16 @@
 """Regression tests for the offline gateway-only namespace policy."""
 import copy
+import errno
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy/contabo"))
 from ibkr_namespace_policy import render, static_hosts
 from ibkr_isolated_daemon_lab import validate_disposable_target
+from ibkr_dns_capture import QUERY
 
 
 class NamespacePolicyTests(unittest.TestCase):
@@ -73,6 +76,19 @@ class NamespacePolicyTests(unittest.TestCase):
         changed["diag"]["ip"] = "10.1.1.4"
         with self.assertRaises(ValueError):
             render([], expected=expected, actual=changed, interface="eth1")
+
+    def test_dns_probe_classifies_kernel_denial(self):
+        for proto in ("UDP", "TCP"):
+            for code in (errno.EPERM, errno.EACCES):
+                with self.subTest(proto=proto, code=code), patch("sys.argv", ["query", "127.0.0.11", "test.invalid", proto]), patch("socket.socket") as sock:
+                    sock.return_value.__enter__.return_value.sendall.side_effect = PermissionError(code, "denied")
+                    with self.assertRaises(SystemExit) as result:
+                        exec(QUERY, {})
+                    self.assertEqual(result.exception.code, 2)
+        with patch("sys.argv", ["query", "127.0.0.11", "test.invalid", "UDP"]), patch("socket.socket") as sock:
+            sock.return_value.__enter__.return_value.sendall.side_effect = OSError(errno.EIO, "unexpected I/O error")
+            with self.assertRaises(OSError):
+                exec(QUERY, {})
 
     def test_disposable_target_metadata(self):
         info = dict(Id="a"*64, State=dict(Running=True, Pid=123),
