@@ -35,6 +35,31 @@ def require_isolation():
         if output("ip",family,"route","show","default"):
             raise RuntimeError("unexpected external route")
 
+def validate_disposable_target(info, expected_id):
+    """Validate only the idle lab probe; never relax a target restriction."""
+    host=info["HostConfig"]
+    state=info["State"]
+    pid=state["Pid"]
+    dropped={cap.removeprefix("CAP_") for cap in host.get("CapDrop") or []}
+    security=host.get("SecurityOpt") or []
+    positive_options={"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
+    checks={
+        "identity": info["Id"]==expected_id,
+        "running pid": state["Running"] and isinstance(pid,int) and pid>1,
+        "not privileged": host["Privileged"] is False,
+        "no added capabilities": not host.get("CapAdd"),
+        "required capability drops": {"NET_ADMIN","NET_RAW"}.issubset(dropped),
+        "no new privileges": len(security)==1 and security[0] in positive_options,
+        "no published ports": not host.get("PortBindings"),
+        "manual restart only": host["RestartPolicy"]["Name"]=="no",
+        "exact networks": set(info["Networks"])=={"ops46-egress","ops46-private"},
+    }
+    failed=[name for name, passed in checks.items() if not passed]
+    if failed:
+        raise RuntimeError("unexpected disposable target: "+", ".join(failed))
+    return pid
+
+
 def main():
     require_isolation()
     run("ip","link","set","lo","up")
@@ -147,7 +172,7 @@ def main():
                 run(sys.executable,"-c",QUERY,"10.46.1.1","host-baseline-"+proto.lower()+".invalid",proto)
             docker("network","create","--internal","--subnet","10.46.2.0/24","-o","com.docker.network.bridge.name=ops46priv0","ops46-private")
             synthetic_mapping=static_hosts([{"hostname":"ndc1.ibllc.com","ipv4":"8.8.8.8"}])
-            docker("run","-d","--name","probe","--network","ops46-egress","--dns","10.46.1.1","--restart","no","--cap-drop","NET_ADMIN","--cap-drop","NET_RAW","--security-opt","no-new-privileges:true","--add-host",synthetic_mapping[0],"ops46-local:lab","/busybox","sleep","600")
+            docker("run","-d","--name","probe","--network","ops46-egress","--dns","10.46.1.1","--restart","no","--cap-drop","NET_ADMIN","--cap-drop","NET_RAW","--security-opt","no-new-privileges=true","--add-host",synthetic_mapping[0],"ops46-local:lab","/busybox","sleep","600")
             hosts=dout("exec","probe","/busybox","cat","/etc/hosts")
             assert any(line.split()==["8.8.8.8","ndc1.ibllc.com"] for line in hosts.splitlines())
             print("PASS synthetic static host mapping in actual Docker hosts file",flush=True)
@@ -238,15 +263,7 @@ def main():
             def target():
                 fmt='{"Id":{{json .Id}},"State":{{json .State}},"HostConfig":{{json .HostConfig}},"Networks":{{json .NetworkSettings.Networks}}}'
                 info=json.loads(dout("inspect","--type","container","--format",fmt,expected_id))
-                host=info["HostConfig"]
-                pid=info["State"]["Pid"]
-                if (info["Id"]!=expected_id or not info["State"]["Running"] or pid<=1
-                        or host["Privileged"] or host.get("CapAdd")
-                        or not {"NET_ADMIN","NET_RAW"}.issubset(host.get("CapDrop") or [])
-                        or not {"no-new-privileges:true","no-new-privileges"}.intersection(host.get("SecurityOpt") or [])
-                        or host.get("PortBindings") or host["RestartPolicy"]["Name"]!="no"
-                        or set(info["Networks"])!={"ops46-egress","ops46-private"}):
-                    raise RuntimeError("unexpected disposable target")
+                pid=validate_disposable_target(info,expected_id)
                 path=f"/proc/{pid}/ns/net"
                 identity=os.readlink(path)
                 if identity in (os.readlink("/proc/1/ns/net"),os.readlink("/proc/self/ns/net")):

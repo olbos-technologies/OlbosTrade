@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy/contabo"))
 from ibkr_namespace_policy import render, static_hosts
+from ibkr_isolated_daemon_lab import validate_disposable_target
 
 
 class NamespacePolicyTests(unittest.TestCase):
@@ -73,6 +74,44 @@ class NamespacePolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render([], expected=expected, actual=changed, interface="eth1")
 
+    def test_disposable_target_metadata(self):
+        info = dict(Id="a"*64, State=dict(Running=True, Pid=123),
+                    HostConfig=dict(Privileged=False, CapAdd=None,
+                                    CapDrop=["NET_ADMIN", "NET_RAW"],
+                                    SecurityOpt=["no-new-privileges=true"],
+                                    PortBindings={}, RestartPolicy={"Name": "no"}),
+                    Networks={"ops46-egress": {}, "ops46-private": {}})
+        for option in ("no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"):
+            candidate = copy.deepcopy(info)
+            candidate["HostConfig"]["SecurityOpt"] = [option]
+            candidate["HostConfig"]["CapDrop"] = ["CAP_NET_ADMIN", "CAP_NET_RAW"]
+            self.assertEqual(validate_disposable_target(candidate, info["Id"]), 123)
+        for key, value, reason in (
+            ("SecurityOpt", [], "no new privileges"),
+            ("SecurityOpt", ["no-new-privileges=false"], "no new privileges"),
+            ("SecurityOpt", ["no-new-privileges=true", "no-new-privileges=false"], "no new privileges"),
+            ("CapDrop", ["NET_ADMIN"], "required capability drops"),
+            ("CapAdd", ["NET_ADMIN"], "no added capabilities"),
+            ("Privileged", True, "not privileged"),
+            ("PortBindings", {"4004/tcp": [{}]}, "no published ports"),
+            ("RestartPolicy", {"Name": "always"}, "manual restart only"),
+        ):
+            candidate = copy.deepcopy(info)
+            candidate["HostConfig"][key] = value
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(RuntimeError, reason):
+                validate_disposable_target(candidate, info["Id"])
+        for key, value, reason in (
+            ("Id", "b"*64, "identity"),
+            ("State", {"Running": True, "Pid": 1}, "running pid"),
+            ("State", {"Running": False, "Pid": 123}, "running pid"),
+            ("Networks", {"ops46-egress": {}}, "exact networks"),
+            ("Networks", {**info["Networks"], "other": {}}, "exact networks"),
+        ):
+            candidate = copy.deepcopy(info)
+            candidate[key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, reason):
+                validate_disposable_target(candidate, info["Id"])
+
     def test_lab_reaches_candidate_and_gateway_stays_locked(self):
         lab = (ROOT / "deploy/contabo/ibkr_network_lab.py").read_text()
         self.assertIn("render_namespace(", lab)
@@ -81,6 +120,7 @@ class NamespacePolicyTests(unittest.TestCase):
         self.assertIn("PASS exact diagnostic API path", lab)
         docker_lab = (ROOT / "deploy/contabo/ibkr_isolated_daemon_lab.py").read_text()
         self.assertIn("PASS actual Docker namespace DNS containment after restart", docker_lab)
+        self.assertIn("pid=validate_disposable_target(info,expected_id)", docker_lab)
         compose = (ROOT / "docker-compose.coolify.ibkr.yml").read_text()
         self.assertIn("unconditional startup lock remains", compose)
         self.assertIn("Intentionally NO invocation", compose)
