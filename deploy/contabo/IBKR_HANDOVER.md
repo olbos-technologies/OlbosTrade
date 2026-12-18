@@ -44,7 +44,7 @@ No existing OPS-3 backend changes or connection to a real broker in this PR.
 On Contabo, verify the pinned image can be pulled for linux/amd64 and inspect
 only image metadata (never container env values):
 ```sh
-docker image inspect ghcr.io/gnzsnz/ib-gateway@sha256:827d7a5b8454ec19cff2abe0ae6983f15bde4a11c5d5dff4cd74d67ace85a3f2 --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}} {{.Architecture}}'
+docker image inspect ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}} {{.Architecture}}'
 ```
 Inspect image scripts and IBC templates using a stopped container or a
 network-none container with entrypoint overridden to a harmless shell.
