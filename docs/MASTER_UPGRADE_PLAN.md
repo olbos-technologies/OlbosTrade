@@ -1,6 +1,10 @@
-# OlbosTrade Master Upgrade Plan v2.0
-**Updated:** 2026-11-12
+# OlbosTrade Master Upgrade Plan v2.1
+**Updated:** 2026-11-28
 **Status:** controlled implementation roadmap, not certification of completion.
+**v2.1 amendment (2026-11-28):** adds an evidence-based institutional readiness rubric with
+mandatory veto gates, four additive milestones (IR-0, SEC-1, DATA-1, OPS-1), a selective-redesign
+policy and a prioritised backlog. **No existing milestone ID, status, safety boundary, architecture
+decision or handoff rule is changed**, and nothing here changes trading behaviour or deploys anything.
 **Applies to:** human contributors, GitHub Copilot, Cursor, Claude Code, Codex, and other coding agents.
 
 ## Authority and precedence
@@ -51,6 +55,82 @@ this snapshot with dated evidence, not UI impressions or a green health probe.
 - 0DTE: research and read-only evidence are acceptable; do not enable automated execution or live orders as part of UX or architecture work.
 - Unknown portfolio state, ambiguous orders, stale quotes and unsynced broker positions must be made visible, not represented as safe zero exposure. Proposed safety changes must preserve appropriately authorized risk-reducing exits.
 - No secrets in repository, logs, screenshots, or PR descriptions. No unattended merge or production deployment without authorized release process.
+
+## Institutional readiness rubric (IR)
+
+**Purpose.** Make "how close are we" a question with a checkable answer, without letting a number stand
+in for safety. This rubric measures progress toward `MASTER_ARCHITECTURE.md` §22 and
+`PAPER_PILOT_READINESS.md`; it does not replace them and it does not certify anything.
+
+### Rules of evidence
+1. **A requirement earns credit only when it is Verified**: a dated, redacted evidence link, the commit SHA
+   it was checked at, the verifier, and an expiry. Code presence, a green unit test, a health `200` or a
+   UI label is not evidence by itself. Partial credit is not given; a requirement is Verified, Not verified,
+   Failed, or Not applicable (with a written reason). **Unknown scores zero.**
+2. **Evidence expires** 90 days after it was recorded, or sooner when the subsystem it covers changes
+   materially. Expired evidence scores zero until re-verified.
+3. **Critical gates veto.** A failed or unverified critical gate (below) caps the readiness label no matter
+   what the aggregate is. A high aggregate never overrides a failed critical gate.
+4. **Scores track progress; gates grant labels.** No score above or below any value authorises live
+   capital, customer access or the word "institutional". Only §22 complete, all critical gates passed, and
+   an independent assessment may do that.
+5. **No score is recorded until IR-0 produces the first assessment.** Earlier figures in discussion were
+   estimates and must not be quoted.
+
+### Categories and weights
+| Category | Weight | Requirements (each is one Verified / Not verified item) |
+| --- | --- | --- |
+| Execution integrity | 20% | **E1** every broker-submit source mapped to one intent → risk → approval → OMS path (extends `test_order_submission_inventory.py`); **E2** idempotency and ambiguous-submit handling demonstrated in a paper drill; **E3** partial fill, cancel, bracket and multi-leg reconciliation walked in paper; **E4** paper/live and account identity confirmed at the broker, not by a UI label; **E5** restart recovery reconciles against the broker; **E6** durable order, fill and position records with an audit trail |
+| Risk management | 15% | **K1** one risk gateway for every order source; **K2** unknown portfolio state refuses new risk-increasing orders (R1); **K3** server-side limits with negative tests (loss, position, concentration, duplicates); **K4** kill switch verified under injected failure; **K5** risk-reducing exits preserved and independently authorised; **K6** per-account capital limits |
+| Market data integrity | 15% | **D1** real-time entitlement verified and recorded per feed (market-data type, timestamp), not assumed; **D2** provenance and freshness stored on every decision snapshot; **D3** stale or delayed data fails closed for entries; **D4** missing, duplicate and invalid observations detected; **D5** one documented corporate-action adjustment standard; **D6** provider disagreement detected when two sources exist; **D7** reproducible historical store with replay; **D8** research data kept separate from execution-quality data |
+| Cybersecurity | 15% | **S1** no unresolved critical/high dependency finding without a recorded, expiring exception, and the CI audit is release-blocking; **S2** MFA / step-up for privileged users; **S3** RBAC and cross-tenant denial tested, then externally reviewed; **S4** secrets rotated per `credential_rotation_runbook.md` and absent from logs and telemetry; **S5** session management reviewed; **S6** security monitoring and incident response exist; **S7** independent security review |
+| Quantitative and ML validation | 10% | **Q1** strategy registry with pre-registered hypotheses (the Edge Lab ledger is the start); **Q2** point-in-time, net-of-cost walk-forward; **Q3** multiple-testing control; **Q4** forward-paper sample of stated size; **Q5** drift monitoring; **Q6** promotion criteria applied by someone other than the author; ML kept separate from hard risk controls |
+| Testing and engineering quality | 10% | **T1** CI green including the named 95% critical-module gates; **T2** whole-backend coverage ratchet rising; **T3** real-browser and real-device matrix with recorded results; **T4** release and rollback procedure rehearsed; **T5** pinned, reproducible builds; **T6** architecture docs match the code |
+| Operational resilience | 10% | **O1** encrypted off-site backup verified by retrieval; **O2** isolated restore drill with measured RPO/RTO and broker reconciliation; **O3** monitoring and alerting with a named owner; **O4** incident runbook exercised; **O5** fault injection across broker, database and worker; **O6** recovery and availability objectives defined and observed |
+| Governance | 5% | **G1** operating model reviewed by qualified counsel; **G2** broker and market-data licensing confirmed; **G3** model-risk policy; **G4** change control for limits and strategy promotion; **G5** performance and capability claims are truthful and sourced |
+
+Category score = weight × (Verified requirements ÷ applicable requirements). A requirement marked Not
+applicable leaves the denominator only with a written reason reviewed by a second person.
+
+### Critical gates (veto)
+Any of these failed or unverified caps the label at "internal paper pilot, not expanded" regardless of score:
+**CG1** the single order path (E1) is unverified; **CG2** ambiguous-submit handling not demonstrated (E2);
+**CG3** broker account or paper/live environment cannot be confirmed at the broker (E4); **CG4** kill switch
+unverified (K4); **CG5** stale or delayed data can pass an entry check (D3); **CG6** an unresolved critical
+or high dependency finding on an internet-facing component with no recorded exception (S1); **CG7** tenant
+isolation untested or failing (S3); **CG8** no backup has ever been restored (O2); **CG9** a reusable secret
+is exposed to a browser, log, telemetry or audit payload (S4); **CG10** the UI presents delayed, simulated or
+paper data as live (§22 Product truthfulness).
+
+### Labels
+| Label | Minimum conditions |
+| --- | --- |
+| Internal paper pilot (current scope) | `PAPER_PILOT_READINESS.md` gates for the pilot's own scope |
+| Paper pilot, expanded | All critical gates CG1–CG5 and CG8 Verified for the expanded scope; recorded two-person go/no-go |
+| Customer or live-capital candidate | The above plus CG6, CG7, CG9, CG10, §22 Legal and commercial items, and the SaaS-1 verification list |
+| Institutional-grade | §22 complete, every critical gate Verified and current, no category below 80%, and an independent assessment. Maintained, not achieved once |
+
+The 80% floor and the 90-day expiry are starting values for the owner to confirm or change by ADR; they are
+not findings.
+
+### Evidence record
+One row per requirement in a private copy of `PAPER_PILOT_EVIDENCE_WORKSHEET.md` (or a dated file under
+`docs/audits/`, redacted): requirement ID, status, evidence link, commit SHA, verifier, date, expiry, and what
+was **not** checked. Never commit account numbers, tokens or live identifiers.
+
+### Facts established on 2026-11-28 (reproducible; for IR-0 to confirm)
+- `npm audit` on `frontend/package-lock.json` reports 11 findings: 2 critical, 3 high, 6 moderate.
+- `pip-audit -r backend/requirements.txt` reports 34 findings in 5 packages (`starlette` 14, `cryptography` 14,
+  `scikit-learn` 2, `python-dotenv` 2, `pytest` 2).
+- CI runs both audits with `|| true` (`.github/workflows/ci.yml`), so they inform but cannot block a release.
+- The backend has no MFA / TOTP code path (a search for `totp`, `mfa`, `two_factor`, `2fa` in `backend/app`
+  finds nothing).
+- `PAPER_PILOT_READINESS.md` records that no off-site backup target was configured on 2026-10-20, and no restore
+  drill is recorded.
+- `AUDIT_2026-06.md` records that the IBKR connection is set to delayed-frozen market data (type 4), so
+  real-time data (D1) is unverified. A search of `backend/app/services` by file name found no module dedicated
+  to recording provenance on every decision snapshot (D2); IR-0 must confirm this by reading the code, not the names.
+These are findings, not conclusions about severity or exploitability; each needs triage.
 
 ## Implementation tracks (one reviewable PR per coherent milestone)
 ### R0 — Release and operational confidence [FIRST]
@@ -113,6 +193,83 @@ Benchmark end-to-end bottlenecks before migration. Prototype isolated risk evalu
 
 ### SaaS-1 — Commercial readiness
 Verify tenancy, RBAC, auth, broker credentials, audit, billing, privacy, data licensing, legal review and tenant isolation before onboarding paying customers. Do not imply regulatory approval or investment profitability.
+
+### IR-0 — Institutional readiness baseline [START NOW; documentation only]
+Score every requirement in the rubric above as Verified / Not verified / Failed / Not applicable, from the
+actual code, CI results and recorded drills, using the evidence-record format. Produce the first dated assessment
+and a list of the critical gates and their current state. No code or behaviour change. Acceptance: every
+requirement has a status and a pointer to evidence or to what is missing; the assessment names what was not
+checked; a second reviewer has re-checked a sample of the "Verified" rows against the code.
+
+### SEC-1 — Security hardening [PARALLEL with R0–R2; does not wait for the paper drill]
+Extends SaaS-1's verification list and the identity row of `PAPER_PILOT_READINESS.md`; it does not duplicate
+them. Independent of operator paper evidence, so it can proceed now.
+- **SEC-1a Dependency remediation.** One reviewable PR per package family (starlette with its FastAPI pin,
+  cryptography, scikit-learn, python-dotenv; the frontend lockfile; pytest is a development dependency and should be separated from runtime requirements). Each PR runs the full CI, states what changed in
+  behaviour (expected: none), and records the before/after audit output.
+- **SEC-1b Release-blocking audits.** After SEC-1a, remove `|| true` from the two audit steps in CI and add a
+  reviewed allow-list where every exception carries a reason, an owner and an expiry date. Acceptance: a new
+  critical or high finding fails CI; an expired exception fails CI.
+- **SEC-1c Privileged-user MFA and step-up.** Design first (an ADR covering enrolment, recovery, and which
+  actions need step-up, for example kill-switch release, execution-mode change, broker connection change), then
+  implement on the existing auth rather than beside it. Acceptance: negative tests for each protected action
+  without a second factor; recovery path documented; no secret in logs.
+- **SEC-1d Session, tenancy and role review.** Review every consequential route for session handling,
+  organization scoping and role checks; add cross-tenant denial tests; prepare the scope for an external review.
+
+### DATA-1 — Market data integrity [audit first; redesign only if justified]
+A real-time subscription is necessary but not sufficient. It does not by itself provide provenance, freshness
+policy, gap and duplicate detection, consistent timestamps and sessions, corporate-action handling, provider
+disagreement checks or reproducible history.
+- **DATA-1a Entitlement and freshness evidence.** Record, per feed (equity quotes, options chains, historical
+  bars), the provider, the market-data type actually received (real-time, delayed, delayed-frozen), the
+  source timestamp and the receipt timestamp. Acceptance: a read-only report shows live versus delayed per
+  feed; an entry path fed delayed data is shown to refuse in paper; the UI never labels delayed data as live.
+- **DATA-1b Architecture audit and decision.** Map today's data paths (broker bars, yfinance fallbacks, chain
+  cache, snapshots) against D1–D8; list which requirements the current design meets, which it cannot meet with
+  bounded change, and why. Output is a written design note and, if a redesign is justified, an ADR under
+  `docs/adr/` following the selective-redesign policy below.
+- **DATA-1c Quality checks.** Missing, duplicate and invalid observation detection with visible counters, and
+  a rule that unknown or stale data is shown as unknown, never as a safe value.
+
+### OPS-1 — Backup, recovery and monitoring [PARALLEL; operator-supervised drills]
+- **OPS-1a Off-site encrypted backup** configured and verified by retrieval (not only by the dump existing).
+- **OPS-1b Isolated restore drill** into a disposable database, never production, with schema head, row counts and
+  selected redacted records compared and a broker reconciliation recorded; measure RPO and RTO.
+- **OPS-1c Monitoring and alerting** with a named owner for broker disconnects, stale data, failed jobs, backup
+  failure and kill-switch state, plus an exercised incident runbook.
+
+## Selective redesign policy
+The existing plan and code stay authoritative. A subsystem may be redesigned when, and only when, a written
+deficiency report in the PR or an ADR shows: (1) the specific requirement it fails (rubric ID or §22 item),
+(2) evidence that bounded changes to the current design cannot meet it, (3) the options considered, including
+doing nothing, (4) a migration and rollback plan, and (5) parity tests proving behaviour that must not change.
+New technology (a data store, cache, queue, tracing stack, ML framework or a compiled language) is adopted only
+against a benchmark or an operational need that the current stack demonstrably cannot meet; PERF-1 already
+requires this. There is never more than one order manager, and a redesign never weakens a safety boundary above.
+
+## Prioritised backlog (v2.1)
+Priority orders the work; dependencies say what must come first. Paper drills are performed by the operator.
+
+| Pri | Work | Milestone | Depends on | Acceptance (summary) |
+| --- | --- | --- | --- | --- |
+| P0 | Close the open R0, R1 and R2 evidence gates; operator paper drill | R0, R1, R2 | none | Recorded paper lifecycle, fault, restart and reconciliation evidence |
+| P0 | Dependency remediation | SEC-1a | none | Audit output with no unresolved critical/high or a recorded exception; full CI green |
+| P0 | Baseline assessment | IR-0 | none | Every rubric requirement has a status and evidence pointer |
+| P0 | Confirm real-time entitlement and freshness | DATA-1a | none | Per-feed live/delayed report; delayed data refuses entries in paper |
+| P1 | Release-blocking audits | SEC-1b | SEC-1a | New critical/high or expired exception fails CI |
+| P1 | Market data architecture audit and decision | DATA-1b | DATA-1a | Written design note and, if justified, an ADR |
+| P1 | MFA and step-up for privileged users | SEC-1c | design ADR | Negative tests for each protected action |
+| P1 | Off-site backup and isolated restore drill | OPS-1a, OPS-1b | operator | Retrieval and restore evidence with RPO/RTO |
+| P1 | Cost-inclusive signal validation | ML-1 | DATA-1a for data type | Walk-forward net of costs and a forward-paper sample, tracked in the Edge Lab ledger |
+| P2 | Monitoring, alerting and incident drills | OPS-1c | OPS-1a | Named owner; alerts exercised |
+| P2 | Benchmark before adding technology | PERF-1 | measured need | Benchmark report before any adoption |
+| P2 | Evidence-driven terminal validation | UX-5 | none | Real-device and accessibility results; verified versus estimated values distinguished on screen |
+| P2 | Independent institutional assessment | IR / §22 | critical gates Verified | External report; legal and licensing review (G1, G2) |
+
+Terminal note: the major workspaces exist; the work is validation (accessibility, accurate account and order
+state, consistent risk warnings, performance under data load, a clear distinction between estimated and
+verified information), not a redesign, unless that validation records a specific failure.
 
 ## Single source-of-truth delivery workflow
 1. Sync `main`; read `AGENTS.md`, this roadmap, architecture, relevant feature specs, code and tests.
