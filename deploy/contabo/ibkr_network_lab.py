@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ibkr_egress import render
+from ibkr_namespace_policy import render as render_namespace
 from ibkr_guard import fingerprint, TABLES
 
 def run(*args, **kwargs):
@@ -44,6 +45,17 @@ def probe(source, addr, port, allowed):
     if (result.returncode == 0) != allowed:
         raise AssertionError((source,addr,port,allowed,result.stderr))
     print("PASS", source or "router", addr, port, "allowed" if allowed else "denied", flush=True)
+
+def udp_probe(source, addr, port, allowed):
+    # Synthetic payload, not a DNS query. Socket timeout is a negative
+    # control only after observing the same listener's positive response.
+    client = "import socket,sys;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(2);s.sendto(b'LAB',(sys.argv[1],int(sys.argv[2])));assert s.recv(3)==b'LAB'"
+    result = subprocess.run(ns(source,sys.executable,"-c",client,addr,str(port)),
+                            capture_output=True,timeout=4)
+    if (result.returncode == 0) != allowed:
+        raise AssertionError((source,addr,port,allowed,result.stderr))
+    print("PASS UDP",source,addr,port,"allowed" if allowed else "denied",flush=True)
+
 
 def main():
     # The caller must unshare before any mutation. Refuse if any real NIC
@@ -146,6 +158,40 @@ def main():
             run("nft","-f",str(path))
             probe("gw","8.8.8.8",4000,False)
             probe("other","8.8.8.8",443,True)
+            # Independent boundary: remove BOTH host tables in the isolated
+            # lab, then install only the gateway namespace policy. No gateway
+            # image, external NIC, real DNS or brokerage traffic.
+            run("nft","delete","table","inet","olbos_ibkr_guard")
+            run("nft","delete","table","bridge","olbos_ibkr_l2")
+            server("gw","127.0.0.11",5353)
+            server("gw","127.0.0.1",4004)
+            udp_server = "import socket,sys;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((sys.argv[1],int(sys.argv[2])));print('ready',flush=True)\nwhile True:\n data,addr=s.recvfrom(64);s.sendto(data,addr)"
+            import select
+            udp_cases = [("127.0.0.11",5354,False),("127.0.0.1",53,False),("127.0.0.1",5354,True)]
+            for addr, port, _ in udp_cases:
+                proc = subprocess.Popen(ns("gw",sys.executable,"-u","-c",udp_server,addr,str(port)),stdout=subprocess.PIPE,text=True)
+                servers.append(proc)
+                if not select.select([proc.stdout],[],[],5)[0] or proc.stdout.readline().strip()!="ready":
+                    raise RuntimeError("UDP lab listener failed")
+                udp_probe("gw",addr,port,True)
+            probe("gw","127.0.0.11",5353,True)
+            probe("gw","127.0.0.1",4004,True)
+            probe("gw","8.8.8.8",443,True)
+            probe("remote","10.91.1.2",4000,True)
+            policy = render_namespace([{"hostname":"ndc1.ibllc.com","ipv4":"8.8.8.8"}])
+            run(*ns("gw","nft","-c","-f","-"),input=policy)
+            run(*ns("gw","nft","-f","-"),input=policy)
+            for case in cases:
+                probe(*case)
+            probe("gw","127.0.0.11",5353,False)
+            for addr, port, allowed in udp_cases:
+                udp_probe("gw",addr,port,allowed)
+            probe("gw","127.0.0.1",4004,True)
+            # Empty allowlist must stop the previously allowed tuple.
+            run(*ns("gw","nft","-f","-"),input="delete table inet olbos_ibkr_namespace\n"+render_namespace([]))
+            probe("gw","8.8.8.8",4000,False)
+            probe("other","8.8.8.8",443,True)
+            print("PASS independent namespace policy without host guard",flush=True)
     finally:
         for proc in servers:
             proc.terminate()
