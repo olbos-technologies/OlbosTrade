@@ -49,6 +49,23 @@ path (wrong port, stranger peer, reverse initiation and removal of the namespace
 denied), and DNS containment after a real Docker container restart. The `Traceback` in
 that log is the deliberate firewall-drift test. Merged by the owner after CI.
 
+## New requirement R1 for items 4–5 (Claude, 2026-12-19)
+
+`EXECUTION_ENABLED=false` installs `ReadOnlyBroker`, which blocks only `place_order` and
+`place_equity_order`; **cancels pass through**. The scheduler's orphan sweep
+(`_sweep_orphaned_orders`, `dry_run=False`) and the reconciliation closed-symbol canceller
+are not gated by execution mode, the kill switch or `EXECUTION_ENABLED`. A Contabo backend
+attached to the gateway would therefore be able to cancel orders on the real paper account,
+from a restored copy of the database. Before the owner's separate activation approval, no
+background job on Contabo may cancel, modify or place an order: gate those two jobs off
+by a setting that defaults to off, keep the scheduler from running order-affecting jobs, and
+add a test in which a started Contabo backend is given a fake broker that records every call
+and shows no broker write of any kind. Details and the full job table:
+`deploy/contabo/FREEZE_SAFETY_VERIFICATION_2026-12-19.md`.
+
+Also: **the kill switch is never part of the migration** — it cancels all orders, protective
+stops included, and flattens positions. The freeze is Manual execution mode.
+
 ## What is needed from you, in order
 
 | Gate | Deliverable | Notes |

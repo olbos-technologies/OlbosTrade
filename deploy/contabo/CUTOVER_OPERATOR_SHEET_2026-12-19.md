@@ -60,7 +60,10 @@ print("mode ", call("GET",  "/api/trade-desk/execution-mode"))
 print("kill ", call("GET",  "/api/trade-desk/kill-switch"))
 PY
 ```
-Expected: mode `manual`; kill switch `{'engaged': False}`. If the POST is refused (for example it
+Expected: the `set` reply shows mode `manual` with **`"persistence": "confirmed"`**; `mode` shows `manual`;
+kill switch `{'engaged': False}`. If persistence is `unconfirmed`, the freeze is in force but not saved: wait,
+re-run the POST until it reads `confirmed`, otherwise a restart would restore the older mode. Do not continue until it does.
+What Manual mode does and does not stop is in `deploy/contabo/FREEZE_SAFETY_VERIFICATION_2026-12-19.md`. If the POST is refused (for example it
 needs a connected broker), **stop and tell Claude. Do not use the kill switch.** Re-check the
 IBKR app: the same stops, nothing cancelled.
 
@@ -138,6 +141,7 @@ docker exec $DB psql -U "$U" -d "$D" -Atc "
   from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1" > /root/cutover/c-rowcounts-dest.txt
 diff /root/cutover/a6-rowcounts-source.txt /root/cutover/c-rowcounts-dest.txt && echo COUNTS-EQUAL
 docker exec $DB psql -U "$U" -d "$D" -Atc "select count(*) from pg_index where not indisvalid"          # expect 0
+docker exec $DB psql -U "$U" -d "$D" -Atc "select status from execution_events where kind='mode_change' order by created_at desc limit 1"   # expect manual
 ```
 Copy `a6-rowcounts-source.txt` to Contabo for the diff. Stop if the exit code is not 0, the
 revision differs, or `diff` shows anything. **Do not start the backend yet.**
@@ -154,6 +158,10 @@ reconciliation). It must include, at minimum:
 - the read-only reconciliation compared with `a2-open-orders.json` and the IBKR-app record;
 - backend start with `EXECUTION_ENABLED=false` and Manual mode verified;
 - private validation, then DNS (`trade.olbos.us`, Cloudflare-proxied; record the old records first).
+
+- **Requirement R1** (`FREEZE_SAFETY_VERIFICATION_2026-12-19.md`): the Contabo backend must not cancel, modify or
+  place any order before the activation approval. `EXECUTION_ENABLED=false` does not stop cancels, so the orphan
+  sweep and the reconciliation canceller must be gated off, with a test.
 
 Until Part C exists, this sheet **stops after Part B**.
 
