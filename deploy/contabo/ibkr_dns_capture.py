@@ -35,7 +35,7 @@ while True:
                 r=reply(q,'TCP');c.sendall(struct.pack('!H',len(r))+r)
 """
 QUERY = """
-import socket,struct,sys
+import errno,socket,struct,sys
 addr,name,proto=sys.argv[1:]
 q=struct.pack('!HHHHHH',12345,256,1,0,0,0)+b''.join(bytes([len(x)])+x.encode() for x in name.split('.'))+b'\\0'+struct.pack('!HH',1,1)
 with socket.socket(socket.AF_INET,socket.SOCK_STREAM if proto=='TCP' else socket.SOCK_DGRAM) as s:
@@ -49,6 +49,13 @@ with socket.socket(socket.AF_INET,socket.SOCK_STREAM if proto=='TCP' else socket
             r=f.read(struct.unpack('!H',h)[0])
         else:
             s.sendall(q);r=s.recv(4096)
+    except PermissionError as exc:
+        # Local nft output drops can surface as EPERM/EACCES rather than a
+        # timeout. Positive controls still require exit 0; blocked probes
+        # still require no upstream capture.
+        if exc.errno not in (errno.EPERM, errno.EACCES):
+            raise
+        sys.exit(2)
     except (TimeoutError,ConnectionError):
         sys.exit(2)
     assert len(r)>=12 and r[:2]==q[:2]

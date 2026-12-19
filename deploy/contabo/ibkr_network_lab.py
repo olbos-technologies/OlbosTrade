@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ibkr_egress import render
 from ibkr_namespace_policy import render as render_namespace
+from ibkr_ops46_endpoint import render as render_endpoint
 from ibkr_guard import fingerprint, TABLES
 
 def run(*args, **kwargs):
@@ -70,7 +71,7 @@ def main():
     if run("ip", "route", "show", "default", capture_output=True).stdout.strip():
         raise RuntimeError("unexpected default route")
     servers = []
-    names = ("gw","peer","remote","broker","other")
+    names = ("gw","peer","remote","broker","other","stranger")
     try:
         ip("link","set","lo","up")
         for bridge, addr in (("olbosibkr1","10.91.1.1/24"),("olbosibkr0","10.91.2.1/24"),
@@ -192,6 +193,77 @@ def main():
             probe("gw","8.8.8.8",4000,False)
             probe("other","8.8.8.8",443,True)
             print("PASS independent namespace policy without host guard",flush=True)
+            # Related ICMP from the synthetic router, not from the approved
+            # destination itself. Read the real rule counter, not just the
+            # client's timeout, to prove the error arrived and was accepted.
+            server("remote","8.8.8.8",4001)
+            records = [{"hostname":"ndc1.ibllc.com","ipv4":"8.8.8.8"}]
+            def replace_namespace(records, **kwargs):
+                run(*ns("gw","nft","-f","-"),input="delete table inet olbos_ibkr_namespace\n"+render_namespace(records,**kwargs))
+            replace_namespace(records)
+            probe("gw","8.8.8.8",4001,True)
+            run("nft","-f","-",input="""table inet ops48_icmp_lab {
+                chain forward { type filter hook forward priority -5; policy accept;
+                    ip saddr 10.91.1.2 ip daddr 8.8.8.8 tcp dport 4001 reject with icmp type admin-prohibited
+                }
+            }""")
+            def icmp_hits():
+                data=json.loads(run(*ns("gw","nft","-j","list","table","inet","olbos_ibkr_namespace"),capture_output=True).stdout)
+                rules=[e["rule"]["expr"] for e in data["nftables"] if "rule" in e and "related" in json.dumps(e["rule"])]
+                assert len(rules)==1, "missing related ICMP rule"
+                return next(e["counter"]["packets"] for e in rules[0] if "counter" in e)
+            before=icmp_hits()
+            probe("gw","8.8.8.8",4001,False)
+            assert icmp_hits()>before, "related ICMP never reached allow rule"
+            replace_namespace([])
+            before=icmp_hits()
+            probe("gw","8.8.8.8",4001,False)
+            assert icmp_hits()==before, "empty allowlist permitted related ICMP"
+            run("nft","delete","table","inet","ops48_icmp_lab")
+            replace_namespace(records)
+            probe("gw","8.8.8.8",4001,True)
+            print("PASS related ICMP original tuple enforcement",flush=True)
+
+            # A second, isolated API interface; the synthetic veth/MAC/IP
+            # inventory is bound to the existing endpoint renderer. This is
+            # not a production Docker identity or a vendor API connection.
+            ip("link","add","gwbrokerh","type","veth","peer","name","gwbrokerp")
+            ip("link","set","gwbrokerh","master","olbosibkr0")
+            ip("link","set","gwbrokerh","up")
+            ip("link","set","gwbrokerp","netns","gw")
+            ip("-n","gw","link","set","gwbrokerp","up")
+            ip("-n","gw","addr","add","10.91.2.3/24","dev","gwbrokerp")
+            link("stranger","olbosibkr0","10.91.2.4/24")
+            def mac(name,dev):
+                return json.loads(run("ip","-n",name,"-j","link","show","dev",dev,capture_output=True).stdout)[0]["address"]
+            a,b=mac("broker","brokerp"),mac("gw","gwbrokerp")
+            ip("-n","broker","neigh","replace","10.91.2.3","lladdr",b,"nud","permanent","dev","brokerp")
+            ip("-n","gw","neigh","replace","10.91.2.2","lladdr",a,"nud","permanent","dev","gwbrokerp")
+            expected={"diag":dict(id="a"*64,network="b"*64,endpoint="c"*64,veth="brokerh",mac=a,ip="10.91.2.2"),
+                      "gateway":dict(id="d"*64,network="b"*64,endpoint="e"*64,veth="gwbrokerh",mac=b,ip="10.91.2.3")}
+            run(*ns("gw","nft","delete","table","inet","olbos_ibkr_namespace"))
+            server("gw","10.91.2.3",4004)
+            server("gw","10.91.2.3",4005)
+            server("broker","10.91.2.2",4004)
+            api_cases=[("broker","10.91.2.3",4004,True),("broker","10.91.2.3",4005,False),
+                       ("stranger","10.91.2.3",4004,False),("gw","10.91.2.2",4004,False)]
+            for source,addr,port,_ in api_cases:
+                probe(source,addr,port,True)
+            api_policy=render_namespace(records,expected=expected,actual=expected,interface="gwbrokerp")
+            run(*ns("gw","nft","-c","-f","-"),input=api_policy)
+            run(*ns("gw","nft","-f","-"),input=api_policy)
+            host_policy=render_endpoint(expected,expected,"olbosibkr0")
+            run("nft","-c","-f","-",input=host_policy)
+            run("nft","-f","-",input=host_policy)
+            for case in api_cases:
+                probe(*case)
+            probe("gw","8.8.8.8",4000,True)
+            probe("gw","8.8.8.8",443,False)
+            # Removing the optional namespace API contract closes the path
+            # even while the exact host bridge contract is still installed.
+            replace_namespace(records)
+            probe("broker","10.91.2.3",4004,False)
+            print("PASS exact diagnostic API path",flush=True)
     finally:
         for proc in servers:
             proc.terminate()
