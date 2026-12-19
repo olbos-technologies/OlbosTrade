@@ -20,6 +20,8 @@ VENDOR = "/home/ibgateway/scripts/run.sh"
 DUMMY = "offline-lab-invalid"
 CONTROL = "ops4-control.invalid"
 SECONDS = 90
+CONTROLS_APPROVAL = "D1-CONTROLS-ONLY"
+VENDOR_APPROVAL = "D1-OFFLINE-ONCE"
 
 
 def require_runner(env, uid):
@@ -28,8 +30,9 @@ def require_runner(env, uid):
             or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or env.get("GITHUB_REF") != "refs/heads/main"
             or env.get("GITHUB_RUN_ATTEMPT") != "1"
-            or env.get("OPS4_DNS_CAPTURE_APPROVAL") != "D1-OFFLINE-ONCE"):
-        raise RuntimeError("approved single hosted manual capture only")
+            or env.get("OPS4_DNS_CAPTURE_APPROVAL") not in (CONTROLS_APPROVAL, VENDOR_APPROVAL)):
+        raise RuntimeError("approved hosted manual capture only")
+    return env["OPS4_DNS_CAPTURE_APPROVAL"] == VENDOR_APPROVAL
 
 
 def check_container(info, image_id):
@@ -86,12 +89,25 @@ def decode_record(line):
     return proto, name
 
 
+def observation_records(lines):
+    """Preserve valid observations even when another packet is undecodable."""
+    records, malformed = set(), []
+    for line in lines:
+        try:
+            records.add(decode_record(line))
+        except (ValueError, UnicodeError):
+            # Only hex from the sink is emitted, never arbitrary log text.
+            match = re.fullmatch(r"(UDP|TCP) ([0-9a-fA-F]*)", line)
+            malformed.append(f"{match[1]} {match[2]}" if match else "invalid record format")
+    return sorted(records), malformed
+
+
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, timeout=30, **kwargs)
 
 
 def main():
-    require_runner(os.environ, os.geteuid())
+    launch_vendor = require_runner(os.environ, os.geteuid())
     docker = ["docker", "--host", "unix:///var/run/docker.sock"]
     def d(*args, **kw):
         return run(*docker, *args, **kw)
@@ -105,7 +121,11 @@ def main():
         raise RuntimeError("wrong pinned image or platform")
     with tempfile.TemporaryDirectory(prefix="ops4-vendor-dns-") as directory:
         capture = pathlib.Path(directory) / "capture.log"
-        capture.touch()
+        capture.touch(mode=0o600)
+        # The sink enters the isolated netns as root, then permanently drops
+        # privileges before executing the DNS parser. Only its log is writable.
+        os.chown(capture, 65534, 65534)
+        os.chmod(directory, 0o711)
         cid = None
         sink = None
         vendor = None
@@ -151,7 +171,10 @@ def main():
                 return prefix, identity
 
             prefix, identity = attest()
-            sink = subprocess.Popen([*prefix, sys.executable, "-u", "-c", SERVER, str(capture)],
+            sink = subprocess.Popen([*prefix, "setpriv", "--reuid=65534", "--regid=65534",
+                                     "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all",
+                                     "--bounding-set=-all", "--no-new-privs",
+                                     sys.executable, "-u", "-c", SERVER, str(capture)],
                                     stdout=subprocess.PIPE, text=True)
             if not select.select([sink.stdout], [], [], 5)[0] or sink.stdout.readline().strip() != "ready":
                 raise RuntimeError("local sink failed")
@@ -165,6 +188,10 @@ def main():
                 raise RuntimeError("namespace changed")
             print("PASS offline namespace and TCP/UDP DNS capture controls", flush=True)
 
+            if not launch_vendor:
+                print("CONTROLS ONLY: vendor entrypoint not invoked", flush=True)
+                return
+
             # Only this explicit, bounded step invokes vendor startup.
             vendor = subprocess.Popen([*docker, "exec", cid, VENDOR],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -173,18 +200,24 @@ def main():
                 if attest() != (prefix, identity) or sink.poll() is not None:
                     raise RuntimeError("capture isolation drift")
                 time.sleep(2)
-            if attest() != (prefix, identity):
-                raise RuntimeError("final isolation check failed")
+            if attest() != (prefix, identity) or sink.poll() is not None:
+                raise RuntimeError("final isolation or capture check failed")
             # Stop the entire disposable container, not just docker exec.
             d("rm", "-f", "-v", cid, capture_output=True)
             cid = None
             vendor.wait(timeout=10)
-            records = sorted(set(decode_record(x) for x in capture.read_text().splitlines()))
+            sink.terminate()
+            sink.wait(timeout=5)
+            sink = None
+            records, malformed = observation_records(capture.read_text().splitlines())
+            for record in malformed:
+                print(f"UNDECODED {record}")
             for proto, name in records:
                 print(f"OBSERVED {proto} {name}")
             if not records:
                 raise RuntimeError("INCONCLUSIVE: no vendor DNS questions captured")
-            print("OBSERVATION ONLY: no destination approval or login proof")
+            print("PRE-AUTH OBSERVATION ONLY: dummy credentials and NXDOMAIN; no destination approval or login proof")
+            print("Owner must independently verify every proposed name; G3 also requires a separate authorized live capture.")
         finally:
             if cid is not None:
                 d("rm", "-f", "-v", cid, capture_output=True)

@@ -3,14 +3,21 @@ on:
   workflow_dispatch:
     inputs:
       approval:
-        description: "D1-OFFLINE-ONCE (one approved offline capture; never rerun automatically)"
+        description: "Controls only (repeatable), or separately approved one-time vendor capture"
         required: true
-        type: string
+        type: choice
+        default: D1-CONTROLS-ONLY
+        options:
+          - D1-CONTROLS-ONLY
+          - D1-OFFLINE-ONCE
 permissions:
   contents: read
 jobs:
   capture:
-    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.approval == 'D1-OFFLINE-ONCE'
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && (inputs.approval == 'D1-CONTROLS-ONLY' || inputs.approval == 'D1-OFFLINE-ONCE')
+    # Owner must configure required reviewer protection on ops4-offline-capture
+    # before dispatching vendor mode. The environment name alone is not approval.
+    environment: ${{ inputs.approval == 'D1-OFFLINE-ONCE' && 'ops4-offline-capture' || 'ops4-offline-controls' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -19,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Fetch immutable vendor image before starting offline lab
         run: docker pull --platform linux/amd64 ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
-      - name: Run one bounded isolated capture
+      - name: Run bounded offline controls or approved capture
         env:
-          OPS4_DNS_CAPTURE_APPROVAL: D1-OFFLINE-ONCE
+          OPS4_DNS_CAPTURE_APPROVAL: ${{ inputs.approval }}
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ATTEMPT,OPS4_DNS_CAPTURE_APPROVAL python3 deploy/contabo/ibkr_vendor_dns_lab.py

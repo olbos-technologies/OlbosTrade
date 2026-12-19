@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy/contabo"))
-from ibkr_vendor_dns_lab import DUMMY, check_container, decode_record, require_runner
+from ibkr_vendor_dns_lab import DUMMY, check_container, decode_record, observation_records, require_runner
 
 
 class VendorDnsLabTests(unittest.TestCase):
@@ -15,7 +15,8 @@ class VendorDnsLabTests(unittest.TestCase):
         env = dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
                    GITHUB_RUN_ATTEMPT="1", OPS4_DNS_CAPTURE_APPROVAL="D1-OFFLINE-ONCE")
-        require_runner(env, 0)
+        self.assertTrue(require_runner(env, 0))
+        self.assertFalse(require_runner({**env, "OPS4_DNS_CAPTURE_APPROVAL": "D1-CONTROLS-ONLY"}, 0))
         for key in env:
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 require_runner({**env, key: "wrong"}, 0)
@@ -69,6 +70,22 @@ class VendorDnsLabTests(unittest.TestCase):
         for line in ("UDP 00", "X " + wire.hex(), "TCP " + wire[:-3].hex()):
             with self.assertRaises(ValueError):
                 decode_record(line)
+
+    def test_bad_packet_does_not_discard_valid_observations(self):
+        wire = struct.pack("!HHHHHH", 1, 256, 1, 0, 0, 0)
+        wire += b"\x04cdc1\x05ibllc\x03com\0\x00\x01\x00\x01"
+        records, malformed = observation_records(["UDP 00", "TCP " + wire.hex(), "not a valid record"])
+        self.assertEqual(records, [("TCP", "cdc1.ibllc.com")])
+        self.assertEqual(malformed, ["UDP 00", "invalid record format"])
+
+    def test_controls_exit_precedes_vendor_start_and_sink_drops_privilege(self):
+        script = (ROOT / "deploy/contabo/ibkr_vendor_dns_lab.py").read_text()
+        self.assertLess(script.index("if not launch_vendor:"), script.index('vendor = subprocess.Popen'))
+        self.assertIn('"--reuid=65534"', script)
+        self.assertIn('"--bounding-set=-all"', script)
+        workflow = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
+        self.assertIn("default: D1-CONTROLS-ONLY", workflow)
+        self.assertIn("ops4-offline-capture", workflow)
 
     def test_no_automatic_vendor_run_or_production_unlock(self):
         workflow = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
