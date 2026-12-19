@@ -4,19 +4,29 @@ import struct
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy/contabo"))
-from ibkr_vendor_dns_lab import DUMMY, check_container, decode_record, observation_records, require_runner
+from ibkr_vendor_dns_lab import DUMMY, check_container, decode_record, main, require_runner
 
 
 class VendorDnsLabTests(unittest.TestCase):
     def test_manual_hosted_first_attempt_only(self):
         env = dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
-                   GITHUB_RUN_ATTEMPT="1", OPS4_DNS_CAPTURE_APPROVAL="D1-OFFLINE-ONCE")
-        self.assertTrue(require_runner(env, 0))
-        self.assertFalse(require_runner({**env, "OPS4_DNS_CAPTURE_APPROVAL": "D1-CONTROLS-ONLY"}, 0))
+                   GITHUB_RUN_ATTEMPT="1", OPS4_DNS_CAPTURE_APPROVAL="D1-CONTROLS-ONLY")
+        require_runner(env, 0)
+        with self.assertRaises(RuntimeError):
+            require_runner({**env, "OPS4_DNS_CAPTURE_APPROVAL": "D1-OFFLINE-ONCE"}, 0)
+        with patch("ibkr_vendor_dns_lab.os.environ", {**env, "OPS4_DNS_CAPTURE_APPROVAL": "D1-OFFLINE-ONCE"}), \
+                patch("ibkr_vendor_dns_lab.os.geteuid", return_value=0), \
+                patch("ibkr_vendor_dns_lab.subprocess.run") as run, \
+                patch("ibkr_vendor_dns_lab.subprocess.Popen") as popen:
+            with self.assertRaises(RuntimeError):
+                main()
+            run.assert_not_called()
+            popen.assert_not_called()
         for key in env:
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 require_runner({**env, key: "wrong"}, 0)
@@ -33,7 +43,8 @@ class VendorDnsLabTests(unittest.TestCase):
                            "Binds": None, "PidMode": "", "IpcMode": "private",
                            "Dns": ["127.0.0.1"]},
             "NetworkSettings": {"Networks": {"none": {}}}, "Mounts": [],
-            "Config": {"Healthcheck": {"Test": ["NONE"]}, "Env": [
+            "Config": {"Entrypoint": ["/bin/sh"], "Cmd": ["-c", "exec sleep 600"],
+                       "Healthcheck": {"Test": ["NONE"]}, "Env": [
                 "TWS_USERID="+DUMMY, "TWS_PASSWORD="+DUMMY, "TWS_PASSWORD_FILE=",
                 "TWS_USERID_FILE=", "READ_ONLY_API=yes", "TRADING_MODE=paper"]},
         }
@@ -51,6 +62,11 @@ class VendorDnsLabTests(unittest.TestCase):
                          ("NetworkSettings", {"Networks": {"none": {}, "other": {}}})):
             candidate = copy.deepcopy(info)
             candidate[key] = bad
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                check_container(candidate, "sha256:expected")
+        for key, bad in (("Entrypoint", ["/home/ibgateway/scripts/run.sh"]), ("Cmd", ["other"])):
+            candidate = copy.deepcopy(info)
+            candidate["Config"][key] = bad
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 check_container(candidate, "sha256:expected")
         candidate = copy.deepcopy(info)
@@ -71,21 +87,19 @@ class VendorDnsLabTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode_record(line)
 
-    def test_bad_packet_does_not_discard_valid_observations(self):
-        wire = struct.pack("!HHHHHH", 1, 256, 1, 0, 0, 0)
-        wire += b"\x04cdc1\x05ibllc\x03com\0\x00\x01\x00\x01"
-        records, malformed = observation_records(["UDP 00", "TCP " + wire.hex(), "not a valid record"])
-        self.assertEqual(records, [("TCP", "cdc1.ibllc.com")])
-        self.assertEqual(malformed, ["UDP 00", "invalid record format"])
-
-    def test_controls_exit_precedes_vendor_start_and_sink_drops_privilege(self):
+    def test_controls_have_no_vendor_launch_and_sink_drops_privilege(self):
         script = (ROOT / "deploy/contabo/ibkr_vendor_dns_lab.py").read_text()
-        self.assertLess(script.index("if not launch_vendor:"), script.index('vendor = subprocess.Popen'))
+        workflow = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
+        self.assertNotIn("D1-OFFLINE-ONCE", script)
+        self.assertNotIn("D1-OFFLINE-ONCE", workflow)
+        self.assertNotIn("/home/ibgateway/scripts/run.sh", script)
+        self.assertEqual(script.count("subprocess.Popen("), 1)  # local DNS sink only
         self.assertIn('"--reuid=65534"', script)
         self.assertIn('"--bounding-set=-all"', script)
-        workflow = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
         self.assertIn("default: D1-CONTROLS-ONLY", workflow)
-        self.assertIn("ops4-offline-capture", workflow)
+        self.assertIn("environment: ops4-offline-controls", workflow)
+        self.assertNotIn("ops4-offline-capture", workflow)
+        self.assertIn("inputs.approval == 'D1-CONTROLS-ONLY'", workflow)
 
     def test_no_automatic_vendor_run_or_production_unlock(self):
         workflow = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
@@ -96,7 +110,7 @@ class VendorDnsLabTests(unittest.TestCase):
         compose = (ROOT / "docker-compose.coolify.ibkr.yml").read_text()
         self.assertIn("unconditional startup lock remains", compose)
         script = (ROOT / "deploy/contabo/ibkr_vendor_dns_lab.py").read_text()
-        self.assertIn('if attest() != (prefix, identity):', script)
+        self.assertIn('if attest() != (prefix, identity) or sink.poll() is not None:', script)
         self.assertIn('"--network=none"', script)
 
 

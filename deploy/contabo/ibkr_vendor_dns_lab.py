@@ -1,4 +1,6 @@
-"""OPS-4 item 2 / D1: one bounded, manually approved hosted-runner capture.
+"""OPS-4 item 2 / D1: manually dispatched hosted-runner controls only.
+
+The vendor entrypoint is deliberately unavailable in this revision.
 
 Never run on either production server. Never use a real account or credentials.
 The production startup lock is not a caller of this lab.
@@ -11,17 +13,13 @@ import select
 import subprocess
 import sys
 import tempfile
-import time
 
 from ibkr_dns_capture import QUERY, SERVER
 
 IMAGE = "ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf"
-VENDOR = "/home/ibgateway/scripts/run.sh"
 DUMMY = "offline-lab-invalid"
 CONTROL = "ops4-control.invalid"
-SECONDS = 90
 CONTROLS_APPROVAL = "D1-CONTROLS-ONLY"
-VENDOR_APPROVAL = "D1-OFFLINE-ONCE"
 
 
 def require_runner(env, uid):
@@ -30,9 +28,8 @@ def require_runner(env, uid):
             or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or env.get("GITHUB_REF") != "refs/heads/main"
             or env.get("GITHUB_RUN_ATTEMPT") != "1"
-            or env.get("OPS4_DNS_CAPTURE_APPROVAL") not in (CONTROLS_APPROVAL, VENDOR_APPROVAL)):
-        raise RuntimeError("approved hosted manual capture only")
-    return env["OPS4_DNS_CAPTURE_APPROVAL"] == VENDOR_APPROVAL
+            or env.get("OPS4_DNS_CAPTURE_APPROVAL") != CONTROLS_APPROVAL):
+        raise RuntimeError("approved hosted manual controls only")
 
 
 def check_container(info, image_id):
@@ -43,6 +40,8 @@ def check_container(info, image_id):
     env = dict(x.split("=", 1) for x in info["Config"]["Env"])
     checks = (
         info["Image"] == image_id, state["Running"] is True, state["Pid"] > 1,
+        info["Config"]["Entrypoint"] == ["/bin/sh"],
+        info["Config"]["Cmd"] == ["-c", "exec sleep 600"],
         host["NetworkMode"] == "none",
         set(info["NetworkSettings"]["Networks"]) == {"none"},
         host["RestartPolicy"]["Name"] == "no", host["Privileged"] is False,
@@ -89,25 +88,12 @@ def decode_record(line):
     return proto, name
 
 
-def observation_records(lines):
-    """Preserve valid observations even when another packet is undecodable."""
-    records, malformed = set(), []
-    for line in lines:
-        try:
-            records.add(decode_record(line))
-        except (ValueError, UnicodeError):
-            # Only hex from the sink is emitted, never arbitrary log text.
-            match = re.fullmatch(r"(UDP|TCP) ([0-9a-fA-F]*)", line)
-            malformed.append(f"{match[1]} {match[2]}" if match else "invalid record format")
-    return sorted(records), malformed
-
-
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, timeout=30, **kwargs)
 
 
 def main():
-    launch_vendor = require_runner(os.environ, os.geteuid())
+    require_runner(os.environ, os.geteuid())
     docker = ["docker", "--host", "unix:///var/run/docker.sock"]
     def d(*args, **kw):
         return run(*docker, *args, **kw)
@@ -128,7 +114,6 @@ def main():
         os.chmod(directory, 0o711)
         cid = None
         sink = None
-        vendor = None
         try:
             cid = d("run", "--detach", "--pull=never", "--network=none",
                     "--dns=127.0.0.1", "--dns-search=.", "--restart=no",
@@ -183,50 +168,18 @@ def main():
             observed = [decode_record(x) for x in capture.read_text().splitlines()]
             if set(observed) != {("TCP", CONTROL), ("UDP", CONTROL)}:
                 raise RuntimeError("capture positive control failed")
-            capture.write_text("")
-            if attest() != (prefix, identity):
-                raise RuntimeError("namespace changed")
-            print("PASS offline namespace and TCP/UDP DNS capture controls", flush=True)
-
-            if not launch_vendor:
-                print("CONTROLS ONLY: vendor entrypoint not invoked", flush=True)
-                return
-
-            # Only this explicit, bounded step invokes vendor startup.
-            vendor = subprocess.Popen([*docker, "exec", cid, VENDOR],
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.monotonic() + SECONDS
-            while time.monotonic() < deadline and vendor.poll() is None:
-                if attest() != (prefix, identity) or sink.poll() is not None:
-                    raise RuntimeError("capture isolation drift")
-                time.sleep(2)
             if attest() != (prefix, identity) or sink.poll() is not None:
-                raise RuntimeError("final isolation or capture check failed")
-            # Stop the entire disposable container, not just docker exec.
-            d("rm", "-f", "-v", cid, capture_output=True)
-            cid = None
-            vendor.wait(timeout=10)
-            sink.terminate()
-            sink.wait(timeout=5)
-            sink = None
-            records, malformed = observation_records(capture.read_text().splitlines())
-            for record in malformed:
-                print(f"UNDECODED {record}")
-            for proto, name in records:
-                print(f"OBSERVED {proto} {name}")
-            if not records:
-                raise RuntimeError("INCONCLUSIVE: no vendor DNS questions captured")
-            print("PRE-AUTH OBSERVATION ONLY: dummy credentials and NXDOMAIN; no destination approval or login proof")
-            print("Owner must independently verify every proposed name; G3 also requires a separate authorized live capture.")
+                raise RuntimeError("final namespace or sink check failed")
+            print("PASS offline namespace and TCP/UDP DNS capture controls", flush=True)
+            print("CONTROLS ONLY: vendor entrypoint not invoked", flush=True)
         finally:
-            if cid is not None:
-                d("rm", "-f", "-v", cid, capture_output=True)
-            if vendor is not None and vendor.poll() is None:
-                vendor.terminate()
-                vendor.wait(timeout=10)
-            if sink is not None:
-                sink.terminate()
-                sink.wait(timeout=5)
+            try:
+                if cid is not None:
+                    d("rm", "-f", "-v", cid, capture_output=True)
+            finally:
+                if sink is not None:
+                    sink.terminate()
+                    sink.wait(timeout=5)
 
 
 if __name__ == "__main__":
