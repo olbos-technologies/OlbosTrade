@@ -1,11 +1,11 @@
-# Handoff to Codex — OPS-4 gateway gates for the 26 Dec cutover window
+# Handoff to Codex — OPS-4 gateway gates for the 20 Dec cutover window (fallback 26 Dec)
 
 Follows the agent handoff protocol in `docs/MASTER_UPGRADE_PLAN.md`.
 
-- **Milestone ID:** OPS-4 (gateway network enforcement) → cutover calendar in `deploy/contabo/CUTOVER_PLAN_2026-12-26.md`
+- **Milestone ID:** OPS-4 (gateway network enforcement) → cutover calendar in `deploy/contabo/CUTOVER_PLAN_2026-12-20.md`
 - **Base SHA:** `76cb375758c231823b81d4d4f4910b4f7a0c5b55` (main, after #330)
 - **Branch:** `claude/contabo-cutover-plan` (docs only)
-- **Files changed:** this file and `CUTOVER_PLAN_2026-12-26.md`, plus a changelog fragment
+- **Files changed:** this file and `CUTOVER_PLAN_2026-12-20.md`, plus a changelog fragment
 - **What passed:** docs-only; changelog fragment format test
 - **What was not run:** nothing executable changed
 - **Migration implications:** none
@@ -32,8 +32,13 @@ Follows the agent handoff protocol in `docs/MASTER_UPGRADE_PLAN.md`.
    `docker logs`. The log shows `Login attempt: 1` / `Authenticating...` and then a
    `** no title **` dialog and nothing after. A readiness check must require
    `Login has completed` and the API port listening, not merely a running process.
-5. **Owner decision (2026-12-19):** Hetzner stays production; cutover target is Saturday
-   26 Dec (Christmas weekend), fallback 2–3 Jan. No same-weekend move.
+5. **Owner decision (2026-12-19, revised):** move **this weekend** and retire Hetzner
+   (stopped, kept intact one to two trading weeks, not deleted at cutover), **but only
+   after the gateway gates G1–G4 pass independent review**. Primary window Sunday
+   20 Dec with a go/no-go at about 07:00 UTC; fallback Christmas weekend (cutover
+   Sat 26 Dec), then 2–3 Jan. Time is short: please prioritise G2–G4 today and send
+   PR numbers as each lands. If a gate cannot be proven, say so early so the owner can
+   move the window; do not weaken a rule to make the date.
 
 ## Review of #329 (Claude, 2026-12-19, head `79a40d46`)
 
@@ -55,7 +60,7 @@ that log is the deliberate firewall-drift test. Safe to merge once marked ready 
 | — | Readiness check | Per point 4 above, for the cutover's step 5 |
 
 Please send PR numbers to the owner as each gate lands; each gets an independent review
-before the Wednesday 23 Dec go/no-go.
+before the Sunday 20 Dec go/no-go (or the fallback go/no-go on Wed 23 Dec).
 
 ## Constraints that still apply (verbatim intent)
 

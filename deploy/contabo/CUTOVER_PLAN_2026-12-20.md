@@ -1,4 +1,4 @@
-# Contabo cutover plan — target Saturday 26 December 2026
+# Contabo cutover plan — target this weekend (19–20 Dec 2026), fallback Christmas weekend
 
 Status: **PLAN, not an approval.** Hetzner stays production until every gate below
 is green and the owner separately approves the cutover. Nothing here authorises
@@ -6,35 +6,40 @@ login to IBKR from Contabo, enabling execution, a DNS change or stopping Hetzner
 The procedure itself is `docs/MIGRATE_HETZNER_TO_CONTABO.md` (amended single paper
 account handover); this file is the calendar and the go/no-go.
 
-Written 2026-12-19. Owner decision: *keep Hetzner as production; plan next
-weekend.* A same-weekend (19–20 Dec) move was assessed and rejected: the gateway
-network gates below were not closed.
+Written 2026-12-19. Owner decision (revised the same day): *move this weekend and
+retire Hetzner, but only after the gateway network gates pass review.* "Retire" means
+**stopped and kept intact for one to two trading weeks**, then cancelled; it is not
+deleted at cutover, so rollback stays possible. If the gates are not green in time the
+window moves to the fallback; the gates are not waived.
 
-## Why the Christmas weekend
+## Windows
 
-US markets are closed all day Friday 25 Dec (Christmas) and close early on
-Thursday 24 Dec (13:00 ET, about 18:00 UTC). The window therefore runs from
-Thursday ~18:00 UTC to Monday 28 Dec 14:30 UTC (the open): a day longer than a
-normal weekend. The cutover starts Saturday 26 Dec; Friday and Sunday are buffer.
+**Primary: Sunday 20 Dec** (cutover starts after a Sunday-morning go/no-go; Saturday is
+for closing the gates). The market is closed until Monday 21 Dec 14:30 UTC, so a cutover
+that starts by about 08:00 UTC Sunday has the whole day, plus Sunday night, to roll back.
+Starting later than about 14:00 UTC Sunday is a no-go: too little room to roll back.
 
-If the go/no-go on Wednesday 23 Dec is not green, the fallback window is
-Saturday 2 – Sunday 3 Jan 2027 (Friday 1 Jan is a market holiday). Hetzner keeps
-running meanwhile; waiting costs time only.
+**Fallback: Christmas weekend.** US markets are closed all day Friday 25 Dec and close
+early on Thursday 24 Dec (13:00 ET, about 18:00 UTC), so the window runs from Thursday
+~18:00 UTC to Monday 28 Dec 14:30 UTC. Cutover Saturday 26 Dec, Friday and Sunday as
+buffer, go/no-go Wednesday 23 Dec. A second fallback is 2–3 Jan 2027 (Friday 1 Jan is a
+market holiday). Hetzner keeps running throughout; waiting costs time only.
 
 ## Calendar
 
 | When (UTC) | What | Who |
 |---|---|---|
-| Sat 19 – Sun 20 Dec | Stabilise Hetzner, **no deploys.** Hetzner cleanup (temporary settings file, screenshot folder, helper image). Confirm app positions and stops match the IBKR mobile app (view only). Contabo account checks: password, API credentials, VNC, incident reply. | Owner |
-| Mon 21 Dec | **Server decision (deadline).** Contabo cleared its incident and the checks are clean → stay. Otherwise order a fresh VPS and repeat the hardening; the gateway gates then re-run on it, which moves the cutover to the fallback window. | Owner |
-| Tue 22 – Wed 23 Dec | Close the gateway gates G1–G4 below. Rehearsal on Contabo up to, not including, any IBKR login. | Codex builds, Claude reviews |
-| Wed 23 Dec evening | **Go / no-go** against the checklist below. | Owner decides |
-| Thu 24 Dec after ~18:00 | Pre-window: lower the DNS TTL (approved change, old records written down), verify the off-site backup copy, take a fresh dump and record exact row counts, kill switch on, autopilot off. | Owner, Claude |
-| Sat 26 Dec | **Cutover**, runbook steps 1–9. Ends with execution disabled and kill switch on. | Owner with phone for 2FA |
-| Sun 27 Dec | Rollback window and post-move checks. If anything fails to match, roll back and restart the Hetzner gateway (owner approves 2FA) before Monday. | Owner |
-| Mon 28 Dec 14:30 | Market opens. Contabo trading is **still disabled** unless a separate activation approval was given and its checks passed. | — |
+| Sat 19 Dec, now | **Owner decisions today:** accept or reject Contabo after the incident (the reply is still pending; deadline Mon 21 Dec); the four account checks (password, API credentials, VNC, incident reply). Hetzner cleanup. Confirm positions and stops match the IBKR mobile app. Provide and verify the IBKR region and destination list (G2). | Owner |
+| Sat 19 Dec | Codex: mark #329 ready; deliver G2 proposal, G3 DNS evidence, G4 startup-order change. Claude: independent review of each as it lands. Rehearsal restore of the latest dump on Contabo, no IBKR login. | Codex, Claude |
+| Sat 19 Dec night | Pre-window: lower the DNS TTL (approved change, old records written down), verify the off-site backup copy, fresh dump with exact row counts, kill switch on, autopilot off. | Owner, Claude |
+| Sun 20 Dec ~07:00 | **Go / no-go** against the checklist below. Any unchecked item is a no-go. | Owner decides |
+| Sun 20 Dec 08:00–14:00 | **Cutover**, runbook steps 1–9. Ends with execution disabled and kill switch on. | Owner with phone for 2FA |
+| Sun 20 Dec afternoon–night | Rollback window and post-move checks. | Owner |
+| Mon 21 Dec 14:30 | Market opens. Contabo trading is **still disabled** unless a separate activation approval was given and its checks passed. Hetzner stopped, intact. | — |
+| Week of 21 Dec | Hetzner stays stopped, intact. Watch Contabo for a full trading week; activation approval is separate. | Owner |
+| After ≥1 clean week | Cancel Hetzner (owner's call). | Owner |
 
-## Go / no-go checklist (all must be true by Wednesday 23 Dec evening)
+## Go / no-go checklist (all must be true by Sunday 20 Dec 07:00 UTC)
 
 **Server trust**
 - [ ] Contabo replied to the incident report, or the owner has accepted the residual risk in writing, or a fresh VPS is in use.
@@ -61,7 +66,7 @@ running meanwhile; waiting costs time only.
 - [ ] Separate written approval for the cutover (production cutover, not trading activation).
 - [ ] Owner is reachable for the whole window with the phone that approves IBKR two-factor prompts.
 
-Any unchecked item is a **no-go**: stay on Hetzner and use the fallback window.
+Any unchecked item is a **no-go**: stay on Hetzner and use the fallback window. The gateway gates (G1–G4) are not waived by the owner's wish to move this weekend; if they cannot be proven in time, the weekend moves, not the gates.
 
 ## Stop conditions
 
@@ -77,7 +82,7 @@ approve 2FA in time. One gateway session at a time, never two.
   eligible engine, a gateway able to place and maintain orders, reconciled protective
   exits). Read-only mode cannot maintain stops.
 - Touch the live Hetzner gateway except by the runbook's step 2.
-- Delete anything on Hetzner. It stays stopped but intact until the owner decides.
+- Delete anything on Hetzner. It stays stopped but intact for one to two trading weeks, then the owner cancels it.
 
 ## Evidence to record
 
