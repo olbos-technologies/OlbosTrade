@@ -37,7 +37,14 @@ jobs:
     # other two jobs stay on `ubuntu-latest`: they depend only on Node, which
     # they install themselves.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 25, not 15. A healthy run takes about 11 minutes, which left under 4 of
+    # margin. On 2026-12-19 two consecutive runs of the same commit on a slower
+    # hosted runner reached 96-99% of the whole-app test run and were cancelled by
+    # this limit (GitHub reports a timeout as "cancelled"), with no test failing.
+    # The limit exists to stop a hung job, not to police runner speed: a hang
+    # still stops at 25 minutes. Nothing about the tests, the coverage gates or the
+    # required checks changes.
+    timeout-minutes: 25
     env:
       OLBOS_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/olbos_test
     defaults:
