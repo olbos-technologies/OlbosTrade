@@ -169,3 +169,12 @@ def test_the_documented_pin_in_the_contabo_candidate_is_not_the_retired_version(
     for path in ("docker-compose.coolify.ibkr.yml", "deploy/contabo/IBKR_HANDOVER.md",
                  "backend/tests/test_contabo_ibkr_contract.py"):
         assert "827d7a5b" not in (REPO / path).read_text(), path
+
+
+def test_a_manual_start_host_is_refused_before_anything_changes(env, tmp_path):
+    """The script creates the container with --restart unless-stopped; never on Contabo."""
+    marker = tmp_path / "gateway-manual-start"
+    marker.write_text("")
+    r = env.run(*GOOD, "--apply", OLBOS_GATEWAY_MANUAL_START_MARKER=str(marker))
+    assert r.returncode != 0 and "manual-start host" in r.stderr
+    assert env.verbs() == []                   # not even an inspect

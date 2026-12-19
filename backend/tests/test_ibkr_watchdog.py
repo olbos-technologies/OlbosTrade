@@ -242,3 +242,56 @@ def test_no_deploy_doc_or_script_publishes_the_gateway_api_on_every_interface():
                 raise AssertionError(f"{path.relative_to(REPO)}:{n} publishes the IB Gateway API on all interfaces: {line.strip()}")
     assert scanned > 5
     assert "127.0.0.1:4002:4004" in (REPO / "deploy/hetzner/README.md").read_text()   # and it is documented
+
+
+# ── manual-start hosts (Contabo) ────────────────────────────────────────────
+# Owner decision 2026-12-19: on a host carrying the marker, nothing automatic may start
+# or restart the gateway, because that would bring the vendor process up outside the
+# startup safeguards. The marker is absent on Hetzner, so every test above is unchanged.
+
+INSTALLER = REPO / "deploy" / "hetzner" / "install_ibkr_watchdog.sh"
+
+
+@pytest.mark.parametrize("gateway_running,health", [
+    ("true", {"broker_connected": False}),     # the case that normally restarts it
+    ("false", {"broker_connected": False}),    # the case that normally starts it
+])
+def test_a_manual_start_marker_stops_the_watchdog_touching_the_gateway(env, tmp_path, gateway_running, health):
+    marker = tmp_path / "gateway-manual-start"
+    marker.write_text("")
+    env.backend.body = health
+    r = env.run(OLBOS_GATEWAY_MANUAL_START_MARKER=str(marker), WD_GATEWAY_RUNNING=gateway_running)
+    assert r.returncode == 0
+    assert env.restarts() == [] and env.starts() == []
+    assert "manual-start marker present" in r.stdout
+    assert not (env.state / "ibkr-watchdog-last-restart").exists()   # not even recorded as a restart
+
+
+def test_without_the_marker_the_watchdog_still_restarts_as_before(env, tmp_path):
+    """The guard must not change Hetzner: an absent marker is the normal path."""
+    env.backend.body = {"broker_connected": False}
+    r = env.run(OLBOS_GATEWAY_MANUAL_START_MARKER=str(tmp_path / "absent"))
+    assert len(env.restarts()) == 1 and "manual-start" not in r.stdout
+
+
+def test_the_installer_refuses_on_a_manual_start_host(tmp_path):
+    marker = tmp_path / "gateway-manual-start"
+    marker.write_text("")
+    crontab_log = tmp_path / "crontab.log"
+    stubdir = tmp_path / "bin"; stubdir.mkdir()
+    (stubdir / "crontab").write_text(f'#!/bin/sh\necho "$@" >> {crontab_log}\n')
+    (stubdir / "crontab").chmod(0o755)
+    r = subprocess.run(["bash", str(INSTALLER)], capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "PATH": f"{stubdir}:{os.environ['PATH']}",
+                            "OLBOS_GATEWAY_MANUAL_START_MARKER": str(marker)})
+    assert r.returncode == 1 and "manual-start gateway host" in r.stderr
+    assert not crontab_log.exists()            # it never touched the crontab
+
+
+def test_the_documented_gateway_start_commands_are_not_for_manual_start_hosts():
+    """Every place that creates the gateway with an automatic restart policy must say so."""
+    readme = (REPO / "deploy" / "hetzner" / "README.md").read_text()
+    assert "Hetzner only" in readme and "gateway-manual-start" in readme
+    assert "never" in readme.split("### Start the gateway")[1][:700].lower()
+    compose = (REPO / "docker-compose.coolify.ibkr.yml").read_text()
+    assert 'restart: "no"' in compose and "unless-stopped" not in compose and "restart: always" not in compose

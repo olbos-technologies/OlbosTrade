@@ -53,6 +53,17 @@ export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/s
 VERBOSE=0
 [ "${1:-}" = "--verbose" ] && VERBOSE=1
 
+# MANUAL-START HOSTS (owner decision 2026-12-19, Contabo): on a host that carries this
+# marker the gateway is started only by an operator, through a reviewed script that
+# first verifies the network policy. Nothing automatic may start or restart it — this
+# watchdog included — because a restart would bring the vendor process up outside that
+# check. The marker is absent on Hetzner, so Hetzner's behaviour is unchanged.
+MANUAL_MARKER="${OLBOS_GATEWAY_MANUAL_START_MARKER:-/etc/olbos/gateway-manual-start}"
+if [ -e "$MANUAL_MARKER" ]; then
+  echo "$(date -u +%FT%TZ) watchdog: manual-start marker present ($MANUAL_MARKER) — this host never starts or restarts the gateway automatically; doing nothing"
+  exit 0
+fi
+
 GATEWAY="ibkr-gateway"
 BACKEND="olbostrade-backend"
 COOLDOWN=900                    # seconds; don't restart again within 15 min

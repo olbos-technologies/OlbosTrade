@@ -466,6 +466,11 @@ OlbosTrade talks to IBKR through the [gnzsnz/ib-gateway](https://github.com/gnzs
 
 ### Start the gateway (same server)
 
+> **Hetzner only.** This command uses `--restart unless-stopped`, so Docker brings the
+> gateway back after a daemon restart or reboot with no check in front of it. A host that
+> carries `/etc/olbos/gateway-manual-start` (Contabo) must **never** use it, nor the
+> watchdog, nor `replace_ibkr_gateway.sh`; see `deploy/contabo/MIGRATION_WORKPLAN_2026-12-19.md`.
+
 ```bash
 docker run -d --name ibkr-gateway --restart unless-stopped \
   --network docker_default \

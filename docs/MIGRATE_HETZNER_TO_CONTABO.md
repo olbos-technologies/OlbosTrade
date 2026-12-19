@@ -104,7 +104,9 @@ a weekend, in paper mode. Allow 1–2 hours.
    on this stack without reading the README note about `docker_default` and
    `ibkr-gateway`.
 3. Stop the old IB Gateway too (`docker stop ibkr-gateway`) so the old host
-   cannot hold the broker session. Disable the old watchdog cron so it does not
+   cannot hold the broker session. Then run `docker update --restart=no ibkr-gateway`:
+   Hetzner's gateway uses `EXISTING_SESSION_DETECTED_ACTION=primaryoverride`, so any restart
+   (reboot, watchdog, a stray `docker start`) would take the session away from Contabo. Disable the old watchdog cron so it does not
    restart it: `crontab -l`, then comment out the `ibkr_watchdog.sh` line.
 
 ## Phase 2 — Database
@@ -176,6 +178,10 @@ HEAD` on both) before the first start.
    `DASH_PASS` set) and that `http://` redirects to `https://`.
 
 ## Phase 5 — Ops on the new host
+
+**Contabo is a manual-start gateway host** (`/etc/olbos/gateway-manual-start` exists).
+Do **not** install the gateway watchdog there; its installer refuses. Install the backup
+cron and the memory sampler only.
 
 ```bash
 bash deploy/hetzner/install_backup_cron.sh

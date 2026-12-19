@@ -89,7 +89,7 @@ are stated release blockers. A same-day cutover is therefore only possible as a 
 - [x] **G1** PR #329 reviewed, marked ready and merged (merge `0d82fed9`, 2026-12-19) (related-ICMP rule, exact 4004 diagnostic API path, namespace restart containment). Claude review: no material findings, 2026-12-19.
 - [ ] **G2** Real IBKR destination addresses and account region chosen and **independently verified** by the owner (not inferred from DNS), with TTL/expiry noted. The lab uses the placeholder 8.8.8.8.
 - [ ] **G3** DNS decision: fixed host mappings cover every name the gateway needs, tested with a real gateway start that does **not** log in, or an approved alternative. DNS is fully blocked in the namespace policy.
-- [ ] **G4** Policy installed **before** the vendor process starts, and surviving restart and reboot, on the real host (the lab only proves this for an idle test container).
+- [ ] **G4** Policy installed and verified **before** the vendor process starts, on the real host, through the single manual-start script; fail-closed after reboot (owner decision D2) with every row of the startup-bypass inventory in `MIGRATION_WORKPLAN_2026-12-19.md` shown closed.
 - [ ] Image pin is 10.50.1l (`5b91c20f…`); a fresh, empty settings volume is used (see `docs/runbook.md`).
 - [ ] Independent review of the final gateway change set.
 
