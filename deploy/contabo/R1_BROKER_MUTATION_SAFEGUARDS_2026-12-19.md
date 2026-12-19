@@ -37,14 +37,28 @@ paths at ~L581 and ~L594. `AlpacaClient` (`broker/alpaca_client.py`): `place_ord
 
 ## Required design
 
-1. **Enforce at the lowest layer, for every caller.** A single choke point that every write passes through,
-   below the `ReadOnlyBroker` wrapper, so a new call site or a new client cannot bypass it. For IBKR that is the
-   `ib_insync.IB` object (`placeOrder`, `cancelOrder`, `reqGlobalCancel`, `modifyOrder` and any equivalent) as
-   used by `IBKRClient` and by every other constructor of an `IB`; for Alpaca the HTTP write methods. The wrapper
-   level (`ReadOnlyBroker`) is extended to refuse cancels and any modify/close/flatten method as well, as a second layer.
-2. **Fail closed by configuration.** One explicit setting, default **off** (proposed `BROKER_WRITES_ENABLED`,
-   unset or unparsable means off), pinned off in `docker-compose.coolify.prod.yml`. The backend refuses to start with it
-   on while `/etc/olbos/gateway-manual-start` exists, and the production candidate's contract test asserts the pin.
+1. **Enforce at the lowest layer, for every caller and every path to a broker.** A single choke point that every write
+   passes through, below the `ReadOnlyBroker` wrapper, so a new call site or a new client cannot bypass it. It must cover:
+   the `ib_insync.IB` object (`placeOrder`, `cancelOrder`, `reqGlobalCancel`, `modifyOrder` and any equivalent) as used by
+   `IBKRClient` **and by every other constructor of an `IB`** (alternate constructors, per-tenant clients in
+   `broker/connection_scoped.py`, `broker/paper_commissioning.py`, test or diagnostic helpers); raw client objects reached
+   through attribute access or `__getattr__` proxying; and every HTTP **transport** (Alpaca and any other broker's write
+   endpoints, including a bare `requests`/`httpx` call). Wrapper-level refusal (`ReadOnlyBroker`, extended to cancel, modify,
+   close and flatten) is a second layer, not the first.
+2. **Fail closed, with explicit reviewed values on both hosts.** One setting (proposed `BROKER_WRITES_ENABLED`). **Missing,
+   empty or malformed means off.** Consequently:
+   - **Contabo** pins it off in `docker-compose.coolify.prod.yml`, asserted by the production-candidate contract test.
+   - **Hetzner must carry an explicit, separately reviewed setting that preserves its current behaviour in its intended
+     existing execution configuration.** Hetzner's compose files do **not** currently set the flag, so without that change
+     R1's default-off would silently stop Hetzner from trading. It must be a scoped value tied to Hetzner's existing
+     `EXECUTION_ENABLED` semantics (tests must cover those semantics as they are today), **not** a global unconditional
+     enable. R1's PR must not be deployed to Hetzner until that setting exists in a reviewed change; **no Hetzner
+     deployment is authorised by this specification.**
+   - **Host-marker check.** The startup check for `/etc/olbos/gateway-manual-start` is only meaningful if the container can
+     see the marker: the marker (or a read-only directory containing it) must be mounted into the container in the
+     production candidate, and a test must show the check **sees it from inside the container**. Where the marker is
+     required, an unreadable or missing mount is a **startup failure** (fail closed), not "marker absent". The marker never
+     substitutes for a reviewed activation state: activation is the explicit setting plus the owner's approval.
 3. **Typed, loud refusal.** A refused write raises `BrokerWritesDisabledError`, logs CRITICAL with the caller and
    method, and increments a counter exposed on `/health` detail. No silent no-op, no fake success.
 4. **Every caller degrades safely.** Scheduler jobs that would write (orphan sweep, reconciliation canceller) are
@@ -58,17 +72,17 @@ paths at ~L581 and ~L594. `AlpacaClient` (`broker/alpaca_client.py`): `place_ord
 
 | # | Test | Proves |
 |---|---|---|
-| T1 | **Recording fake `IB`** (records every method call and its arguments) injected into `IBKRClient`; each public method of `IBKRClient` and `AlpacaClient` parametrised | every mutating method raises `BrokerWritesDisabledError`; the fake recorded **no** `placeOrder`, `cancelOrder`, `reqGlobalCancel`, `modify*` call |
-| T2 | **Completeness scan:** AST scan of `app/broker/**` and `app/**` for any call to `placeOrder`, `cancelOrder`, `reqGlobalCancel`, `modifyOrder` or an HTTP write outside the choke-point module | a new unguarded write site fails CI |
+| T1 | **Recording fake `IB`** (records every method call and its arguments) injected into `IBKRClient`; each public method of `IBKRClient` and `AlpacaClient` parametrised, **plus** every alternate constructor, the per-tenant clients, and a raw client reached through attribute access or proxying; and a recording fake **HTTP transport** for every REST broker | every mutating method **and every raw path** raises `BrokerWritesDisabledError`; the fakes recorded **no** `placeOrder`, `cancelOrder`, `reqGlobalCancel`, `modify*` call and no write-verb request |
+| T2 | **Completeness scan:** AST scan of `app/**` for any call to `placeOrder`, `cancelOrder`, `reqGlobalCancel`, `modifyOrder`, any construction of an `IB` or broker HTTP client, or any HTTP write verb to a broker host, outside the choke-point module | a new unguarded write site, constructor or transport fails CI |
 | T3 | **Runtime regression:** start the backend with Contabo settings against a recording fake broker holding an orphaned order and a position without a stop; run the scheduler through several reconciliation ticks | **zero** broker write calls of any kind; jobs log "skipped" |
 | T4 | **Every human route that can write** (`approve_signal`, `approve_rotation_review`, `manual_trade`, `cancel-orders`, rotation close paths, kill-switch routes), parametrised, with the setting off | a stable refusal, no broker call recorded, kill-switch entry halt still set |
-| T5 | **Config:** default off when unset or garbage; startup refuses with it on and the manual-start marker present; the production candidate pins it off | no accidental activation |
-| T6 | **Setting on (test only), recording fake:** writes pass through unchanged | R1 does not break the activated path |
+| T5 | **Config:** off when unset, empty or garbage; startup refuses with it on and the manual-start marker present; with the marker required, an unreadable or missing mount **fails startup**; the marker is demonstrably visible from inside the container; the production candidate pins it off; **Hetzner's reviewed compose sets its explicit value** | no accidental activation, and no accidental Hetzner shutdown |
+| T6 | **Setting on (test only), recording fake, under today's `EXECUTION_ENABLED` semantics (true and false):** writes pass through exactly as before | R1 does not change Hetzner's existing behaviour or the activated path |
 | T7 | **Characterisation tests in `test_migration_freeze_safety.py` are replaced** by the above (they currently pin the unsafe behaviour: `dry_run=False`, the two blocked methods) | the suite stops describing the gap once it is closed |
 
 Source-level tests (like today's) are not accepted as runtime verification for R1.
 
 ## Out of scope for R1
 
-Enabling execution, any gateway login, or any change on Hetzner (its behaviour must be unchanged: the setting is
-on there, enforced by test T6 and by the Hetzner compose files not setting it off).
+Enabling execution, any gateway login, or any deployment to Hetzner. R1's own PR changes Hetzner's behaviour **only** through the
+explicit, reviewed Hetzner setting described above, whose value preserves today's behaviour; deploying it is a separate, owner-approved act.

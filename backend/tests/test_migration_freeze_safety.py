@@ -232,20 +232,23 @@ def test_the_docs_scan_actually_read_something():
     assert total >= 8
 
 
-def test_the_operator_sheet_freezes_with_manual_mode_and_requires_confirmed_persistence():
-    sheet = (REPO / "deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md").read_text()
-    assert '"/api/trade-desk/execution-mode", {"mode": "manual"}' in sheet
-    assert "confirmed" in sheet and "persistence" in sheet
-    for forbidden in ("/kill-switch/engage", "/kill-switch/trigger", 'POST", "/api/trade-desk/kill-switch"'):
-        assert forbidden not in sheet
-    # the only kill-switch endpoint it may call is the read-only status check
-    assert 'call("GET",  "/api/trade-desk/kill-switch")' in sheet
+# ── 6. The procedure itself ──────────────────────────────────────────────────
+# The operator sheet's scripts are extracted from the document and RUN against stub commands, so the
+# ordering, the hard stops and the fail-closed behaviour are exercised, not just described.
 
-
-# ── 6. The procedure itself: no conflicting legacy phase, safe ordering, fail-closed scripts ──
+import os
+import subprocess
+import textwrap
 
 SHEET = REPO / "deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md"
 LEGACY = REPO / "docs/MIGRATE_HETZNER_TO_CONTABO.md"
+_SCRIPT = re.compile(r"```bash\n# FILE: (?P<name>[\w.-]+)\n(?P<body>.*?)```", re.S)
+
+
+def _scripts() -> dict[str, str]:
+    found = {m["name"]: m["body"] for m in _SCRIPT.finditer(SHEET.read_text())}
+    assert len(found) >= 15, f"expected the sheet's scripts, found {sorted(found)}"
+    return found
 
 
 def _fences(text: str) -> list[str]:
@@ -257,86 +260,372 @@ def _fences(text: str) -> list[str]:
 def test_the_legacy_runbook_is_marked_non_authoritative_and_holds_no_conflicting_commands():
     text = LEGACY.read_text()
     head = text[:1800]
-    assert "STATUS OF THIS DOCUMENT" in head and "not authoritative" in head
-    assert "operator sheet wins" in head
+    assert "STATUS OF THIS DOCUMENT" in head and "not authoritative" in head and "operator sheet wins" in head
     commands = "\n".join(_fences(text))
-    # the watchdog must never be installed, and the Hetzner-style starts must not be runnable commands
     assert not re.search(r"^\s*bash\s+\S*install_ibkr_watchdog\.sh", commands, re.M)
     assert not re.search(r"^\s*bash\s+\S*deploy/hetzner/up\.sh", commands, re.M)
 
 
 def test_every_rollback_section_stops_and_verifies_contabo_before_starting_hetzner():
-    text = LEGACY.read_text()
-    sections = re.findall(r"(?ms)^## Rollback\n(.*?)(?=^## |\Z)", text)
-    assert len(sections) == 2, "expected the generic and the amended-handover rollback sections"
+    sections = re.findall(r"(?ms)^## Rollback\n(.*?)(?=^## |\Z)", LEGACY.read_text())
+    assert len(sections) == 2
     for body in sections:
         stop = re.search(r"stop[^\n]{0,60}Contabo|Contabo[^\n]{0,40}stop", body, re.I)
         start = re.search(r"(start|restart)[^\n]{0,60}Hetzner|Hetzner[^\n]{0,60}(start|restart)", body, re.I)
         assert stop and start and stop.start() < start.start(), body[:300]
 
 
-def test_the_operator_sheet_calls_manual_mode_a_soft_freeze_and_makes_r1_a_precondition():
+def test_the_sheet_states_its_rules_and_decisions():
     sheet = SHEET.read_text()
     assert "soft freeze, not a quiescence barrier" in sheet
-    assert "R1" in sheet and "before any Contabo backend is given" in sheet
-    assert "hard stop" in sheet and "do not try to cancel" in sheet
+    assert "before any Contabo backend is given" in sheet and "R1" in sheet
+    assert "hard stop" in sheet.lower() and "do not try to cancel" in sheet
+    assert "Decisions that must be explicit" in sheet and "Server trust" in sheet and "Credentials on the Contabo host" in sheet
+    assert "Preflight" in sheet and "attests" in sheet           # the owner attests no one else calls the API
 
 
-def test_the_operator_sheet_blocks_order_actions_and_checks_quiescence_before_the_backend_stops():
+def test_all_four_snapshots_are_mandatory_and_the_baseline_is_fresh():
     sheet = SHEET.read_text()
-    order = [sheet.index(x) for x in ("A3. Soft freeze", "stop frontend", "position_claims", "stop backend", "Owner takes **S1**")]
-    assert order == sorted(order), order
+    table = sheet[sheet.index("## The four broker-side snapshots"):sheet.index("## Preflight")]
+    for name in ("S0", "S1", "S2", "S3"):
+        assert f"**{name}**" in table, name
+    assert "optional" not in table.lower() and "all mandatory" in table
+    assert "immediately before A3" in table and "stale" in table
+    for column in ("symbol", "action", "order_type", "quantity", "stop_price", "status"):
+        assert column in table
+    assert "no ids and no account" in table.lower()
+    assert "Optionally take S2" not in sheet
 
 
-def test_the_operator_sheet_removes_every_restart_path_before_stopping_the_gateway():
-    sheet = SHEET.read_text()
-    a5 = sheet[sheet.index("**A5."):sheet.index("**A6.")]
-    restart_no = a5.index("docker update --restart=no ibkr-gateway")
-    cron = a5.index("#CUTOVER#")
-    watchdog_check = a5.index("pgrep -af ibkr_watchdog")
-    stop = a5.index("docker stop ibkr-gateway")
-    assert restart_no < cron < watchdog_check < stop
-    assert "prior-restart-policy.txt" in sheet          # the prior policy is captured before it is changed
+def test_scripts_start_fail_closed_and_never_mask_failures():
+    for name, body in _scripts().items():
+        assert body.lstrip().startswith("set -euo pipefail"), name
+        assert not re.search(r"\|\|\s*echo", body), f"{name}: `|| echo` masks a failure"
+        assert not re.search(r"\|\s*grep\s+-\w*q", body), f"{name}: `| grep -q` can SIGPIPE under pipefail; use a here-string"
+        assert not re.search(r"^\s*(source|\.)\s+\S", body, re.M), f"{name}: sources a file"
+        assert "stamp.env" not in body, name
+    for rest in re.findall(r"```bash\n(?!# FILE:)(.*?)```", SHEET.read_text(), re.S):
+        assert "| tee" not in rest                         # nothing unscripted pipes into tee
+
+
+def test_every_block_is_syntactically_valid_bash():
+    for block in _fences(SHEET.read_text()):
+        result = subprocess.run(["bash", "-n"], input=block, text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+
+
+def test_the_sheet_never_prints_or_saves_raw_broker_records():
+    scripts = _scripts()
+    assert "a2-open-orders.json" not in SHEET.read_text()
+    snap = scripts["a2-snapshot.sh"]
+    assert "print(d)" not in snap and "print(d.get(\"orders" not in snap
+    assert '"order_id"' not in snap and '"account"' not in snap and "perm_id" not in snap     # no identifiers in the projection
+    assert "not printed" in snap
+    assert "(d)" not in scripts["d3-start-app.sh"] and ", d)" not in scripts["d3-start-app.sh"]
+
+
+def test_the_freeze_script_uses_manual_mode_and_requires_confirmed_persistence():
+    freeze = _scripts()["a3-freeze.sh"]
+    assert '"/api/trade-desk/execution-mode", {"mode": "manual"}' in freeze
+    assert 'r.get("persistence") == "confirmed"' in freeze
+    for forbidden in ("/kill-switch/engage", "/kill-switch/trigger", 'call("POST", "/api/trade-desk/kill-switch"'):
+        assert forbidden not in SHEET.read_text()
+
+
+def test_the_r1_specification_covers_the_review_points():
+    spec = (REPO / "deploy/contabo/R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md").read_text()
+    for marker in ("P0", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "recording fake", "every caller", "not implemented"):
+        assert marker in spec.lower() or marker in spec, marker
+    for marker in ("Missing,\n   empty or malformed means off", "Hetzner must carry an explicit, separately reviewed setting",
+                   "not** a global unconditional\n     enable", "no Hetzner\n     deployment is authorised",
+                   "sees it from inside the container", "fails startup", "per-tenant", "alternate constructor", "HTTP **transport**",
+                   "raw client"):
+        assert marker in spec, marker
+
+
+# -- running the extracted scripts against stubs ------------------------------------------------
+
+def _bin(tmp_path, **stubs):
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    for name, body in stubs.items():
+        path = bindir / name
+        path.write_text("#!/usr/bin/env bash\n" + textwrap.dedent(body))
+        path.chmod(0o755)
+    return bindir
+
+
+def _run(tmp_path, name, *args, env=None, bindir=None):
+    script = tmp_path / name
+    script.write_text(_scripts()[name])
+    full = {**os.environ, "CUTOVER_WORK": str(tmp_path / "work"), "STUB_DIR": str(tmp_path), **(env or {})}
+    if bindir:
+        full["PATH"] = f"{bindir}:{full['PATH']}"
+    (tmp_path / "work").mkdir(exist_ok=True)
+    return subprocess.run(["bash", str(script), *args], env=full, capture_output=True, text=True, timeout=60, cwd=tmp_path)
+
+
+def _calls(tmp_path):
+    log = tmp_path / "calls.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def _a5_stubs(tmp_path, cron_writable=True):
+    return _bin(
+        tmp_path,
+        docker="""
+            echo "docker $*" >> "$STUB_DIR/calls.log"
+            state="$STUB_DIR/state"; [ -f "$state" ] || printf 'running=true restart=unless-stopped' > "$state"
+            case "$*" in
+              "update --restart=no ibkr-gateway") sed -i 's/restart=[a-z-]*/restart=no/' "$state" ;;
+              "stop ibkr-gateway") sed -i 's/running=[a-z]*/running=false/' "$state" ;;
+              *State.Running*) cat "$state" ;;
+              *RestartPolicy.Name*) sed 's/.*restart=//' "$state" ;;
+            esac
+        """,
+        crontab=("""
+            f="$STUB_DIR/cron"
+            if [ "$1" = "-l" ]; then cat "$f"; else cat > "$f.new" && mv "$f.new" "$f"; fi   # like real crontab: read all input first
+        """ if cron_writable else """
+            f="$STUB_DIR/cron"
+            if [ "$1" = "-l" ]; then cat "$f"; else cat > /dev/null; fi
+        """),
+        pgrep='exit "${PGREP_RC:-1}"',
+        systemctl="exit 0",
+    )
+
+
+def _a5_ready(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    (work / "prior-restart-policy.txt").write_text("unless-stopped\n")
+    (work / "crontab.before").write_text("*/5 * * * * /opt/olbostrade/deploy/hetzner/ibkr_watchdog.sh >> /var/log/w 2>&1\n")
+    (tmp_path / "cron").write_text((work / "crontab.before").read_text())
+
+
+def test_a5_removes_every_restart_path_in_order_before_stopping_the_gateway(tmp_path):
+    _a5_ready(tmp_path)
+    result = _run(tmp_path, "a5-stop-gateway.sh", bindir=_a5_stubs(tmp_path))
+    assert result.returncode == 0, result.stderr
+    calls = _calls(tmp_path)
+    update = next(i for i, c in enumerate(calls) if c == "docker update --restart=no ibkr-gateway")
+    stop = next(i for i, c in enumerate(calls) if c == "docker stop ibkr-gateway")
+    assert update < stop
+    assert (tmp_path / "cron").read_text().startswith("#CUTOVER# ")
+
+
+def test_a5_refuses_to_stop_while_a_watchdog_run_is_in_flight(tmp_path):
+    _a5_ready(tmp_path)
+    result = _run(tmp_path, "a5-stop-gateway.sh", env={"PGREP_RC": "0"}, bindir=_a5_stubs(tmp_path))
+    assert result.returncode != 0 and "watchdog run is in progress" in result.stderr
+    assert "docker stop ibkr-gateway" not in _calls(tmp_path)
+
+
+def test_a5_refuses_to_stop_if_the_watchdog_cron_could_not_be_disabled(tmp_path):
+    _a5_ready(tmp_path)
+    result = _run(tmp_path, "a5-stop-gateway.sh", bindir=_a5_stubs(tmp_path, cron_writable=False))
+    assert result.returncode != 0 and "watchdog cron still active" in result.stderr
+    assert "docker stop ibkr-gateway" not in _calls(tmp_path)
+
+
+def _manifest(tmp_path, stamp="20261219T220000Z"):
+    incoming = tmp_path / "incoming"
+    incoming.mkdir(exist_ok=True)
+    (incoming / f"olbostrade-cutover-{stamp}.dump").write_bytes(b"PGDMP" + b"x" * 500)
+    (incoming / f"TOC-{stamp}.txt").write_text("toc\n" * 150)
+    (incoming / f"ROWCOUNTS-{stamp}.txt").write_text("users|3\n")
+    (incoming / f"ALEMBIC-{stamp}.txt").write_text("0049\n")
+    names = [f"olbostrade-cutover-{stamp}.dump", f"TOC-{stamp}.txt", f"ROWCOUNTS-{stamp}.txt", f"ALEMBIC-{stamp}.txt"]
+    out = subprocess.run(["sha256sum", *names], cwd=incoming, capture_output=True, text=True, check=True).stdout
+    (incoming / f"MANIFEST-{stamp}.sha256").write_text(out)
+    digest = subprocess.run(["sha256sum", f"MANIFEST-{stamp}.sha256"], cwd=incoming, capture_output=True, text=True,
+                            check=True).stdout.split()[0]
+    return incoming, digest
+
+
+def _verify(tmp_path, incoming, stamp, digest):
+    return _run(tmp_path, "b-verify.sh", stamp, digest,
+                env={"INCOMING_DIR": str(incoming), "CUTOVER_DIR": str(tmp_path / "cutover")})
+
+
+def test_b_verify_accepts_exact_files_and_rejects_every_kind_of_tampering(tmp_path):
+    stamp = "20261219T220000Z"
+    incoming, digest = _manifest(tmp_path, stamp)
+    ok = _verify(tmp_path, incoming, stamp, digest)
+    assert ok.returncode == 0 and f"VERIFIED {stamp}" in ok.stdout
+    # the destination directory is private
+    assert oct((tmp_path / "cutover").stat().st_mode & 0o777) == "0o700"
+
+    assert _verify(tmp_path, incoming, stamp, "0" * 64).returncode != 0            # not the source-held checksum
+    assert _verify(tmp_path, incoming, "20261219T22", digest).returncode != 0      # malformed stamp is data, not sourced
+    assert _verify(tmp_path, incoming, stamp, "XYZ").returncode != 0
+
+    shutil_tamper = tmp_path / "t2"
+    shutil_tamper.mkdir()
+    inc2, dig2 = _manifest(shutil_tamper, stamp)
+    (inc2 / f"olbostrade-cutover-{stamp}.dump").write_bytes(b"tampered")
+    bad = _verify(shutil_tamper, inc2, stamp, dig2)
+    assert bad.returncode != 0 and "FAILED" in bad.stdout + bad.stderr
+
+    shutil_missing = tmp_path / "t3"
+    shutil_missing.mkdir()
+    inc3, dig3 = _manifest(shutil_missing, stamp)
+    (inc3 / f"ROWCOUNTS-{stamp}.txt").unlink()
+    assert _verify(shutil_missing, inc3, stamp, dig3).returncode != 0
+
+
+def test_the_restore_script_reverifies_the_manifest_before_it_touches_the_database():
+    restore = _scripts()["b-restore.sh"]
+    assert restore.index('bash b-verify.sh "$STAMP" "$EXPECTED_MANIFEST_SHA"') < restore.index("pg_restore --exit-on-error")
+    assert restore.index("test \"$(p \"select count(*) from information_schema.tables") < restore.index("pg_restore --exit-on-error")
+    for assertion in ("olbostrade_contabo_prod_pgdata", "@sha256:32d89e53", ".Internal", "PortBindings", "mode_change"):
+        assert assertion in restore, assertion
+
+
+def test_a_compare_fails_on_any_difference_or_missing_snapshot(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    for name in ("S0", "S2"):
+        (work / f"{name}-orders.txt").write_text("AAA SELL STP 10.0 10.0 95.0 None GTC PreSubmitted\n")
+        (work / f"{name}-positions.txt").write_text("AAA 10\n")
+    assert _run(tmp_path, "a-compare.sh", "S0", "S2").returncode == 0
+    (work / "S2-orders.txt").write_text("AAA SELL STP 10.0 10.0 94.0 None GTC PreSubmitted\n")   # a different trigger
+    assert _run(tmp_path, "a-compare.sh", "S0", "S2").returncode != 0
+    (work / "S2-orders.txt").write_text((work / "S0-orders.txt").read_text())
+    (work / "S2-positions.txt").write_text("AAA 9\n")
+    assert _run(tmp_path, "a-compare.sh", "S0", "S2").returncode != 0
+    (work / "S2-positions.txt").unlink()
+    assert _run(tmp_path, "a-compare.sh", "S0", "S2").returncode != 0
+    (work / "S2-positions.txt").write_text("AAA 10\n")
+    (work / "S0-positions.txt").write_text("")
+    assert _run(tmp_path, "a-compare.sh", "S0", "S2").returncode != 0          # an empty baseline is not a baseline
+
+
+def _a3b_stubs(tmp_path):
+    return _bin(
+        tmp_path,
+        docker="""
+            echo "docker $*" >> "$STUB_DIR/calls.log"
+            case "$*" in
+              compose*) ;;
+              *NetworkSettings.Ports*) ports="${PORTS_JSON:-}"; [ -n "$ports" ] || ports='{"8000/tcp":null}'; echo "$ports" ;;
+              inspect*Networks*) echo "docker_default " ;;
+              network*) echo "${MEMBERS:-olbostrade-backend olbostrade-db ibkr-gateway }" ;;
+              logs*) ;;
+            esac
+        """,
+        ss='[ -z "${LISTENERS:-}" ] || echo "$LISTENERS"',
+        crontab="echo '*/5 * * * * backup'",
+        systemctl="exit 0",
+    )
+
+
+def _a3b(tmp_path, **env):
+    (tmp_path / "work").mkdir(exist_ok=True)
+    (tmp_path / "work" / "freeze-time.txt").write_text("2026-12-19T22:00:00Z\n")
+    (tmp_path / "cron.d").mkdir(exist_ok=True)
+    return _run(tmp_path, "a3b-exclude.sh", env={"OLBOS_APP_DIR": str(tmp_path), "CRON_D": str(tmp_path / "cron.d"), **env},
+                bindir=_a3b_stubs(tmp_path))
+
+
+def test_a3b_stops_the_proxy_and_verifies_api_exclusion(tmp_path):
+    good = _a3b(tmp_path)
+    assert good.returncode == 0, good.stderr
+    assert any("stop caddy frontend" in c for c in _calls(tmp_path))
+    for label, env, needle in (
+        ("a published port", {"PORTS_JSON": '{"8000/tcp":[{"HostIp":"0.0.0.0","HostPort":"8000"}]}'}, "published ports"),
+        ("a stranger on the network", {"MEMBERS": "olbostrade-backend olbostrade-db ibkr-gateway some-agent "}, "some-agent"),
+        ("a host listener", {"LISTENERS": "LISTEN 0 4096 0.0.0.0:8000"}, "host listener"),
+    ):
+        other = tmp_path / label.replace(" ", "_")
+        other.mkdir()
+        result = _a3b(other, **env)
+        assert result.returncode != 0 and needle in result.stderr, (label, result.stderr)
+
+
+def _d2_stubs(tmp_path):
+    return _bin(
+        tmp_path,
+        docker="""
+            case "$1" in
+              logs) echo "${LOGS:-IBC: Login has completed}" ;;
+              exec) exit "${LISTENER_RC:-0}" ;;
+              top) echo "${TOP:-UID PID CMD
+1000 7 /usr/local/i4j_jres/jre/bin/java}" ;;
+              inspect) echo 4242 ;;
+            esac
+        """,
+        nsenter='[ -z "${EST:-ESTAB 0 0 172.18.0.5:51000 8.17.22.31:4001}" ] || echo "${EST-ESTAB 0 0 172.18.0.5:51000 8.17.22.31:4001}"',
+    )
+
+
+def test_d2_requires_a_fresh_login_the_java_listener_and_an_established_session(tmp_path):
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "rollback-start.txt").write_text("2026-12-19T23:00:00Z\n")
+    stubs = _d2_stubs(tmp_path)
+    ok = _run(tmp_path, "d2-assert-session.sh", bindir=stubs)
+    assert ok.returncode == 0 and "FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK" in ok.stdout
+    for label, env in (("no login line", {"LOGS": "IBC: Authenticating..."}), ("no listener", {"LISTENER_RC": "1"}),
+                       ("no java process", {"TOP": "UID PID CMD\n1000 7 sleep"}), ("no ibkr session", {"EST": ""})):
+        result = _run(tmp_path, "d2-assert-session.sh", env=env, bindir=stubs)
+        assert result.returncode != 0 and "OK" not in result.stdout, label
+
+
+def _a6_stubs(tmp_path):
+    return _bin(
+        tmp_path,
+        docker="""
+            body="$*"
+            case "$body" in
+              *pg_dump*) [ "${DUMP_RC:-0}" = 0 ] || exit "$DUMP_RC"; echo PGDMP-data ;;
+              *pg_restore*) cat >/dev/null; seq 1 "${TOC_LINES:-200}" ;;
+              *alembic_version*) echo 0049 ;;
+              *psql*) echo "users|3" ;;
+            esac
+        """,
+    )
+
+
+def test_a6_never_leaves_a_half_written_dump_and_emits_a_verifiable_manifest(tmp_path):
+    stubs = _a6_stubs(tmp_path)
+    ok = _run(tmp_path, "a6-dump.sh", bindir=stubs)
+    assert ok.returncode == 0, ok.stderr
+    stamp = re.search(r"^STAMP=(\S+)$", ok.stdout, re.M)[1]
+    manifest_sha = re.search(r"^MANIFEST_SHA256=([0-9a-f]{64})$", ok.stdout, re.M)[1]
+    work = tmp_path / "work"
+    assert subprocess.run(["sha256sum", "-c", f"MANIFEST-{stamp}.sha256"], cwd=work, capture_output=True).returncode == 0
+    assert subprocess.run(["sha256sum", f"MANIFEST-{stamp}.sha256"], cwd=work, capture_output=True, text=True).stdout.split()[0] == manifest_sha
+
+    failed = tmp_path / "failed"
+    failed.mkdir()
+    bad = _run(failed, "a6-dump.sh", env={"DUMP_RC": "1"}, bindir=_a6_stubs(failed))
+    assert bad.returncode != 0
+    assert not list((failed / "work").glob("olbostrade-cutover-*.dump"))          # only a .partial may exist
+
+    short = tmp_path / "short"
+    short.mkdir()
+    assert _run(short, "a6-dump.sh", env={"TOC_LINES": "10"}, bindir=_a6_stubs(short)).returncode != 0
 
 
 def test_rollback_keeps_automation_suppressed_until_a_fresh_login_is_asserted():
     sheet = SHEET.read_text()
     rb = sheet[sheet.index("**Rollback A"):sheet.index("**Rollback B")]
-    start = rb.index("docker start ibkr-gateway")
-    fresh = rb.index("docker logs --since")
-    restore_policy = rb.index('docker update --restart="$(cat')
-    restore_cron = rb.index("crontab /root/cutover/crontab.before")
     contabo_first = rb.index("Contabo first")
-    assert contabo_first < start < fresh < restore_policy and fresh < restore_cron
-    assert "grep -q 'Login has completed'" in rb and ":0FA2" in rb         # asserts a login and a listener
-    assert "historical" in rb or "older success" in rb                      # and forbids trusting old log lines
+    start = rb.index("FILE: d1-start-gateway.sh")
+    assertion = rb.index("FILE: d2-assert-session.sh")
+    app = rb.index("FILE: d3-start-app.sh")
+    restore = rb.index("FILE: d4-restore-automation.sh")
+    assert contabo_first < start < assertion < app < restore
+    d2 = _scripts()["d2-assert-session.sh"]
+    for needle in ("Login has completed", "--since", ":0FA2", "i4j_jres", "ss -Htn state established", "dport = :4000"):
+        assert needle in d2, needle
+    assert "docker update" not in _scripts()["d1-start-gateway.sh"] and "crontab" not in _scripts()["d1-start-gateway.sh"]
 
 
-def test_the_scripts_fail_closed_and_move_exact_evidence_files():
+def test_the_quiescence_steps_come_in_the_safe_order():
     sheet = SHEET.read_text()
-    assert sheet.count("set -euo pipefail") >= 3
-    assert '"$DUMP.partial"' in sheet and 'mv "$DUMP.partial" "$DUMP"' in sheet   # no half-written dump keeps its name
-    assert "MANIFEST.sha256" in sheet and "sha256sum -c" in sheet
-    assert "olbostrade-cutover-*" not in sheet and "*.dump" not in sheet            # exact names, no wildcard
-    for transferred in ("rowcounts-source.txt", "alembic-source.txt", "stamp.env", "dbsize-source.txt"):
-        assert transferred in sheet.split("**A7.")[1]
-    restore = sheet[sheet.index("## Part B"):sheet.index("## Part C")]
-    for assertion in ("olbostrade_contabo_prod_pgdata", "@sha256:32d89e53", ".Internal", "PortBindings", "= 0 "):
-        assert assertion in restore, assertion
-    assert "umask 077" in sheet and "install -d -m 700" in sheet                  # restricted evidence directory
-
-
-def test_the_operator_sheet_never_prints_or_saves_raw_broker_records():
-    sheet = SHEET.read_text()
-    assert "a2-open-orders.json" not in sheet
-    a2 = sheet[sheet.index("**A2."):sheet.index("**A3.")]
-    assert "print(d)" not in a2 and 'd.get("orders")' not in a2 and 'print(d.get("orders' not in a2
-    assert 'for k in ("available"' in a2                                        # a whitelisted projection only
-    assert "never printed or saved" in a2
-
-
-def test_the_r1_specification_lists_the_acceptance_tests_and_a_default_off_setting():
-    spec = (REPO / "deploy/contabo/R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md").read_text()
-    for marker in ("P0", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "default **off**", "recording fake", "every caller"):
-        assert marker in spec, marker
-    assert "not implemented" in spec.lower()
+    order = [sheet.index(x) for x in ("FILE: a3-freeze.sh", "FILE: a3b-exclude.sh", "FILE: a3b-quiesce.sh",
+                                      "FILE: a4-stop-backend.sh", "FILE: a5-stop-gateway.sh", "FILE: a6-dump.sh")]
+    assert order == sorted(order)
+    exclude = _scripts()["a3b-exclude.sh"]
+    assert "stop caddy frontend" in exclude and "NetworkSettings.Ports" in exclude and "docker network inspect" in exclude
