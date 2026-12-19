@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from app.broker.broker_interface import BrokerInterface, SpreadLeg, SpreadOrder
+from app.broker.write_guard import KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE, writes_enabled
 from app.core.database import AsyncSessionLocal
 from app.models.risk_state import GuardrailEvent
 from app.utils.logger import get_logger
@@ -111,6 +112,8 @@ class KillSwitch:
                     "errors": [],
                     "unresolved_orders": {},
                     "reconciliation": {"performed": False, "flat": None},
+                    "broker_writes_enabled": writes_enabled(),
+                    "cancel_and_flatten": "attempted" if writes_enabled() else KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE,
                 }
                 if self._broker is not None:
                     await self._reconcile(recheck)
@@ -154,7 +157,17 @@ class KillSwitch:
             "reconciliation": {"performed": False, "flat": None},
             "db_persisted": False,
             "errors": [],
+            # R1: whether broker mutations were even possible. When writes are disabled the entry halt is still set and
+            # persisted, but cancel and flatten are NOT attempted and this says so in so many words.
+            "broker_writes_enabled": True,
+            "cancel_and_flatten": "attempted",
         }
+        writes_off = not writes_enabled()
+        if writes_off:
+            results["broker_writes_enabled"] = False
+            results["cancel_and_flatten"] = KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE
+            logger.critical("Kill switch: broker writes are DISABLED — the entry halt is set, but orders are NOT cancelled and "
+                            "positions are NOT flattened (no broker mutation will be sent)")
 
         # ── Step 1: Pause scheduler immediately ───────────────────────────
         try:
@@ -175,7 +188,7 @@ class KillSwitch:
         # tell "cancelled nothing because there was nothing" from "never
         # tried", and working orders stayed live at the broker while the
         # positions underneath them were flattened.
-        if self._broker is not None:
+        if self._broker is not None and not writes_off:
             try:
                 sweep = await self._broker.cancel_all_open_orders()
                 results["orders_cancelled"] = sweep.cancelled
@@ -261,6 +274,8 @@ class KillSwitch:
             except Exception as exc:
                 results["errors"].append(f"get_positions: {exc}")
                 logger.error("Kill switch: failed to fetch positions for flattening: %s", exc)
+        elif writes_off:
+            pass                                    # reported via results["cancel_and_flatten"]; nothing was sent
         else:
             results["errors"].append("broker_not_configured")
             logger.error("Kill switch: broker not configured — positions NOT flattened")

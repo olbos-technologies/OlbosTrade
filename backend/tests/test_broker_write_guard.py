@@ -109,7 +109,7 @@ def test_a_refusal_is_typed_loud_and_counted(monkeypatch, caplog):
             wg.ib_cancel_order(RecordingIB(), object())
     assert wg.refused_count() == 1
     assert any("BROKER WRITE REFUSED" in r.getMessage() for r in caplog.records)
-    assert wg.status() == {"broker_writes_enabled": False, "broker_writes_refused": 1}
+    assert wg.status() == {"broker_writes_enabled": False, "broker_writes_refused": 1, "scheduled_jobs_skipped": 0}
 
 
 # ── T1: every IB write path, recording fake ────────────────────────────────
@@ -673,7 +673,7 @@ def test_no_other_compose_file_enables_broker_writes():
 def test_health_detail_reports_the_state_without_environment_values():
     text = (APP / "main.py").read_text()
     assert '"broker_writes"' in text and "write_guard" in text
-    assert wg.status().keys() == {"broker_writes_enabled", "broker_writes_refused"}
+    assert wg.status().keys() == {"broker_writes_enabled", "broker_writes_refused", "scheduled_jobs_skipped"}
 
 
 def test_startup_runs_the_guard_check_before_the_broker_connects():

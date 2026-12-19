@@ -322,6 +322,18 @@ async def get_kill_switch_status():
     return kill_switch_service.status
 
 
+def _entry_halt_only(result: dict) -> dict:
+    """R1: broker writes are disabled, so the entry halt is set and persisted but cancel and flatten are unavailable. Say
+    so explicitly; never the 'All orders cancelled and positions flattened' success message."""
+    return {
+        "status": "engaged_entry_halt_only",
+        "message": ("Kill switch engaged: new entries are halted. Broker cancellation and position flattening are UNAVAILABLE on "
+                    "this deployment because broker writes are disabled; no order was cancelled and no position was flattened."),
+        "cancel_and_flatten": result.get("cancel_and_flatten"),
+        "result": result,
+    }
+
+
 @router.post("/kill-switch/trigger", dependencies=[Depends(require_api_key_configured), Depends(rate_limit)])
 async def trigger_kill_switch(
     reason: str = "manual",
@@ -339,6 +351,9 @@ async def trigger_kill_switch(
         }
 
     result = await kill_switch_service.engage(reason=reason)
+
+    if not result.get("broker_writes_enabled", True) and not result.get("errors"):
+        return _entry_halt_only(result)
 
     if result.get("errors"):
         # Kill switch ran but had partial errors — still engaged, log for review
@@ -373,6 +388,8 @@ async def engage_kill_switch_ui(reason: str = "manual_ui"):
         return {"status": "already_engaged", "detail": kill_switch_service.status}
 
     result = await kill_switch_service.engage(reason=reason)
+    if not result.get("broker_writes_enabled", True) and not result.get("errors"):
+        return _entry_halt_only(result)
     if result.get("errors"):
         raise HTTPException(
             status_code=207,

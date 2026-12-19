@@ -64,9 +64,39 @@ def require_writes(operation: str) -> None:
     raise BrokerWritesDisabledError(f"{operation} refused: broker writes are disabled on this deployment ({ENV_FLAG} is not on)")
 
 
+KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE = "cancel_and_flatten_unavailable_writes_disabled"
+_skipped_jobs = 0
+_last_skip_log: dict[str, float] = {}
+
+
+def skip_if_writes_off(job: str) -> bool:
+    """For a scheduled job whose only effect is a broker write: True (and a rate-limited WARNING, plus a counter) when writes
+    are off, so the job does nothing. Distinct from ``require_writes``: a skipped scheduler tick is expected, not an error."""
+    global _skipped_jobs
+    if writes_enabled():
+        return False
+    import time
+    with _lock:
+        _skipped_jobs += 1
+        now = time.monotonic()
+        due = now - _last_skip_log.get(job, -1e9) > 900
+        if due:
+            _last_skip_log[job] = now
+    if due:
+        logger.warning("scheduled job %s skipped: broker writes are disabled (%s is not on); it will not touch the broker", job, ENV_FLAG)
+    return True
+
+
+def reset_skipped_for_tests() -> None:
+    global _skipped_jobs
+    with _lock:
+        _skipped_jobs = 0
+        _last_skip_log.clear()
+
+
 def status() -> dict[str, Any]:
     """Safe to expose on a health detail: no values from the environment other than the boolean."""
-    return {"broker_writes_enabled": writes_enabled(), "broker_writes_refused": _refused}
+    return {"broker_writes_enabled": writes_enabled(), "broker_writes_refused": _refused, "scheduled_jobs_skipped": _skipped_jobs}
 
 
 # ── IB (ib_insync) writes ──────────────────────────────────────────────────

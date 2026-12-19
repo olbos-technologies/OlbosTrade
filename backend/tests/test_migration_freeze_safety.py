@@ -172,18 +172,22 @@ def test_the_kill_switch_is_never_engaged_automatically():
 
 # ── 4. What can still cancel orders in Manual mode (documented, pinned) ──────
 
-def test_the_orphan_sweep_is_the_only_scheduled_canceller_and_is_not_mode_gated():
+def test_the_orphan_sweep_is_the_only_scheduled_canceller_and_is_gated_only_by_the_broker_write_setting():
     assert _callers("sweep_orphaned_orders") == {"main.py": ["_sweep_orphaned_orders"]}
     wrapper = next(n for n in ast.walk(_tree("main.py"))
                    if isinstance(n, ast.AsyncFunctionDef) and n.name == "_sweep_orphaned_orders")
     text = ast.unparse(wrapper)
-    # Recorded as a fact, not endorsed: nothing here consults the execution mode, the kill
-    # switch or EXECUTION_ENABLED. Contabo must gate it before the backend meets a broker.
+    # R1 closed the gap for deployments that cannot write: the job is skipped when BROKER_WRITES_ENABLED is off
+    # (test_broker_write_gating.py proves it at runtime). On a deployment that CAN write it is still not mode-gated,
+    # which is Hetzner's existing behaviour and is deliberately unchanged.
+    assert "skip_if_writes_off" in text
     assert "execution_mode" not in text and "is_engaged" not in text and "execution_enabled" not in text
     assert "dry_run=False" in text
 
 
-def test_the_read_only_broker_blocks_placing_but_not_cancelling():
+def test_the_read_only_broker_wrapper_still_blocks_only_placing_cancels_are_guarded_below_it():
+    # The wrapper is unchanged (EXECUTION_ENABLED=false semantics are not touched). Cancels, modifications and
+    # flattening are refused by the R1 choke point beneath it, which no wrapper can be bypassed to avoid.
     tree = _tree("broker/read_only_broker.py")
     blocked = next(ast.literal_eval(n.value) for n in ast.walk(tree)
                    if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "_BLOCKED_METHODS" for t in n.targets))
