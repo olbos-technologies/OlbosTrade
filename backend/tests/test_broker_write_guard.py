@@ -36,6 +36,15 @@ def _guard_state(monkeypatch):
     wg.reset_refused_count_for_tests()
 
 
+def _clean_env(**extra):
+    """Child processes must not inherit pytest-cov's subprocess hooks: they write a statement-only .coverage.* file that the
+    parent's branch-coverage combine then rejects (DataError), failing the whole run after the tests passed."""
+    import os
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COV_CORE", "COVERAGE"))}
+    env.update(extra)
+    return env
+
+
 def _off(monkeypatch, value=None):
     if value is None:
         monkeypatch.delenv(wg.ENV_FLAG, raising=False)
@@ -336,7 +345,7 @@ def test_the_wire_guard_is_installed_by_importing_the_guard_module_alone():
             "ib.client._apiReady, ib.client._reqIdSeq, ib.client._startTime = True, 1, 0\n"
             "try:\n    ib.client.reqGlobalCancel()\n    print('NOT-REFUSED', Wire.sent)\n"
             "except Exception as e:\n    print(type(e).__name__, Wire.sent)\n")
-    out = subprocess.run([sys.executable, "-c", code], cwd=REPO / "backend", capture_output=True, text=True, timeout=120)
+    out = subprocess.run([sys.executable, "-c", code], cwd=REPO / "backend", capture_output=True, text=True, timeout=120, env=_clean_env())
     assert out.stdout.strip().endswith("BrokerWritesDisabledError []"), (out.stdout, out.stderr[-500:])
 
 
@@ -591,7 +600,7 @@ def test_the_default_with_the_environment_unset_is_off_and_refuses_in_a_clean_pr
             "    try:\n        asyncio.run(coro)\n        bad.append('not refused')\n"
             "    except wg.BrokerWritesDisabledError:\n        pass\n"
             "print('OK' if not bad else bad)\n")
-    out = subprocess.run([sys.executable, "-c", code], cwd=REPO / "backend", capture_output=True, text=True, timeout=180)
+    out = subprocess.run([sys.executable, "-c", code], cwd=REPO / "backend", capture_output=True, text=True, timeout=180, env=_clean_env())
     assert out.stdout.strip().endswith("OK"), (out.stdout[-300:], out.stderr[-800:])
 
 
@@ -763,7 +772,7 @@ def test_a_real_read_only_bind_mount_shows_present_absent_and_failure(tmp_path):
         f"{sys.executable} -c \"$PROBE\" {target} true\n"                    # marker visible, writes on  -> REFUSED
         f"{sys.executable} -c \"$PROBE\" {tmp_path}/does-not-exist false\n"  # failed mount               -> REFUSED
     )
-    env = dict(os.environ, PROBE=probe)
+    env = _clean_env(PROBE=probe)
     res = subprocess.run(prefix + ["unshare", "--mount", "--propagation", "private", "env", f"PROBE={probe}", "sh", "-c", script],
                          capture_output=True, text=True, timeout=240, env=env)
     lines = [ln for ln in res.stdout.splitlines() if ln in ("STARTED", "REFUSED", "READONLY", "WRITABLE")]
