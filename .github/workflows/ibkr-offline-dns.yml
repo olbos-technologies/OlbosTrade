@@ -1,0 +1,25 @@
+name: OPS-4 item 2 offline vendor DNS observation
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: "D1-OFFLINE-ONCE (one approved offline capture; never rerun automatically)"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.approval == 'D1-OFFLINE-ONCE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch immutable vendor image before starting offline lab
+        run: docker pull --platform linux/amd64 ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
+      - name: Run one bounded isolated capture
+        env:
+          OPS4_DNS_CAPTURE_APPROVAL: D1-OFFLINE-ONCE
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ATTEMPT,OPS4_DNS_CAPTURE_APPROVAL python3 deploy/contabo/ibkr_vendor_dns_lab.py
