@@ -575,7 +575,7 @@ def _d2_stubs(tmp_path):
         nsenter="""
             case "$*" in
               *"sport = :4002"*) echo "${LISTEN-LISTEN 0 50 *:4002 *:* users:((\"java\",pid=77,fd=1))}" ;;
-              *established*) echo "${EST-0 0 172.18.0.5:51000 8.17.22.31:4001 users:((\"java\",pid=77,fd=9))}" ;;
+              *established*) echo "${EST-0 0 [::ffff:172.18.0.5]:51000 [::ffff:8.17.22.31]:4001 users:((\"java\",pid=77,fd=9))}" ;;
             esac
         """,
     )
@@ -590,8 +590,8 @@ def test_d2_requires_a_fresh_login_a_java_owned_listener_and_a_verified_broker_e
     ok = _run(tmp_path, "d2-assert-session.sh", bindir=stubs)
     assert ok.returncode == 0 and "FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK" in ok.stdout, ok.stderr
     owned_by_other = 'LISTEN 0 50 *:4002 *:* users:(("socat",pid=5,fd=3))'
-    stranger_ip = '0 0 172.18.0.5:51000 203.0.113.9:4001 users:(("java",pid=77,fd=9))'
-    not_java = '0 0 172.18.0.5:51000 8.17.22.31:4001 users:(("socat",pid=5,fd=9))'
+    stranger_ip = '0 0 [::ffff:172.18.0.5]:51000 [::ffff:203.0.113.9]:4001 users:(("java",pid=77,fd=9))'
+    not_java = '0 0 [::ffff:172.18.0.5]:51000 [::ffff:8.17.22.31]:4001 users:(("socat",pid=5,fd=9))'
     for label, env in (("no fresh login line", {"LOGS": "IBC: Authenticating..."}),
                        ("port 4002 not owned by java", {"LISTEN": owned_by_other}),
                        ("no listener at all", {"LISTEN": ""}),
@@ -600,6 +600,13 @@ def test_d2_requires_a_fresh_login_a_java_owned_listener_and_a_verified_broker_e
                        ("no established session", {"EST": ""})):
         result = _run(tmp_path, "d2-assert-session.sh", env=env, bindir=stubs)
         assert result.returncode != 0 and "SESSION OK" not in result.stdout, label
+    plain = '0 0 172.18.0.5:51000 8.17.22.31:4001 users:(("java",pid=77,fd=9))'           # a plain IPv4 peer parses too
+    assert _run(tmp_path, "d2-assert-session.sh", env={"EST": plain}, bindir=stubs).returncode == 0
+    (work / "expected-broker-ips.txt").write_text("8x17x22x31\n")                       # regex look-alike must not match
+    look_alike = _run(tmp_path, "d2-assert-session.sh", bindir=stubs)
+    assert look_alike.returncode != 0 and "SESSION OK" not in look_alike.stdout
+    (work / "expected-broker-ips.txt").write_text("\n8.17.22.31\n")                    # a blank line in the list is harmless
+    assert _run(tmp_path, "d2-assert-session.sh", bindir=stubs).returncode == 0
     (work / "expected-broker-ips.txt").unlink()                                    # no owner-verified list: fail closed
     assert _run(tmp_path, "d2-assert-session.sh", bindir=stubs).returncode != 0
 
@@ -738,4 +745,15 @@ def test_the_sheet_records_the_mandatory_preflight_corrections_as_blocking():
     for marker in ("broker position's direction", "option expiry", "opposite", "owner-assisted", "actual stack", "does not displace",
                    "redesign", "R1 behaviour under disabled writes", "expected-broker-ips.txt", "No R1 implementation has been reviewed"):
         assert marker in block or marker.replace("broker position's", "broker position’s") in block, marker
-    assert "Mandatory preflight corrections 1 to 6" in sheet
+    assert "Mandatory preflight corrections 1 to 7" in sheet
+
+
+def test_the_rollback_list_matches_by_fixed_string_and_is_not_the_contabo_allowlist():
+    d2 = _scripts()["d2-assert-session.sh"]
+    assert "grep -Fxq" in d2 and "grep -qx" not in d2                      # fixed-string exact matching, never a regex
+    assert '#[}' in d2 or "ip#[" in d2 and "::ffff:" in d2                  # IPv4-mapped peers are normalised first
+    block = SHEET.read_text()[SHEET.read_text().index("## Mandatory preflight corrections"):SHEET.read_text().index("## Preflight (the day before")]
+    for marker in ("different list", "from the Contabo egress allowlist", "never widens Contabo's egress", "fixed-string",
+                   "existing Hetzner gateway session", "Validate the `ss` column and process format", "[::ffff:8.17.22.31]:4001"):
+        assert marker in block or marker.replace("`", "") in block, marker
+    assert "Mandatory preflight corrections 1 to 7" in SHEET.read_text()

@@ -1,0 +1,3 @@
+## Unreleased — cutover sheet: exact endpoint matching and the two address lists
+
+- The rollback assertion matches the owner-verified broker addresses by exact fixed string (`grep -Fx`), after normalising the `[::ffff:a.b.c.d]` form `ss` prints for IPv4 peers (observed on the live gateway). Record that `expected-broker-ips.txt` is the Hetzner rollback verification list and is separate from the Contabo egress allowlist: it must cover the existing Hetzner session and the intended destination, and never widens Contabo egress. Add the real-stack `ss` format check as blocking preflight item 7. Docs and tests only; no deployment, broker, execution or DNS change.
