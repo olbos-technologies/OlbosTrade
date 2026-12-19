@@ -236,8 +236,10 @@ def test_the_docs_scan_actually_read_something():
 # The operator sheet's scripts are extracted from the document and RUN against stub commands, so the
 # ordering, the hard stops and the fail-closed behaviour are exercised, not just described.
 
+import json
 import os
 import subprocess
+import sys
 import textwrap
 
 SHEET = REPO / "deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md"
@@ -421,6 +423,13 @@ def test_a5_refuses_to_stop_while_a_watchdog_run_is_in_flight(tmp_path):
     assert "docker stop ibkr-gateway" not in _calls(tmp_path)
 
 
+def test_a5_fails_closed_when_pgrep_itself_errors(tmp_path):
+    _a5_ready(tmp_path)
+    result = _run(tmp_path, "a5-stop-gateway.sh", env={"PGREP_RC": "2"}, bindir=_a5_stubs(tmp_path))
+    assert result.returncode != 0 and "pgrep failed" in result.stderr
+    assert "docker stop ibkr-gateway" not in _calls(tmp_path)
+
+
 def test_a5_refuses_to_stop_if_the_watchdog_cron_could_not_be_disabled(tmp_path):
     _a5_ready(tmp_path)
     result = _run(tmp_path, "a5-stop-gateway.sh", bindir=_a5_stubs(tmp_path, cron_writable=False))
@@ -528,6 +537,17 @@ def _a3b(tmp_path, **env):
                 bindir=_a3b_stubs(tmp_path))
 
 
+def test_a3b_does_not_mask_a_docker_logs_failure(tmp_path):
+    stubs = _a3b_stubs(tmp_path)
+    broken = stubs / "docker"
+    broken.write_text(broken.read_text().replace("logs*) ;;", "logs*) exit 3 ;;"))
+    (tmp_path / "work").mkdir(exist_ok=True)
+    (tmp_path / "work" / "freeze-time.txt").write_text("2026-12-19T22:00:00Z\n")
+    (tmp_path / "cron.d").mkdir(exist_ok=True)
+    result = _run(tmp_path, "a3b-exclude.sh", env={"OLBOS_APP_DIR": str(tmp_path), "CRON_D": str(tmp_path / "cron.d")}, bindir=stubs)
+    assert result.returncode != 0
+
+
 def test_a3b_stops_the_proxy_and_verifies_api_exclusion(tmp_path):
     good = _a3b(tmp_path)
     assert good.returncode == 0, good.stderr
@@ -549,26 +569,39 @@ def _d2_stubs(tmp_path):
         docker="""
             case "$1" in
               logs) echo "${LOGS:-IBC: Login has completed}" ;;
-              exec) exit "${LISTENER_RC:-0}" ;;
-              top) echo "${TOP:-UID PID CMD
-1000 7 /usr/local/i4j_jres/jre/bin/java}" ;;
               inspect) echo 4242 ;;
             esac
         """,
-        nsenter='[ -z "${EST:-ESTAB 0 0 172.18.0.5:51000 8.17.22.31:4001}" ] || echo "${EST-ESTAB 0 0 172.18.0.5:51000 8.17.22.31:4001}"',
+        nsenter="""
+            case "$*" in
+              *"sport = :4002"*) echo "${LISTEN-LISTEN 0 50 *:4002 *:* users:((\"java\",pid=77,fd=1))}" ;;
+              *established*) echo "${EST-0 0 172.18.0.5:51000 8.17.22.31:4001 users:((\"java\",pid=77,fd=9))}" ;;
+            esac
+        """,
     )
 
 
-def test_d2_requires_a_fresh_login_the_java_listener_and_an_established_session(tmp_path):
-    (tmp_path / "work").mkdir()
-    (tmp_path / "work" / "rollback-start.txt").write_text("2026-12-19T23:00:00Z\n")
+def test_d2_requires_a_fresh_login_a_java_owned_listener_and_a_verified_broker_endpoint(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "rollback-start.txt").write_text("2026-12-19T23:00:00Z\n")
+    (work / "expected-broker-ips.txt").write_text("8.17.22.31\n")
     stubs = _d2_stubs(tmp_path)
     ok = _run(tmp_path, "d2-assert-session.sh", bindir=stubs)
-    assert ok.returncode == 0 and "FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK" in ok.stdout
-    for label, env in (("no login line", {"LOGS": "IBC: Authenticating..."}), ("no listener", {"LISTENER_RC": "1"}),
-                       ("no java process", {"TOP": "UID PID CMD\n1000 7 sleep"}), ("no ibkr session", {"EST": ""})):
+    assert ok.returncode == 0 and "FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK" in ok.stdout, ok.stderr
+    owned_by_other = 'LISTEN 0 50 *:4002 *:* users:(("socat",pid=5,fd=3))'
+    stranger_ip = '0 0 172.18.0.5:51000 203.0.113.9:4001 users:(("java",pid=77,fd=9))'
+    not_java = '0 0 172.18.0.5:51000 8.17.22.31:4001 users:(("socat",pid=5,fd=9))'
+    for label, env in (("no fresh login line", {"LOGS": "IBC: Authenticating..."}),
+                       ("port 4002 not owned by java", {"LISTEN": owned_by_other}),
+                       ("no listener at all", {"LISTEN": ""}),
+                       ("a session to an unverified address", {"EST": stranger_ip}),
+                       ("a verified address but not java's connection", {"EST": not_java}),
+                       ("no established session", {"EST": ""})):
         result = _run(tmp_path, "d2-assert-session.sh", env=env, bindir=stubs)
-        assert result.returncode != 0 and "OK" not in result.stdout, label
+        assert result.returncode != 0 and "SESSION OK" not in result.stdout, label
+    (work / "expected-broker-ips.txt").unlink()                                    # no owner-verified list: fail closed
+    assert _run(tmp_path, "d2-assert-session.sh", bindir=stubs).returncode != 0
 
 
 def _a6_stubs(tmp_path):
@@ -617,7 +650,8 @@ def test_rollback_keeps_automation_suppressed_until_a_fresh_login_is_asserted():
     restore = rb.index("FILE: d4-restore-automation.sh")
     assert contabo_first < start < assertion < app < restore
     d2 = _scripts()["d2-assert-session.sh"]
-    for needle in ("Login has completed", "--since", ":0FA2", "i4j_jres", "ss -Htn state established", "dport = :4000"):
+    for needle in ("Login has completed", "--since", "sport = :4002", "'java'", "ss -Htnp state established", "dport = :4000",
+                   "expected-broker-ips.txt"):
         assert needle in d2, needle
     assert "docker update" not in _scripts()["d1-start-gateway.sh"] and "crontab" not in _scripts()["d1-start-gateway.sh"]
 
@@ -629,3 +663,79 @@ def test_the_quiescence_steps_come_in_the_safe_order():
     assert order == sorted(order)
     exclude = _scripts()["a3b-exclude.sh"]
     assert "stop caddy frontend" in exclude and "NetworkSettings.Ports" in exclude and "docker network inspect" in exclude
+
+
+def _snapshot(tmp_path, payload):
+    body = _scripts()["a2-snapshot.sh"]
+    code = body[body.index("<<'PY'\n") + len("<<'PY'\n"):body.index("\nPY\n")]
+    wrapper = textwrap.dedent("""
+        import io, json, os, sys, urllib.request
+        os.environ["SECRET_KEY"] = "test"
+        payload = json.loads(os.environ["PAYLOAD"])
+        urllib.request.urlopen = lambda req, timeout=0: io.StringIO(json.dumps(payload))
+        exec(compile(os.environ["CODE"], "snapshot", "exec"))
+    """)
+    return subprocess.run([sys.executable, "-c", wrapper], capture_output=True, text=True,
+                          env={**os.environ, "PAYLOAD": json.dumps(payload), "CODE": code})
+
+
+def _book(order=None, **book_fields):
+    base = {"symbol": "AAA", "action": "SELL", "order_type": "STP", "quantity": 10.0, "remaining": 10.0,
+            "stop_price": 95.0, "limit_price": None, "tif": "GTC", "status": "PreSubmitted", "is_protective": True,
+            "order_id": 7, "perm_id": 99, "account": "DU0000000"}
+    base.update(order or {})
+    book = {"available": True, "source": "refreshed", "unprotected_is_reliable": True, "order_count": 1,
+            "protective_order_count": 1, "open_position_count": 1, "positions_without_stop": [], "orders": [base]}
+    book.update(book_fields)
+    return book
+
+
+def test_the_snapshot_projection_drops_identifiers_and_rejects_anything_doubtful(tmp_path):
+    ok = _snapshot(tmp_path, _book())
+    assert ok.returncode == 0, ok.stderr
+    assert ok.stdout.strip() == "AAA SELL STP 10.0 10.0 95.0 None GTC PreSubmitted"
+    for secret in ("DU0000000", "99", "order_id", "perm_id", "account"):
+        assert secret not in ok.stdout
+    assert _snapshot(tmp_path, _book(orders=[], order_count=0, protective_order_count=0, open_position_count=0)).stdout.strip() == "NONE"
+    for label, book in (
+        ("a missing field", _book(order={"symbol": None})),
+        ("a non-resting status", _book(order={"status": "Cancelled"})),
+        ("zero remaining", _book(order={"remaining": 0.0})),
+        ("an unrecognised type", _book(order={"order_type": "TRAIL"})),
+        ("a stop without a trigger", _book(order={"stop_price": None})),
+        ("a stale book", _book(source="cache")),
+        ("unavailable", _book(available=False)),
+        ("a position without a stop", _book(positions_without_stop=[{"ticker": "BBB", "quantity": 5}])),
+        ("a working entry", _book(order_count=2)),
+        ("open positions and no orders", _book(orders=[], order_count=0, protective_order_count=0)),
+    ):
+        result = _snapshot(tmp_path, book)
+        assert result.returncode != 0 and "HARD STOP" in result.stderr, label
+
+
+def test_a_compare_never_accepts_an_empty_baseline(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    for name in ("S0", "S2"):
+        (work / f"{name}-orders.txt").write_text("")
+        (work / f"{name}-positions.txt").write_text("AAA 10\n")
+    assert _run(tmp_path, "a-compare.sh", "S0", "S2").returncode != 0
+
+
+def test_c_isolation_and_a4_treat_every_state_other_than_stopped_as_running(tmp_path):
+    stubs = _bin(tmp_path, docker='echo "$STUB_LISTING"')
+    for state in ("running", "paused", "restarting", "removing"):
+        result = _run(tmp_path, "c-isolation-check.sh", env={"STUB_LISTING": f"ibkr-gateway {state}\nother exited"}, bindir=stubs)
+        assert result.returncode != 0, state
+    assert _run(tmp_path, "c-isolation-check.sh", env={"STUB_LISTING": "ibkr-gateway exited\nother running"}, bindir=stubs).returncode == 0
+    assert _run(tmp_path, "c-isolation-check.sh", env={"STUB_LISTING": ""}, bindir=stubs).returncode != 0   # docker said nothing
+
+
+def test_the_sheet_records_the_mandatory_preflight_corrections_as_blocking():
+    sheet = SHEET.read_text()
+    block = sheet[sheet.index("## Mandatory preflight corrections"):sheet.index("## Preflight (the day before")]
+    assert "BLOCKING" in block and "must not approve the cutover" in block
+    for marker in ("broker position's direction", "option expiry", "opposite", "owner-assisted", "actual stack", "does not displace",
+                   "redesign", "R1 behaviour under disabled writes", "expected-broker-ips.txt", "No R1 implementation has been reviewed"):
+        assert marker in block or marker.replace("broker position's", "broker position’s") in block, marker
+    assert "Mandatory preflight corrections 1 to 6" in sheet

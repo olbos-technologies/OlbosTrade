@@ -66,12 +66,43 @@ Any mismatch, unknown or missing coverage aborts (script `a-compare.sh`).
 
 ---
 
+## Mandatory preflight corrections (BLOCKING — recorded from Codex's third review, 2026-12-19)
+
+None of these has been done. **The owner must not approve the cutover until each is checked off with evidence.** This sheet is a draft
+specification, not a runnable procedure, until they are.
+
+1. **Stop coverage must be proven from the broker, not from the app.** The app route (`/api/portfolio/open-orders`) matches *symbols* against
+   the database's open trades; it does not check the broker position's direction, instrument and remaining quantity. `a2-snapshot.sh` now
+   rejects missing fields, non-resting statuses, zero remaining, unrecognised order types and empty baselines, but that is still the app's
+   view. Before approval add and run a **broker-side** verification that, for every actual broker position, confirms: contract identity
+   (including option expiry, strike and right), the **opposite** side, quantity coverage, active status and trigger. App and mobile/portal
+   representations are normalised and sorted and compared locally. No account or order ids in shared evidence, and no change to any
+   existing order. Mere symbol matches, or two identical empty or invalid snapshots, are never accepted.
+2. **Host API exclusion is owner-assisted, not proven by the script.** A3b's checks (no published port, no stranger on the backend's
+   networks, no host listener, automation listing, request log) are necessary, not sufficient: a host process can still reach a bridge
+   address. The owner verifies, with Claude reading the outputs, every SSH session, agent and scheduled job that could reach the host, and
+   the preflight chooses the shortest window (S1 from the IBKR app and the backend stopped immediately after the database-only
+   quiescence check).
+3. **Run the scripts' safe parts against the actual stack before approval.** The tests use stubs. On the live hosts, read-only: the real
+   container, network and service names, the `docker inspect` JSON shapes, the authentication of the routes used (GET only), the `crontab`
+   and timer shapes, and the `ss`/`nsenter` output. Fix any mismatch. No transfer, stop, start or login is authorised by this item.
+4. **Prove that the IBKR mobile/portal view does not displace the running Gateway session.** Test once, on a weekend, with the owner's
+   explicit approval and the backend in Manual mode, while watching `broker_connected` and the gateway log for a session message. If it
+   displaces the session, **stop and redesign the S2/S3 verification** (for example a read-only API client with a distinct client id after
+   the backend is stopped, or broker statements) before any cutover.
+5. **R1 behaviour under disabled writes is confirmed by test:** the entry halt still sets, no write is ever sent, and cancel and flatten are
+   reported unavailable. No R1 implementation has been reviewed yet.
+6. **`expected-broker-ips.txt`** is written from the owner-verified G2 destination, not from DNS.
+
+---
+
 ## Preflight (the day before; read-only, no cutover data moves)
 
 On **H** and **C**, confirm and write down: the transfer alias and path (`olbos-backup:incoming/` on H lands in
 `/home/olbosbackup/incoming/` on C); that a 1-byte `preflight-<date>.txt` sent with `scp` arrives and can then be
 removed; that `/root/cutover` can be created with mode 700; the free disk on both hosts (twice the dump size); and the
-installed `docker`, `psql` and `sha256sum`. Do the dry run of `a2-snapshot.sh` **only against the backend's read-only
+installed `docker`, `psql` and `sha256sum`; and that `expected-broker-ips.txt` exists in the working directory with the **owner-verified** IBKR
+addresses (one per line; it comes from G2, never from a DNS lookup). Do the dry run of `a2-snapshot.sh` **only against the backend's read-only
 route**; it prints no orders. Fix anything that does not behave before approval.
 
 ---
@@ -91,6 +122,8 @@ cd "$WORK"
 { date -u +%FT%TZ; git -C /opt/olbostrade rev-parse HEAD; } > a1-time-commit.txt
 docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' ibkr-gateway > prior-restart-policy.txt
 test -s prior-restart-policy.txt
+docker inspect -f '{{json .HostConfig.RestartPolicy}}' ibkr-gateway > prior-restart-policy.json
+test -s prior-restart-policy.json
 crontab -l > crontab.before
 test -s crontab.before
 docker ps --format '{{.Names}} {{.Status}}' > a1-containers.txt
@@ -123,15 +156,31 @@ if d.get("positions_without_stop"):
     problems.append("a position has no stop")
 if d.get("order_count") != d.get("protective_order_count"):
     problems.append("a non-protective order is working")
-if problems:
-    print("HARD STOP: " + "; ".join(problems), file=sys.stderr)
-    sys.exit(1)
+orders = d.get("orders") or []
 cols = ("symbol", "action", "order_type", "quantity", "remaining", "stop_price", "limit_price", "tif", "status")
-rows = sorted(" ".join(str(o.get(c)) for c in cols) for o in (d.get("orders") or []))
-print("\n".join(rows))
+RESTING = {"PreSubmitted", "Submitted"}
+for o in orders:
+    for c in ("symbol", "action", "order_type", "quantity", "remaining", "status"):
+        if o.get(c) in (None, ""):
+            problems.append("an order is missing " + c)
+    if o.get("status") not in RESTING:
+        problems.append("an order is not resting (" + str(o.get("status")) + ")")
+    if not (o.get("remaining") or 0) > 0:
+        problems.append("an order has no remaining quantity")
+    if o.get("order_type") not in ("STP", "STP LMT"):
+        problems.append("unrecognised protective order type " + str(o.get("order_type")))
+    elif not o.get("stop_price"):
+        problems.append("a stop order has no trigger")
+if (d.get("open_position_count") or 0) > 0 and not orders:
+    problems.append("positions are open but no stop is resting")
+if problems:
+    print("HARD STOP: " + "; ".join(sorted(set(problems))), file=sys.stderr)
+    sys.exit(1)
+rows = sorted(" ".join(str(o.get(c)) for c in cols) for o in orders)
+print("\n".join(rows) if rows else "NONE")      # NONE only when there are no positions and no orders
 PY
 mv "$NAME-orders.txt.partial" "$NAME-orders.txt"
-echo "$NAME recorded: $(grep -c . "$NAME-orders.txt" || true) resting orders in /root/cutover/$NAME-orders.txt (not printed)"
+echo "$NAME recorded: $(grep -c . "$NAME-orders.txt" || true) resting orders in $WORK/$NAME-orders.txt (not printed)"
 ```
 If the call returns 401, **do not look for a key**: take the order lines by hand from the IBKR app (view only) into
 `S0-orders.txt` in the same format, and tell Claude. Then the owner writes `S0-positions.txt` (`symbol quantity`) from the IBKR
@@ -144,6 +193,7 @@ cd "$WORK"
 A="$1"; B="$2"
 for f in "$A-orders.txt" "$B-orders.txt" "$A-positions.txt" "$B-positions.txt"; do test -f "$f"; done
 test -s "$A-positions.txt"
+test -s "$A-orders.txt"           # an empty baseline is never accepted; NONE must be written deliberately
 diff -u "$A-orders.txt" "$B-orders.txt"
 diff -u "$A-positions.txt" "$B-positions.txt"
 echo "$A and $B are identical"
@@ -202,7 +252,7 @@ for n in $nets; do
     case "$m" in olbostrade-backend|olbostrade-db|ibkr-gateway) ;; *) echo "HARD STOP: $m is on network $n" >&2; exit 1 ;; esac
   done
 done
-# 3. no host listener on the API port
+# 3. no host listener on the API port (necessary, NOT sufficient: a host process can still reach a bridge address)
 listeners=$(ss -Htln 'sport = :8000')
 test -z "$listeners" || { echo "HARD STOP: host listener on 8000" >&2; exit 1; }
 # 4. scheduled automation that could call the API (names only)
@@ -210,8 +260,9 @@ test -z "$listeners" || { echo "HARD STOP: host listener on 8000" >&2; exit 1; }
 echo "automation listing saved to $WORK/a3b-automation.txt - the operator reads it and confirms nothing calls the API"
 # 5. non-read requests since the freeze (paths only); empty is only meaningful if the access log is on
 T=$(cat "$WORK/freeze-time.txt")
-logs=$(docker logs --since "$T" olbostrade-backend 2>&1 || true)
-printf '%s\n' "$logs" | grep -oE '"(POST|PUT|PATCH|DELETE) [^ ?"]+' | sort | uniq -c || true
+logs=$(docker logs --since "$T" olbostrade-backend 2>&1)        # a Docker failure stops the script here
+paths=$(grep -oE '"(POST|PUT|PATCH|DELETE) [^ ?"]+' <<<"$logs" || true)    # only "no match" is tolerated
+test -z "$paths" || sort <<<"$paths" | uniq -c
 ```
 Expected: no `HARD STOP`; the only non-read request path listed is the Manual-mode POST (if the access log is disabled, this last
 check is blind and the owner's attestation in A1 carries it). Read `a3b-automation.txt`: only the backup cron, the memory
@@ -239,10 +290,11 @@ echo "no unresolved claims, twice"
 set -euo pipefail
 cd "${OLBOS_APP_DIR:-/opt/olbostrade}"
 docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod stop backend
-running=$(docker ps --format '{{.Names}}')
-test -n "$running"                                              # docker answered and something (the db) is up
-if grep -qE 'backend|frontend|caddy' <<<"$running"; then echo "HARD STOP: an application container is still running" >&2; exit 1; fi
-grep -qx olbostrade-db <<<"$running" || { echo "HARD STOP: db not running" >&2; exit 1; }
+listing=$(docker ps -a --format '{{.Names}} {{.State}}')
+test -n "$listing"                                              # docker answered
+live=$(awk '$2!="exited" && $2!="created" {print $1 " " $2}' <<<"$listing")    # running, paused, restarting or unknown
+if grep -qE 'backend|frontend|caddy' <<<"$live"; then echo "HARD STOP: an application container is not stopped: $(grep -E 'backend|frontend|caddy' <<<"$live")" >&2; exit 1; fi
+grep -qx 'olbostrade-db running' <<<"$live" || { echo "HARD STOP: db is not running" >&2; exit 1; }
 n=$(docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
     "select count(*) from position_claims where status in ('submitted','unknown')")
 test "$n" = 0
@@ -264,9 +316,12 @@ crontab -l | sed 's|^\([^#].*ibkr_watchdog\.sh.*\)$|#CUTOVER# \1|' | crontab -  
 cron_now=$(crontab -l)
 active=$(grep -v '^#' <<<"$cron_now" || true)
 if grep -q ibkr_watchdog <<<"$active"; then echo "HARD STOP: watchdog cron still active" >&2; exit 1; fi
-if pgrep -f ibkr_watchdog.sh >/dev/null; then                       # 3. no in-flight run
-  echo "HARD STOP: a watchdog run is in progress; wait for it to exit and re-run this script" >&2; exit 1
-fi
+rc=0; pgrep -f ibkr_watchdog.sh >/dev/null || rc=$?                # 3. no in-flight run
+case "$rc" in
+  0) echo "HARD STOP: a watchdog run is in progress; wait for it to exit and re-run this script" >&2; exit 1 ;;
+  1) ;;                                                              # no match: nothing is running
+  *) echo "HARD STOP: pgrep failed (status $rc); cannot prove no watchdog is running" >&2; exit 1 ;;
+esac
 timers=$(systemctl list-timers --all --no-legend)
 if grep -qiE 'ibkr|gateway' <<<"$timers"; then echo "HARD STOP: a gateway timer exists" >&2; exit 1; fi
 docker stop ibkr-gateway                                            # 4. only now
@@ -281,8 +336,8 @@ Before any session transfer confirm both hosts are isolated; on **C**:
 set -euo pipefail
 list=$(docker ps -a --format '{{.Names}} {{.State}}')
 test -n "$list"                                                      # docker answered
-running=$(awk '$2=="running"{print $1}' <<<"$list")
-if grep -qiE 'gateway|backend' <<<"$running"; then echo "HARD STOP: gateway or backend running on Contabo" >&2; exit 1; fi
+live=$(awk '$2!="exited" && $2!="created" {print $1 " " $2}' <<<"$list")      # running, paused, restarting or unknown
+if grep -qiE 'gateway|backend' <<<"$live"; then echo "HARD STOP: gateway or backend not stopped on Contabo: $(grep -iE 'gateway|backend' <<<"$live")" >&2; exit 1; fi
 echo "no gateway or backend running on Contabo"
 ```
 
@@ -375,8 +430,12 @@ test "$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{
 test "$(docker network inspect nriucspkld07ozx9bbzqlxk6_isolated -f '{{.Internal}}')" = true
 bindings=$(docker inspect -f '{{json .HostConfig.PortBindings}}' $DB)
 case "$bindings" in null|'{}') ;; *) echo "HARD STOP: published ports $bindings" >&2; exit 1 ;; esac
-others=$(docker ps --format '{{.Names}}' | grep nriucspkld07ozx9bbzqlxk6 | grep -v -- '-db-1' || true)
-test -z "$others"
+test "$(docker inspect -f '{{.State.Status}}' $DB)" = running            # not paused, restarting or unknown
+listing=$(docker ps -a --format '{{.Names}} {{.State}}')
+test -n "$listing"                                                       # docker answered
+project=$(grep '^nriucspkld07ozx9bbzqlxk6' <<<"$listing" || true)         # only "no match" is tolerated
+others=$(awk '$1!="nriucspkld07ozx9bbzqlxk6-db-1" && $2!="exited" && $2!="created" {print $1 " " $2}' <<<"$project")
+test -z "$others" || { echo "HARD STOP: other project containers are not stopped: $others" >&2; exit 1; }
 U=$(docker exec $DB printenv POSTGRES_USER); D=$(docker exec $DB printenv POSTGRES_DB)    # names, not secrets
 p() { docker exec $DB psql -U "$U" -d "$D" -v ON_ERROR_STOP=1 -Atc "$1"; }
 test "$(p "select count(*) from information_schema.tables where table_schema='public'")" = 0   # empty right now
@@ -430,12 +489,17 @@ set -euo pipefail
 T=$(cat "${CUTOVER_WORK:-/root/cutover}/rollback-start.txt")
 logs=$(docker logs --since "$T" ibkr-gateway 2>&1)
 grep -q 'Login has completed' <<<"$logs"
-docker exec ibkr-gateway sh -c "grep -qi ':0FA2 .* 0A ' /proc/net/tcp /proc/net/tcp6"        # Java API listener on 4002
-top=$(docker top ibkr-gateway)
-grep -q 'i4j_jres' <<<"$top"                                                                 # the Java process itself
 pid=$(docker inspect -f '{{.State.Pid}}' ibkr-gateway)
-est=$(nsenter -t "$pid" -n ss -Htn state established '( dport = :4000 or dport = :4001 )')
-test -n "$est"                                                                               # connected to IBKR
+test "$pid" -gt 1
+listen=$(nsenter -t "$pid" -n ss -Htlnp 'sport = :4002')                                  # the API port, with its owning process
+grep -q 'java' <<<"$listen" || { echo "HARD STOP: port 4002 is not owned by the Java process" >&2; exit 1; }
+est=$(nsenter -t "$pid" -n ss -Htnp state established '( dport = :4000 or dport = :4001 )')
+good=0
+while read -r _ _ _ peer owner; do
+  ip="${peer%:*}"
+  grep -qx "$ip" "${CUTOVER_WORK:-/root/cutover}/expected-broker-ips.txt" && grep -q 'java' <<<"$owner" && good=1
+done <<<"$est"
+test "$good" = 1 || { echo "HARD STOP: no Java-owned session to an owner-verified broker address" >&2; exit 1; }
 echo "FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK"
 ```
    Anything else: do not start the backend; tell Claude.
@@ -460,11 +524,17 @@ docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod start 
 # FILE: d4-restore-automation.sh
 set -euo pipefail
 cd "${CUTOVER_WORK:-/root/cutover}"
-docker update --restart="$(cat prior-restart-policy.txt)" ibkr-gateway
-test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' ibkr-gateway)" = "$(cat prior-restart-policy.txt)"
+name=$(cat prior-restart-policy.txt)
+if [ "$name" = on-failure ]; then
+  retries=$(python3 -c 'import json,sys; print(json.load(open("prior-restart-policy.json"))["MaximumRetryCount"])')
+  [ "$retries" = 0 ] || name="on-failure:$retries"
+fi
+docker update --restart="$name" ibkr-gateway
+now=$(docker inspect -f '{{json .HostConfig.RestartPolicy}}' ibkr-gateway)
+test "$now" = "$(cat prior-restart-policy.json)" || { echo "HARD STOP: restart policy differs from the captured one" >&2; exit 1; }
 crontab crontab.before
 cron_now=$(crontab -l)
-grep -q ibkr_watchdog <<<"$cron_now"
+test "$cron_now" = "$(cat crontab.before)" || { echo "HARD STOP: crontab differs from the captured one" >&2; exit 1; }
 echo "restart policy and cron restored"
 ```
    The mode stays Manual until the owner raises it through the normal workflow.
@@ -480,6 +550,7 @@ execution instances.
 | Item | Value |
 |---|---|
 | Explicit decisions: server trust, credentials on the Contabo host, R1, preflight | |
+| **Mandatory preflight corrections 1 to 6 checked off with evidence** | |
 | Owner attestation: no person, script, CI job or AI agent touches the Hetzner API from A3 | |
 | Hetzner commit / Alembic before; time of freeze; `manual` and `confirmed` (A3) | |
 | API exclusion result (A3b), automation listing reviewed, claims clean twice and after the backend stop | |
