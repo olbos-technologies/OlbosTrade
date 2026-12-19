@@ -1,5 +1,14 @@
 # Migrating the VPS from Hetzner to Contabo
 
+> **STATUS OF THIS DOCUMENT (2026-12-19).** "Phase 0" to "Phase 6" and the first "Rollback"
+> section below are the **generic procedure written before the Contabo-specific design**. They
+> are **not authoritative for this move** and their commands must not be copied. In
+> particular they predate the manual-start gateway posture, requirement R1 (no broker
+> writes on Contabo before activation approval) and the Coolify raw-compose deployment.
+> The authoritative sequence is `deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md`, with
+> `deploy/contabo/MIGRATION_WORKPLAN_2026-12-19.md`, and the "Amended IBKR gateway handover"
+> section at the end of this file. **Where any of them disagree, the operator sheet wins.**
+
 > **Read this first.** `deploy/contabo/README.md` (OPS-2) and
 > `deploy/contabo/PRODUCTION_MIGRATION.md` (OPS-3, with OPS-4 to OPS-4.6C) are the
 > authoritative, stricter plan: Coolify Raw-mode networking checks, a fresh
@@ -16,13 +25,21 @@ confirmed on their side, not assumed from this document.
 The app is **paper-trading only**. The migration must keep it that way and must
 never leave two instances able to act on the same broker account.
 
+> **WARNING — the kill switch is not a pause button.** Engaging it (the dashboard
+> emergency button, `POST /api/trade-desk/kill-switch`, `/api/risk/kill-switch/engage`)
+> **cancels every open order — resting protective stops included — flattens all positions with
+> market orders, and pauses the scheduler.** Outside market hours those closing orders
+> queue for the next open. It must never be used to freeze the system for a migration. The
+> freeze is **Manual execution mode**, which sends no orders and touches none. (An earlier
+> version of this runbook said "engage the kill switch"; that was wrong and is corrected here.)
+
 ## The one rule that matters
 
 **Never have the old and the new stack running the autopilot / scheduler at the
 same time.** Both would connect to the same IBKR paper account and the same
 logical database state and could place duplicate orders. The sequence below stops
-the old stack *before* the new one is started, and keeps the kill switch
-engaged until reconciliation is verified.
+the old stack *before* the new one is started, and keeps execution in Manual mode
+(never the kill switch — see the warning below) until reconciliation is verified.
 
 ## What actually has to move
 
@@ -35,7 +52,7 @@ engaged until reconciliation is verified.
 | TLS state | volumes `docker_caddy-data`, `docker_caddy-config` (external) | Optional to copy. Fresh issuance is fine if DNS points at the new box; the compose file expects these volumes to exist (see below) |
 | ML models | `backend/ml/model_registry/` (not in git, mounted read-only) | Copy the directory |
 | IB Gateway | separate container `ibkr-gateway`, volume `ibkr-gateway_ibkr_settings`, network `docker_default` | Recreated with `docker run` from `deploy/hetzner/README.md`; needs IBKR credentials and a 2FA approval |
-| Cron / watchdogs | `install_backup_cron.sh`, `install_ibkr_watchdog.sh`, `install_mem_sampler.sh` | Re-run on the new host |
+| Cron / watchdogs | `install_backup_cron.sh`, `install_mem_sampler.sh` (**not** `install_ibkr_watchdog.sh` on Contabo) | Re-run on the new host |
 | Backups | `/opt/olbostrade-backups` | Local only today; no off-site copy was configured as of `PAPER_PILOT_READINESS.md`. Fix this as part of the move |
 | DNS | `trade.olbos.us` (Caddyfile site) | A/AAAA record to the new IP |
 
@@ -90,8 +107,10 @@ Preparation (safe, no impact):
 Choose a window **outside US market hours**, after 21:00 UTC on a weekday or on
 a weekend, in paper mode. Allow 1–2 hours.
 
-1. On the **old** host: engage the kill switch / stop autopilot via the UI or
-   API so nothing new is opened. Note open positions and open orders (screenshot
+1. On the **old** host: set the execution mode to **Manual** via the API (see
+   `deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md`) so nothing new is opened.
+   **Never press the kill switch for this**: it cancels every order, protective stops
+   included, and flattens positions with market orders. Note open positions and open orders (screenshot
    or export) for later comparison.
 2. Stop the application so the database is quiescent. The ordering matters:
 
@@ -141,18 +160,16 @@ HEAD` on both) before the first start.
 
 ## Phase 3 — Gateway and application (new host)
 
-1. Start the gateway using the command from `deploy/hetzner/README.md`
-   ("Start the gateway"), with `TRADING_MODE=paper`. Credentials come from the
-   operator, typed on the host, not from this repo. Approve 2FA on the IBKR app
-   and confirm `docker logs ibkr-gateway --tail 30` shows "Login has
-   completed". If login is refused, the cause is likely IBKR's new-location
-   check; resolve in the IBKR account, not by changing the app.
-2. Bring the stack up **with the kill switch still engaged** (it is persisted
+1. *Legacy, do not follow on Contabo.* This step started the gateway with the Hetzner
+   `docker run ... --restart unless-stopped` command. On Contabo the gateway is started only by
+   the reviewed manual-start script (work-plan item 3) after the network policy is verified,
+   with the owner approving 2FA; nothing may start it automatically.
+2. Bring the stack up **in Manual mode with execution disabled** (the mode is persisted
    in the database restored in Phase 2; verify, do not assume):
 
-   ```bash
-   bash deploy/hetzner/up.sh       # first start, builds images
-   ```
+   *Legacy, do not run on Contabo:* `deploy/hetzner/up.sh` is the Hetzner-style compose start.
+   On Contabo the application runs from the Coolify raw-compose resource, and no backend
+   may be given broker access until requirement R1 is implemented and tested.
 
    Caddy will request a certificate only once DNS points at this host, so
    until Phase 4 the HTTPS name will not serve. Use an SSH tunnel to
@@ -161,7 +178,8 @@ HEAD` on both) before the first start.
 3. Verify before touching DNS:
    - `docker compose ... ps` shows backend, frontend, caddy, olbostrade-db healthy.
    - Backend `/health` ok and IBKR connected.
-   - **Kill switch is still engaged**, execution mode is paper.
+   - Execution mode is **Manual** and `EXECUTION_ENABLED` is false; the kill switch is
+     **not** engaged (and must not be).
    - Reconciliation: positions and open orders in the app equal the broker's,
      and equal the list recorded in Phase 1.
    - `alembic current` equals the old head.
@@ -185,8 +203,8 @@ cron and the memory sampler only.
 
 ```bash
 bash deploy/hetzner/install_backup_cron.sh
-bash deploy/hetzner/install_ibkr_watchdog.sh
 bash deploy/hetzner/install_mem_sampler.sh
+# The gateway watchdog is deliberately NOT installed on Contabo (its installer refuses).
 ```
 
 - Configure an **off-site** backup target (`BACKUP_RCLONE_REMOTE` or
@@ -197,7 +215,7 @@ bash deploy/hetzner/install_mem_sampler.sh
 ## Phase 6 — Re-enable trading, then keep the old box as rollback
 
 1. Only after the checks above pass, and during the next market session
-   preparation, disengage the kill switch on the **new** host through the normal
+   preparation, raise the execution mode on the **new** host through the normal
    approval workflow.
 2. Watch the first scheduled cycle and the first reconciliation.
 3. **Keep the Hetzner server, stopped but intact, for at least a week.** Do not
@@ -207,19 +225,23 @@ bash deploy/hetzner/install_mem_sampler.sh
 
 ## Rollback
 
-Before DNS has moved and before the kill switch is released: restart the old
-`backend`, `frontend` and `ibkr-gateway` on Hetzner, re-enable its watchdog
-cron, and shut down the new stack. Data written on the new box after the
-cut-over would have to be dumped and brought back; this is why trading stays
-disabled until Phase 6.
+*Legacy generic summary; the authoritative rollback is Part D of the operator sheet.*
+Before DNS has moved and before execution is re-enabled:
+
+1. **Stop and verify Contabo first**: stop its backend, then its gateway, and confirm no
+   Contabo gateway session or process remains. Never have two gateway sessions.
+2. Only then start Hetzner's gateway (its restart policy and watchdog stay suppressed until
+   a **fresh** login and a verified broker book), then its backend in Manual mode.
+3. Data written on the new box after the cut-over would have to be dumped and brought back;
+   this is why trading stays disabled until Phase 6.
 
 ## Checks after the move
 
 - `git rev-parse HEAD` is the same on the new host as the commit that was live.
-- Kill switch, execution mode (paper), allocation limits and guardrails status
+- Execution mode (Manual), paper mode, allocation limits and guardrails status
   read the same as before the move.
 - Backend log shows no repeated "Failed to connect to IBKR".
-- Cron has the backup, watchdog and sampler entries.
+- Cron has the backup and sampler entries (and **no** gateway watchdog on Contabo).
 - A restore from the newest backup has been rehearsed into a scratch database.
 
 ## Implications
@@ -282,8 +304,8 @@ credentials in git, execution disabled until a separate activation approval.
 - No open order the operator does not understand; every open position has a
   protective stop **resting at IBKR** (the app's "Stop coverage" shows none missing,
   and the broker's own order list confirms it independently).
-- Kill switch engaged and autopilot off, so nothing new opens. Closing orders stay
-  possible.
+- Execution mode set to **Manual** (not the kill switch), so nothing new opens and every
+  resting protective stop stays in place. Closing orders stay possible.
 - Hetzner's off-site backup copy is current and a restore from it is proven.
 - The Hetzner database is backed up now, checksummed, and its exact row counts
   recorded for the final comparison.
@@ -294,7 +316,7 @@ credentials in git, execution disabled until a separate activation approval.
 
 ## Procedure
 
-1. **Freeze.** Engage the kill switch, switch autopilot off, confirm no working
+1. **Freeze.** Set the execution mode to **Manual** (never engage the kill switch), confirm no working
    entry orders. Record positions, open orders, protective stops and the account
    state, without printing account numbers into notes.
 2. **Stop Hetzner's backend, then Hetzner's gateway.** Disable the watchdog cron
@@ -321,7 +343,7 @@ credentials in git, execution disabled until a separate activation approval.
    dashboard auth decision applied, TLS, WebSockets, market-data freshness, backups
    scheduled on Contabo. Lower the DNS TTL in an approved change beforehand, record
    the old records, then switch only after validation.
-9. **Hold.** Execution stays disabled and the kill switch stays engaged on Contabo.
+9. **Hold.** Execution stays disabled and the mode stays Manual on Contabo.
    Enabling execution is a **separate activation approval** with its own checks:
    exactly one eligible engine, a gateway able to place and maintain orders
    (read-only mode cannot maintain stops), account and mode guards, and reconciled
@@ -340,10 +362,11 @@ approve 2FA in time.
 
 Before any write to the Contabo database and before any broker activity on Contabo:
 
-1. Stop the Contabo backend, then the Contabo gateway. Preserve its volumes.
+1. Stop the Contabo backend, then the Contabo gateway. Preserve its volumes. **Verify** no
+   Contabo gateway container or session remains before touching Hetzner.
 2. On Hetzner, start the gateway first, and the operator approves 2FA; confirm the
    session is up and that positions, orders and stops still match the step 1 record.
-3. Start the Hetzner backend and confirm health; keep the kill switch engaged until
+3. Start the Hetzner backend and confirm health; keep the mode Manual until
    a reconciliation pass is clean, then release it through the normal workflow.
 4. Re-enable the watchdog cron.
 

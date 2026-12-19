@@ -37,9 +37,9 @@ throughout; waiting costs time only.
 |---|---|---|
 | Fri 18 Dec evening | **Decisions tonight:** merge reviewed PRs (#329 done); is the server trusted? Contabo's reply to the incident, the four account checks (password, API credentials, VNC, reply). If integrity is uncertain, a clean VPS is the safer destination and Saturday is off (see below). Verify the IBKR paper account's US server region; run the read-only connection capture on Hetzner and propose the destination list (G2). Hetzner cleanup. | Owner, Claude |
 | Sat 19 Dec morning [12:00–18:00 UTC] | **Finish gateway enforcement** (G3 DNS evidence, G4 startup order and persistence) and the isolated runtime verification. Independent review of each PR as it lands. | Codex builds, Claude reviews |
-| Sat 19 Dec afternoon, to 16:00 [18:00–22:00 UTC] | Final backup and restore rehearsal on Contabo at the current Alembic head, no IBKR login. Verify every position and its protective stop at IBKR. Kill switch on, autopilot off. Fresh dump and exact row counts. | Owner, Claude |
+| Sat 19 Dec afternoon, to 16:00 [18:00–22:00 UTC] | Final backup and restore rehearsal on Contabo at the current Alembic head, no IBKR login. Verify every position and its protective stop at IBKR. Execution mode set to Manual (**not** the kill switch: it cancels protective stops and flattens positions). Fresh dump and exact row counts. | Owner, Claude |
 | Sat 19 Dec 16:00 [22:00 UTC] | **Go / no-go** against the checklist below. Any unchecked item is a no-go. | Owner decides |
-| Sat 19 Dec evening [from 23:00 UTC] | **Cutover**, runbook steps 1–9: freeze, stop Hetzner backend then gateway, final dump and restore, Contabo gateway read-only with 2FA, reconciliation, backend with execution disabled, validation, DNS. Ends with execution disabled and kill switch on. | Owner with phone for 2FA |
+| Sat 19 Dec evening [from 23:00 UTC] | **Cutover**, runbook steps 1–9: freeze, stop Hetzner backend then gateway, final dump and restore, Contabo gateway read-only with 2FA, reconciliation, backend with execution disabled, validation, DNS. Ends with execution disabled and the mode Manual. | Owner with phone for 2FA |
 | Sun 20 Dec | Rollback window and post-move checks. If anything fails to match, roll back and restart the Hetzner gateway (owner approves 2FA) before Monday. | Owner |
 | Mon 21 Dec 08:30 [14:30 UTC] | Market opens. Contabo trading is **still disabled** unless a separate activation approval was given and its checks passed. Hetzner stopped, intact. | — |
 | Week of 21 Dec | Hetzner stays stopped, intact. Watch Contabo for a full trading week; activation approval is separate. | Owner |
@@ -84,6 +84,9 @@ are stated release blockers. A same-day cutover is therefore only possible as a 
 - [ ] Contabo replied to the incident report, or the owner has accepted the residual risk in writing, or a fresh VPS is in use.
 - [ ] Owner completed: account password change, API credentials check, VNC password/disable.
 - [ ] SSH hardening, ufw (22/80/443 only) and Coolify settings re-verified from Hetzner as the outside vantage point.
+
+**Precondition P0 — broker mutation safeguards**
+- [ ] **R1** implemented, tested (recording fake, every mutating method and caller) and independently reviewed: zero broker writes on Contabo before the activation approval (`R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`). No Contabo backend may reach a broker until this is ticked.
 
 **Gateway network gates (offline evidence exists only for the lab; each needs real-host evidence)**
 - [x] **G1** PR #329 reviewed, marked ready and merged (merge `0d82fed9`, 2026-12-19) (related-ICMP rule, exact 4004 diagnostic API path, namespace restart containment). Claude review: no material findings, 2026-12-19.
