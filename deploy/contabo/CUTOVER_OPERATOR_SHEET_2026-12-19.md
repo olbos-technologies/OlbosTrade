@@ -66,7 +66,7 @@ Any mismatch, unknown or missing coverage aborts (script `a-compare.sh`).
 
 ---
 
-## Mandatory preflight corrections (BLOCKING — recorded from Codex's third review, 2026-12-19)
+## Mandatory preflight corrections (BLOCKING — recorded from Codex's third and fourth notes, 2026-12-19)
 
 None of these has been done. **The owner must not approve the cutover until each is checked off with evidence.** This sheet is a draft
 specification, not a runnable procedure, until they are.
@@ -92,7 +92,16 @@ specification, not a runnable procedure, until they are.
    the backend is stopped, or broker statements) before any cutover.
 5. **R1 behaviour under disabled writes is confirmed by test:** the entry halt still sets, no write is ever sent, and cancel and flatten are
    reported unavailable. No R1 implementation has been reviewed yet.
-6. **`expected-broker-ips.txt`** is written from the owner-verified G2 destination, not from DNS.
+6. **`expected-broker-ips.txt` is the owner-verified list for the Hetzner rollback assertion (`d2-assert-session.sh`), and is a different list
+   from the Contabo egress allowlist.** It must contain the addresses the existing Hetzner gateway session actually uses (on 2026-12-19 the
+   running session was to `8.17.22.31`, ports 4000 and 4001) **and** the intended destination, each verified by the owner, never taken from a DNS
+   lookup. It is a *verification* list only: adding an address to it never widens Contabo's egress, and the Contabo allowlist (G2, primary
+   destination only until each further address is separately verified) is never derived from it, or the reverse. Matching is **exact and
+   fixed-string** (`grep -Fx`), so a dot in an address is a dot, not "any character".
+7. **Validate the `ss` column and process format on the real stack.** `d2-assert-session.sh` parses `ss -Htnp` output: peers appear as
+   `[::ffff:8.17.22.31]:4001` for IPv4 sessions (observed on Hetzner on 2026-12-19; the script strips the brackets and the mapped prefix) and the
+   owner column as `users:(("java",pid=...,fd=...))`. Before approval, run the read-only `ss` commands in the script against the live gateway
+   namespace and confirm the script's parsing accepts the real lines, including the listener on port 4002, with no change to anything.
 
 ---
 
@@ -496,8 +505,9 @@ grep -q 'java' <<<"$listen" || { echo "HARD STOP: port 4002 is not owned by the 
 est=$(nsenter -t "$pid" -n ss -Htnp state established '( dport = :4000 or dport = :4001 )')
 good=0
 while read -r _ _ _ peer owner; do
-  ip="${peer%:*}"
-  grep -qx "$ip" "${CUTOVER_WORK:-/root/cutover}/expected-broker-ips.txt" && grep -q 'java' <<<"$owner" && good=1
+  ip="${peer%:*}"; ip="${ip#[}"; ip="${ip%]}"; ip="${ip#::ffff:}"      # ss shows IPv4 peers as [::ffff:a.b.c.d]
+  [ -n "$ip" ] || continue
+  grep -Fxq -- "$ip" "${CUTOVER_WORK:-/root/cutover}/expected-broker-ips.txt" && grep -q 'java' <<<"$owner" && good=1
 done <<<"$est"
 test "$good" = 1 || { echo "HARD STOP: no Java-owned session to an owner-verified broker address" >&2; exit 1; }
 echo "FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK"
@@ -550,7 +560,7 @@ execution instances.
 | Item | Value |
 |---|---|
 | Explicit decisions: server trust, credentials on the Contabo host, R1, preflight | |
-| **Mandatory preflight corrections 1 to 6 checked off with evidence** | |
+| **Mandatory preflight corrections 1 to 7 checked off with evidence** | |
 | Owner attestation: no person, script, CI job or AI agent touches the Hetzner API from A3 | |
 | Hetzner commit / Alembic before; time of freeze; `manual` and `confirmed` (A3) | |
 | API exclusion result (A3b), automation listing reviewed, claims clean twice and after the backend stop | |
