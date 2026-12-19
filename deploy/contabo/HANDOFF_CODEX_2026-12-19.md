@@ -1,11 +1,11 @@
-# Handoff to Codex — OPS-4 gateway gates for the 20 Dec cutover window (fallback 26 Dec)
+# Handoff to Codex — OPS-4 gateway gates for the Saturday 19 Dec cutover (Tulsa time)
 
 Follows the agent handoff protocol in `docs/MASTER_UPGRADE_PLAN.md`.
 
-- **Milestone ID:** OPS-4 (gateway network enforcement) → cutover calendar in `deploy/contabo/CUTOVER_PLAN_2026-12-20.md`
+- **Milestone ID:** OPS-4 (gateway network enforcement) → cutover calendar in `deploy/contabo/CUTOVER_PLAN_2026-12-19.md`
 - **Base SHA:** `76cb375758c231823b81d4d4f4910b4f7a0c5b55` (main, after #330)
 - **Branch:** `claude/contabo-cutover-plan` (docs only)
-- **Files changed:** this file and `CUTOVER_PLAN_2026-12-20.md`, plus a changelog fragment
+- **Files changed:** this file and `CUTOVER_PLAN_2026-12-19.md`, plus a changelog fragment
 - **What passed:** docs-only; changelog fragment format test
 - **What was not run:** nothing executable changed
 - **Migration implications:** none
@@ -32,13 +32,14 @@ Follows the agent handoff protocol in `docs/MASTER_UPGRADE_PLAN.md`.
    `docker logs`. The log shows `Login attempt: 1` / `Authenticating...` and then a
    `** no title **` dialog and nothing after. A readiness check must require
    `Login has completed` and the API port listening, not merely a running process.
-5. **Owner decision (2026-12-19, revised):** move **this weekend** and retire Hetzner
-   (stopped, kept intact one to two trading weeks, not deleted at cutover), **but only
-   after the gateway gates G1–G4 pass independent review**. Primary window Sunday
-   20 Dec with a go/no-go at about 07:00 UTC; fallback Christmas weekend (cutover
-   Sat 26 Dec), then 2–3 Jan. Time is short: please prioritise G2–G4 today and send
-   PR numbers as each lands. If a gate cannot be proven, say so early so the owner can
-   move the window; do not weaken a rule to make the date.
+5. **Owner decision (2026-12-19, revised again):** complete the migration on **Saturday
+   19 Dec Tulsa time** with trading disabled on Contabo until separately approved, and
+   retire Hetzner (stopped, kept one to two trading weeks, not deleted at cutover), **but
+   only after the gateway gates G1–G4 pass independent review**. Go/no-go Saturday 16:00
+   Tulsa (22:00 UTC); cutover that evening. G3 and G4 are needed **Saturday morning**
+   Tulsa (about 12:00–18:00 UTC). Second attempt Sunday 20 Dec; then the Christmas
+   weekend. If a gate cannot be proven, say so early so the owner can move the window;
+   do not weaken a rule to make the date. **#329 is merged** (`0d82fed9`), so G1 is done.
 
 ## Review of #329 (Claude, 2026-12-19, head `79a40d46`)
 
@@ -46,13 +47,13 @@ No material safety findings. CI lab output verified: related-ICMP rule exercised
 the real rule counter (positive and empty-allowlist negative), exact 4004 diagnostic API
 path (wrong port, stranger peer, reverse initiation and removal of the namespace rule all
 denied), and DNS containment after a real Docker container restart. The `Traceback` in
-that log is the deliberate firewall-drift test. Safe to merge once marked ready for review.
+that log is the deliberate firewall-drift test. Merged by the owner after CI.
 
 ## What is needed from you, in order
 
 | Gate | Deliverable | Notes |
 |---|---|---|
-| G1 | Mark #329 ready for review | Owner merges after CI; do not merge yourself |
+| G1 | Done — #329 merged as `0d82fed9` | — |
 | G2 | **Destination list proposal** | Region and addresses must come from IBKR's published information plus the owner's verification. Do not derive them from DNS lookups in the namespace. Include hostnames, IPv4, ports 4000/4001 and whether 443 is needed for login, with expiry/TTL. Leave actual approval to the owner |
 | G3 | **DNS decision** | Fixed mappings (`static_hosts`) vs an approved alternative. Evidence with a real gateway *start without login*: which names does the Java process resolve? Capture and report. Do not widen the policy to make a name resolve |
 | G4 | **Startup ordering and persistence** | Policy installed before the vendor process on the real host; survives container restart and host reboot; failure to install means the gateway does not start. The lab covers an idle container only |
@@ -60,7 +61,7 @@ that log is the deliberate firewall-drift test. Safe to merge once marked ready 
 | — | Readiness check | Per point 4 above, for the cutover's step 5 |
 
 Please send PR numbers to the owner as each gate lands; each gets an independent review
-before the Sunday 20 Dec go/no-go (or the fallback go/no-go on Wed 23 Dec).
+before the Saturday 16:00 Tulsa go/no-go (or the next attempt's).
 
 ## Constraints that still apply (verbatim intent)
 

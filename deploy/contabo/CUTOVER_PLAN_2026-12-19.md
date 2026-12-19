@@ -1,4 +1,4 @@
-# Contabo cutover plan — target this weekend (19–20 Dec 2026), fallback Christmas weekend
+# Contabo cutover plan — target Saturday 19 December 2026 (Tulsa time)
 
 Status: **PLAN, not an approval.** Hetzner stays production until every gate below
 is green and the owner separately approves the cutover. Nothing here authorises
@@ -6,40 +6,56 @@ login to IBKR from Contabo, enabling execution, a DNS change or stopping Hetzner
 The procedure itself is `docs/MIGRATE_HETZNER_TO_CONTABO.md` (amended single paper
 account handover); this file is the calendar and the go/no-go.
 
-Written 2026-12-19. Owner decision (revised the same day): *move this weekend and
-retire Hetzner, but only after the gateway network gates pass review.* "Retire" means
+Written 2026-12-19, revised twice the same day. Owner decision: *complete the migration
+on Saturday 19 Dec (Tulsa time) with trading disabled on Contabo until separately
+approved, and retire Hetzner, but only after the gateway network gates pass review.*
+All local times below are Tulsa (CST, UTC−6); UTC in brackets. "Retire" means
 **stopped and kept intact for one to two trading weeks**, then cancelled; it is not
 deleted at cutover, so rollback stays possible. If the gates are not green in time the
 window moves to the fallback; the gates are not waived.
 
 ## Windows
 
-**Primary: Sunday 20 Dec** (cutover starts after a Sunday-morning go/no-go; Saturday is
-for closing the gates). The market is closed until Monday 21 Dec 14:30 UTC, so a cutover
-that starts by about 08:00 UTC Sunday has the whole day, plus Sunday night, to roll back.
-Starting later than about 14:00 UTC Sunday is a no-go: too little room to roll back.
+**Primary: Saturday 19 Dec, evening cutover.** The market is closed until Monday 21 Dec
+08:30 Tulsa (14:30 UTC), so a cutover that starts Saturday evening leaves all of Sunday
+as rollback and verification buffer.
 
-**Fallback: Christmas weekend.** US markets are closed all day Friday 25 Dec and close
-early on Thursday 24 Dec (13:00 ET, about 18:00 UTC), so the window runs from Thursday
-~18:00 UTC to Monday 28 Dec 14:30 UTC. Cutover Saturday 26 Dec, Friday and Sunday as
-buffer, go/no-go Wednesday 23 Dec. A second fallback is 2–3 Jan 2027 (Friday 1 Jan is a
-market holiday). Hetzner keeps running throughout; waiting costs time only.
+**Hard cut-offs.** Saturday 16:00 (22:00 UTC) is the go/no-go. Starting the cutover
+later than Saturday 20:00 (02:00 UTC Sunday) is a no-go for that day. The **second
+attempt** is Sunday 20 Dec: go/no-go 07:00, cutover start no later than 08:00 Tulsa
+(14:00 UTC), leaving the afternoon and night to roll back.
+
+**Fallbacks after that.** The Christmas weekend: US markets are closed all day Friday
+25 Dec and close early on Thursday 24 Dec (13:00 ET), so the window runs from Thursday
+~12:00 Tulsa to Monday 28 Dec 08:30 Tulsa; cutover Saturday 26 Dec, go/no-go Wednesday
+23 Dec. Then 2–3 Jan 2027 (Friday 1 Jan is a market holiday). Hetzner keeps running
+throughout; waiting costs time only.
 
 ## Calendar
 
-| When (UTC) | What | Who |
+| When (Tulsa) [UTC] | What | Who |
 |---|---|---|
-| Sat 19 Dec, now | **Owner decisions today:** accept or reject Contabo after the incident (the reply is still pending; deadline Mon 21 Dec); the four account checks (password, API credentials, VNC, incident reply). Hetzner cleanup. Confirm positions and stops match the IBKR mobile app. Provide and verify the IBKR region and destination list (G2). | Owner |
-| Sat 19 Dec | Codex: mark #329 ready; deliver G2 proposal, G3 DNS evidence, G4 startup-order change. Claude: independent review of each as it lands. Rehearsal restore of the latest dump on Contabo, no IBKR login. | Codex, Claude |
-| Sat 19 Dec night | Pre-window: lower the DNS TTL (approved change, old records written down), verify the off-site backup copy, fresh dump with exact row counts, kill switch on, autopilot off. | Owner, Claude |
-| Sun 20 Dec ~07:00 | **Go / no-go** against the checklist below. Any unchecked item is a no-go. | Owner decides |
-| Sun 20 Dec 08:00–14:00 | **Cutover**, runbook steps 1–9. Ends with execution disabled and kill switch on. | Owner with phone for 2FA |
-| Sun 20 Dec afternoon–night | Rollback window and post-move checks. | Owner |
-| Mon 21 Dec 14:30 | Market opens. Contabo trading is **still disabled** unless a separate activation approval was given and its checks passed. Hetzner stopped, intact. | — |
+| Fri 18 Dec evening | **Decisions tonight:** merge reviewed PRs (#329 done); is the server trusted? Contabo's reply to the incident, the four account checks (password, API credentials, VNC, reply). If integrity is uncertain, a clean VPS is the safer destination and Saturday is off (see below). Verify the IBKR paper account's US server region; run the read-only connection capture on Hetzner and propose the destination list (G2). Hetzner cleanup. | Owner, Claude |
+| Sat 19 Dec morning [12:00–18:00 UTC] | **Finish gateway enforcement** (G3 DNS evidence, G4 startup order and persistence) and the isolated runtime verification. Independent review of each PR as it lands. | Codex builds, Claude reviews |
+| Sat 19 Dec afternoon, to 16:00 [18:00–22:00 UTC] | Final backup and restore rehearsal on Contabo at the current Alembic head, no IBKR login. Verify every position and its protective stop at IBKR. Kill switch on, autopilot off. Fresh dump and exact row counts. | Owner, Claude |
+| Sat 19 Dec 16:00 [22:00 UTC] | **Go / no-go** against the checklist below. Any unchecked item is a no-go. | Owner decides |
+| Sat 19 Dec evening [from 23:00 UTC] | **Cutover**, runbook steps 1–9: freeze, stop Hetzner backend then gateway, final dump and restore, Contabo gateway read-only with 2FA, reconciliation, backend with execution disabled, validation, DNS. Ends with execution disabled and kill switch on. | Owner with phone for 2FA |
+| Sun 20 Dec | Rollback window and post-move checks. If anything fails to match, roll back and restart the Hetzner gateway (owner approves 2FA) before Monday. | Owner |
+| Mon 21 Dec 08:30 [14:30 UTC] | Market opens. Contabo trading is **still disabled** unless a separate activation approval was given and its checks passed. Hetzner stopped, intact. | — |
 | Week of 21 Dec | Hetzner stays stopped, intact. Watch Contabo for a full trading week; activation approval is separate. | Owner |
 | After ≥1 clean week | Cancel Hetzner (owner's call). | Owner |
 
-## Go / no-go checklist (all must be true by Sunday 20 Dec 07:00 UTC)
+**DNS TTL.** The runbook asks for a lowered TTL at least 24 h ahead, which Friday night
+cannot give. `trade.olbos.us` is behind the Cloudflare proxy, whose records use an
+automatic short TTL, so this is expected to be a non-issue; confirm it before the
+window and record the old records.
+
+**A clean VPS.** If Contabo's integrity stays uncertain, the destination is a fresh VPS.
+Provisioning, hardening, restoring and re-proving the gateway rules on a new host
+cannot be completed safely by Saturday evening; use the Sunday attempt only if all of
+it is done by Sunday 07:00, otherwise the Christmas weekend.
+
+## Go / no-go checklist (all must be true by Saturday 19 Dec 16:00 Tulsa)
 
 **Server trust**
 - [ ] Contabo replied to the incident report, or the owner has accepted the residual risk in writing, or a fresh VPS is in use.
@@ -47,7 +63,7 @@ market holiday). Hetzner keeps running throughout; waiting costs time only.
 - [ ] SSH hardening, ufw (22/80/443 only) and Coolify settings re-verified from Hetzner as the outside vantage point.
 
 **Gateway network gates (offline evidence exists only for the lab; each needs real-host evidence)**
-- [ ] **G1** PR #329 reviewed, marked ready and merged (related-ICMP rule, exact 4004 diagnostic API path, namespace restart containment). Claude review: no material findings, 2026-12-19.
+- [x] **G1** PR #329 reviewed, marked ready and merged (merge `0d82fed9`, 2026-12-19) (related-ICMP rule, exact 4004 diagnostic API path, namespace restart containment). Claude review: no material findings, 2026-12-19.
 - [ ] **G2** Real IBKR destination addresses and account region chosen and **independently verified** by the owner (not inferred from DNS), with TTL/expiry noted. The lab uses the placeholder 8.8.8.8.
 - [ ] **G3** DNS decision: fixed host mappings cover every name the gateway needs, tested with a real gateway start that does **not** log in, or an approved alternative. DNS is fully blocked in the namespace policy.
 - [ ] **G4** Policy installed **before** the vendor process starts, and surviving restart and reboot, on the real host (the lab only proves this for an idle test container).
