@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from ib_insync import IB, Contract, Index, LimitOrder, Option, Stock
 
-from app.broker.write_guard import ib_cancel_order, ib_place_order, make_guarded_ib
+from app.broker.write_guard import ib_cancel_order, ib_place_order, make_guarded_ib, require_writes
 
 from app.broker.broker_interface import (
     CancelSweep,
@@ -631,6 +631,7 @@ class IBKRClient(BrokerInterface):
         with ``filled_quantity`` / ``remaining_quantity`` — they are NEVER reported
         as a clean fill.
         """
+        require_writes("IBKRClient.place_order")        # R1: refuse at the public mutation boundary, before any read or other action
         permit = current_entry_permit()
         self._require_connection()
 
@@ -804,6 +805,7 @@ class IBKRClient(BrokerInterface):
         order for a symbol with no position — the case a position-driven loop
         cannot see — is included.
         """
+        require_writes("IBKRClient.cancel_all_open_orders")        # R1: refuse at the public mutation boundary, before any read or other action
         sweep = CancelSweep()
         try:
             self._require_connection()
@@ -835,6 +837,7 @@ class IBKRClient(BrokerInterface):
         """Cancel all working orders for `symbol` (e.g. a bracket's still-live
         stop/take-profit legs before a manual close). Best-effort per order —
         one already-filled/already-cancelled order doesn't block the rest."""
+        require_writes("IBKRClient.cancel_open_orders")        # R1: refuse at the public mutation boundary, before any read or other action
         self._require_connection()
 
         cancelled = 0
@@ -862,6 +865,7 @@ class IBKRClient(BrokerInterface):
         reports per-order what actually happened rather than a bare count —
         an out-of-hours rejection and a successful cancel must not look alike.
         """
+        require_writes("IBKRClient.cancel_orders_by_id")        # R1: refuse at the public mutation boundary, before any read or other action
         self._require_connection()
 
         wanted = {int(i) for i in order_ids}
@@ -1000,6 +1004,7 @@ class IBKRClient(BrokerInterface):
         widening price step closes the gap for these names instead of
         silently failing every attempt.
         """
+        require_writes("IBKRClient.place_equity_order")        # R1: refuse at the public mutation boundary, before any read or other action
         permit = current_entry_permit()
         self._require_connection()
         stock = Stock(ticker, "SMART", "USD")

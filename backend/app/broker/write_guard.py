@@ -17,6 +17,7 @@ Activation (turning writes on) is a separate, owner-approved act. Nothing in thi
 from __future__ import annotations
 
 import os
+import stat
 import threading
 from typing import Any
 
@@ -85,13 +86,56 @@ def ib_global_cancel(ib: Any) -> Any:
     return ib.reqGlobalCancel()
 
 
+# Outgoing TWS/Gateway API message ids that create, modify or cancel orders or change account configuration:
+#   3 placeOrder (also modification), 4 cancelOrder, 15 reqAutoOpenOrders (binds TWS-entered orders to this client),
+#   19 replaceFA, 21 exerciseOptions, 58 reqGlobalCancel.
+# An unparsable non-empty message is treated as a write: unknown means refuse.
+_IB_MUTATING_MSG_IDS = frozenset({3, 4, 15, 19, 21, 58})
+_wire_guard_installed = False
+
+
+def _ib_message_is_write(msg: str) -> bool:
+    if not msg:
+        return False                                    # a queue flush, nothing new is sent
+    head = msg.split("\0", 1)[0]
+    try:
+        return int(head) in _IB_MUTATING_MSG_IDS
+    except ValueError:
+        return True
+
+
+def install_wire_guard() -> bool:
+    """Patch ``ib_insync.client.Client.sendMsg`` — the one place every serialized outgoing message passes, whichever ``IB``
+    or ``Client`` object, constructor, alias or attribute path produced it. Idempotent. Returns False only if ib_insync is
+    not importable (then no IB object can exist)."""
+    global _wire_guard_installed
+    if _wire_guard_installed:
+        return True
+    try:
+        from ib_insync.client import Client
+    except ImportError:
+        return False
+    original = Client.sendMsg
+
+    def guarded_sendMsg(self, msg):                       # noqa: N802 - ib_insync's name
+        if _ib_message_is_write(msg):
+            require_writes(f"IB wire message {msg.split(chr(0), 1)[0]}")
+        return original(self, msg)
+
+    guarded_sendMsg._olbos_wire_guard = True
+    Client.sendMsg = guarded_sendMsg
+    _wire_guard_installed = True
+    return True
+
+
 def make_guarded_ib() -> Any:
-    """Build an ``IB`` whose own write methods are guarded, so a caller that reaches ``client.ib`` directly (or any other
-    constructor that uses this) still cannot write. ``ib_insync`` is imported here, not at module import."""
+    """Build an ``IB`` whose high-level write methods refuse early (before an order id is even allocated). The wire guard
+    below them applies to every ``IB``/``Client`` regardless of how it was built."""
     from ib_insync import IB
+    install_wire_guard()
 
     class GuardedIB(IB):
-        def placeOrder(self, contract, order):                # noqa: N802 - ib_insync's names
+        def placeOrder(self, contract, order):                # noqa: N802
             require_writes("GuardedIB.placeOrder")
             return super().placeOrder(contract, order)
 
@@ -106,13 +150,48 @@ def make_guarded_ib() -> Any:
     return GuardedIB()
 
 
+try:
+    install_wire_guard()                                      # covers every IB built anywhere once this module is imported
+except Exception:                                             # pragma: no cover - never let an import-time failure open a path
+    logger.critical("could not install the IB wire guard", exc_info=True)
+
+
 # ── HTTP broker writes ─────────────────────────────────────────────────────
 
-def http_write_allowed(method: str, url: str) -> None:
-    """Call before any non-GET request to a broker's trading API."""
-    if str(method).upper() in ("GET", "HEAD", "OPTIONS"):
+_READ_VERBS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def http_write_allowed(method: str, url: str = "") -> None:
+    """Refuse any non-read verb while writes are off. Unknown verbs are writes."""
+    if str(method).upper() in _READ_VERBS:
         return
     require_writes(f"HTTP {str(method).upper()} to a broker trading endpoint")
+
+
+def _default_inner_transport() -> Any:
+    import httpx
+    return httpx.AsyncHTTPTransport()
+
+
+def guarded_async_client(**kwargs: Any) -> Any:
+    """The only way broker trading code builds an HTTP client. Its transport refuses every non-read verb while writes are
+    off, so a bare ``client.request(...)``, ``send`` or any new verb helper is covered, not only ``post``/``delete``."""
+    import httpx
+
+    class GuardedAsyncTransport(httpx.AsyncBaseTransport):
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        async def handle_async_request(self, request: Any) -> Any:
+            http_write_allowed(request.method, str(request.url))
+            return await self._inner.handle_async_request(request)
+
+        async def aclose(self) -> None:
+            await self._inner.aclose()
+
+    if "transport" in kwargs:
+        raise TypeError("guarded_async_client builds its own transport")
+    return httpx.AsyncClient(transport=GuardedAsyncTransport(_default_inner_transport()), **kwargs)
 
 
 # ── startup ────────────────────────────────────────────────────────────────
@@ -121,20 +200,37 @@ class WriteGuardStartupError(RuntimeError):
     pass
 
 
+def _marker_state(marker_dir: str) -> str:
+    """'present' | 'absent'. Any inspection error other than "no such entry" raises: an unreadable or dangling marker
+    must never be read as absent. Only the one named entry is inspected (no directory listing)."""
+    try:
+        st = os.stat(marker_dir)
+    except OSError as exc:
+        raise WriteGuardStartupError(f"{ENV_MARKER_DIR} is set but the directory cannot be inspected ({type(exc).__name__}); refusing to start") from None
+    if not stat.S_ISDIR(st.st_mode):
+        raise WriteGuardStartupError(f"{ENV_MARKER_DIR} is set but is not a directory; refusing to start")
+    path = os.path.join(marker_dir, MARKER_NAME)
+    try:
+        os.lstat(path)                                  # lstat: a dangling symlink still counts as PRESENT
+    except FileNotFoundError:
+        return "absent"
+    except OSError as exc:
+        raise WriteGuardStartupError(f"the host marker cannot be inspected ({type(exc).__name__}); refusing to start") from None
+    return "present"
+
+
 def check_startup() -> None:
     """Fail closed at startup.
 
     * If a host-marker directory is configured (the production candidate mounts the host's ``/etc/olbos`` read-only), it
-      MUST be readable: an unreadable or missing mount is a startup failure, never "marker absent".
+      MUST be inspectable, and the marker must be positively present or absent: any other result is a startup failure.
     * Writes enabled while the manual-start marker is visible is a startup failure. The marker never substitutes for the
       owner's activation: it can only veto.
     """
     marker_dir = os.environ.get(ENV_MARKER_DIR, "").strip()
     marker_present = False
     if marker_dir:
-        if not (os.path.isdir(marker_dir) and os.access(marker_dir, os.R_OK | os.X_OK)):
-            raise WriteGuardStartupError(f"{ENV_MARKER_DIR} is set but the directory is missing or unreadable; refusing to start")
-        marker_present = os.path.exists(os.path.join(marker_dir, MARKER_NAME))
+        marker_present = _marker_state(marker_dir) == "present"
     if writes_enabled() and marker_present:
         raise WriteGuardStartupError(
             f"{ENV_FLAG} is on while the host's manual-start marker is present; refusing to start. "
