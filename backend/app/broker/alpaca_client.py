@@ -26,6 +26,8 @@ from typing import List, Literal, Optional, Sequence
 
 import httpx
 
+from app.broker.write_guard import http_write_allowed
+
 from app.broker.broker_interface import (
     CancelSweep,
     AccountSummary,
@@ -185,12 +187,14 @@ class AlpacaClient(BrokerInterface):
             return resp.json()
 
     async def _post(self, base: str, path: str, body: dict) -> dict:
+        http_write_allowed("POST", f"{base}{path}")          # R1: the HTTP write choke point
         async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
             resp = await client.post(f"{base}{path}", headers=self._headers, json=body)
             resp.raise_for_status()
             return resp.json()
 
     async def _delete(self, base: str, path: str) -> None:
+        http_write_allowed("DELETE", f"{base}{path}")        # R1: the HTTP write choke point
         async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
             resp = await client.delete(f"{base}{path}", headers=self._headers)
             if resp.status_code not in (200, 204, 207):

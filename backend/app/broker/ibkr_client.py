@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from ib_insync import IB, Contract, Index, LimitOrder, Option, Stock
 
+from app.broker.write_guard import ib_cancel_order, ib_place_order, make_guarded_ib
+
 from app.broker.broker_interface import (
     CancelSweep,
     AccountSummary,
@@ -237,7 +239,7 @@ class IBKRClient(BrokerInterface):
     supports_equities: bool = True
 
     def __init__(self) -> None:
-        self.ib = IB()
+        self.ib = make_guarded_ib()
         self._connected = False
         #: Why the last connection attempt failed, surfaced by
         #: GET /api/market/broker. Without it the UI can only say
@@ -578,7 +580,7 @@ class IBKRClient(BrokerInterface):
         """
         children = getattr(trade, "_olbos_bracket_children", ())
         try:
-            self.ib.cancelOrder(trade.order)
+            ib_cancel_order(self.ib, trade.order)
         except Exception:
             logger.warning("Order cancellation could not be requested; outcome unconfirmed", exc_info=True)
             st = trade.orderStatus
@@ -591,7 +593,7 @@ class IBKRClient(BrokerInterface):
             return outcome
         try:
             for child in children:
-                self.ib.cancelOrder(child.order)
+                ib_cancel_order(self.ib, child.order)
         except Exception:
             logger.warning("Bracket child cancellation unconfirmed", exc_info=True)
             return "timeout", outcome[1], outcome[2]
@@ -706,7 +708,7 @@ class IBKRClient(BrokerInterface):
                 self, permit, ticker=spread.underlying, asset_type="options",
             )
             check_entry_permit(permit)
-            trade = self.ib.placeOrder(contract, order)
+            trade = ib_place_order(self.ib, contract, order)
 
             # ── Real-time status + fill event logging ──────────────────────────
             def _on_status(t=trade):
@@ -815,7 +817,7 @@ class IBKRClient(BrokerInterface):
         for trade in trades:
             oid = str(getattr(trade.order, "orderId", "?"))
             try:
-                self.ib.cancelOrder(trade.order)
+                ib_cancel_order(self.ib, trade.order)
                 sweep.cancelled += 1
             except Exception as exc:
                 sweep.unresolved[oid] = f"{type(exc).__name__}: {exc}"
@@ -840,7 +842,7 @@ class IBKRClient(BrokerInterface):
             if trade.contract.symbol.upper() != symbol.upper():
                 continue
             try:
-                self.ib.cancelOrder(trade.order)
+                ib_cancel_order(self.ib, trade.order)
                 cancelled += 1
             except Exception:
                 logger.warning(
@@ -875,7 +877,7 @@ class IBKRClient(BrokerInterface):
                             "detail": "not in the broker's open-order book"})
                 continue
             try:
-                self.ib.cancelOrder(trade.order)
+                ib_cancel_order(self.ib, trade.order)
                 out.append({"order_id": oid, "result": "cancel_sent",
                             "symbol": trade.contract.symbol})
             except Exception as exc:
@@ -1065,7 +1067,7 @@ class IBKRClient(BrokerInterface):
                     f"${stop:.2f}" if stop else "—",
                 )
                 check_entry_permit(permit)
-                t = self.ib.placeOrder(stock, parent)
+                t = ib_place_order(self.ib, stock, parent)
                 # Gateway registration of the parent is asynchronous — submitting
                 # the children immediately can beat it there, and IBKR rejects
                 # both with "Error 135: Can't find order with id" (parentId not
@@ -1090,16 +1092,16 @@ class IBKRClient(BrokerInterface):
                 try:
                     check_entry_permit(permit)
                 except EntryHalted:
-                    self.ib.cancelOrder(parent)
+                    ib_cancel_order(self.ib, parent)
                     return t
                 t._olbos_bracket_children = [
-                    self.ib.placeOrder(stock, child) for child in children
+                    ib_place_order(self.ib, stock, child) for child in children
                 ]
             else:
                 logger.info("Submitting equity order: %s %s x%d @ %s",
                             side, ticker, qty, f"${price:.2f}" if price else "MKT")
                 check_entry_permit(permit)
-                t = self.ib.placeOrder(stock, _build_entry(price))
+                t = ib_place_order(self.ib, stock, _build_entry(price))
 
             # ── Real-time status/fill logging ────────────────────────────────
             def _on_status(tr=t):

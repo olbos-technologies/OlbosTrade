@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "docker-compose.coolify.prod.yml"
-EXPECTED = "2e87d66c319345e39bc21b3e080556d4ae263bc457c6a3fd84c7e397a5f63e40"
+EXPECTED = "70cb82250b5ad0f00e3d0b6336d7e7e0bdecab1558ee387b97e521e6f934eed1"
 
 
 def render(source: bytes) -> str:
@@ -24,6 +24,16 @@ def render(source: bytes) -> str:
     services = services[services.index("services:"):]
     services = services.replace("PROD_", "REHEARSAL_").replace("production_", "rehearsal_")
     services = services.replace("production-only", "disposable").replace("production dashboard", "disposable dashboard")
+    # R1: the production candidate reads the host's /etc/olbos marker directory. The disposable rehearsal must not depend on
+    # (or touch) the host's /etc, so both the mount and the variable that names it are removed here. Writes stay pinned
+    # off ("false") in the rehearsal exactly as in production, so removing the marker check cannot enable anything.
+    if services.count("BROKER_WRITES_HOST_MARKER_DIR") != 1 or services.count("/host-olbos") != 2:
+        raise ValueError("Unexpected R1 marker mount; review isolation before rendering")
+    services = "\n".join(
+        ln for ln in services.split("\n") if "BROKER_WRITES_HOST_MARKER_DIR" not in ln)
+    start = services.index("      - type: bind\n        source: /etc/olbos")
+    end = services.index("          create_host_path: false\n", start) + len("          create_host_path: false\n")
+    services = services[:start] + services[end:]
     # Refuse any previously initialized PGDATA, including a reused rehearsal.
     services = services.replace(
         "        exec docker-entrypoint.sh postgres",
