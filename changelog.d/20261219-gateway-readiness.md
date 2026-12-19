@@ -1,0 +1,4 @@
+## Unreleased — gateway readiness, migration work plan and manual-start safeguards
+
+- Record which gateway/cutover requirements are verified and which are open (G2–G4, backend attachment, host firewall wiring), the owner's decisions (full cutover once verified; offline DNS-name capture with dummy credentials; fail-closed manual gateway start after reboot; primary destination only), the split of work between Codex, Claude and the owner, and the owner's server-integrity review with its scope.
+- On a host that carries `/etc/olbos/gateway-manual-start` (Contabo) the gateway watchdog does nothing, its installer and `replace_ibkr_gateway.sh` refuse, and the runbook says so. The marker is absent on Hetzner, so Hetzner's behaviour is unchanged. No deployment, broker, execution, DNS or schema change.

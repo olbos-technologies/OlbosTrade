@@ -17,6 +17,13 @@ WD="$DIR/ibkr_watchdog.sh"
 LOG="/var/log/ibkr-watchdog.log"
 CRON_LINE="*/5 * * * * $WD >> $LOG 2>&1"
 
+MANUAL_MARKER="${OLBOS_GATEWAY_MANUAL_START_MARKER:-/etc/olbos/gateway-manual-start}"
+if [ -e "$MANUAL_MARKER" ]; then
+  echo "ERROR: $MANUAL_MARKER exists — this is a manual-start gateway host." >&2
+  echo "       A watchdog would restart the gateway outside the startup safeguards. Not installing." >&2
+  exit 1
+fi
+
 if [ ! -f "$WD" ]; then
   echo "ERROR: $WD not found (did you git pull?)." >&2
   exit 1

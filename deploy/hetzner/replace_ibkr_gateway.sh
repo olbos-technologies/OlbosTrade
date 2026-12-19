@@ -44,6 +44,7 @@ JTS="/home/ibgateway/Jts"
 BACKUP_ROOT="${BACKUP_ROOT:-/root}"
 ENV_DIR="${ENV_DIR:-/root}"
 STAMP="${STAMP:-$(date -u +%Y%m%d)}"
+MANUAL_MARKER="${OLBOS_GATEWAY_MANUAL_START_MARKER:-/etc/olbos/gateway-manual-start}"
 # Operator settings carried over. Deliberately excludes IB_GATEWAY_VERSION,
 # TWS_MAJOR_VRSN, TWS_PATH, IBC_PATH, SCRIPT_PATH, *_INI*, HOME and PATH (image-owned).
 ALLOW='^(TWS_USERID|TWS_PASSWORD|TRADING_MODE|GATEWAY_OR_TWS|READ_ONLY_API|TWOFA_TIMEOUT_ACTION|EXISTING_SESSION_DETECTED_ACTION)='
@@ -59,6 +60,9 @@ while [ $# -gt 0 ]; do
 done
 
 die() { echo "refused: $*" >&2; exit 1; }
+
+[ ! -e "$MANUAL_MARKER" ] \
+  || die "$MANUAL_MARKER exists: this is a manual-start host and this script creates a container with --restart unless-stopped"
 
 [[ "$IMAGE" =~ ^ghcr\.io/gnzsnz/ib-gateway@sha256:[0-9a-f]{64}$ ]] \
   || die "--image must be ghcr.io/gnzsnz/ib-gateway@sha256:<64 hex digest>; a tag can move"
