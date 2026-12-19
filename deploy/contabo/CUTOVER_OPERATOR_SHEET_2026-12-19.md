@@ -86,6 +86,12 @@ specification, not a runnable procedure, until they are.
 3. **Run the scripts' safe parts against the actual stack before approval.** The tests use stubs. On the live hosts, read-only: the real
    container, network and service names, the `docker inspect` JSON shapes, the authentication of the routes used (GET only), the `crontab`
    and timer shapes, and the `ss`/`nsenter` output. Fix any mismatch. No transfer, stop, start or login is authorised by this item.
+   **Use the collector:** as root on **Hetzner only**, outside any cutover window, run `python3 deploy/hetzner/preflight_collector.py`. It is
+   read-only by construction (every command is checked against an allowlist; the only request it sends to the application is HTTP GET, from
+   inside the backend container), it refuses to run on the Contabo manual-start host, and its report is paste-safe: no secret, key, order or
+   account identifier, symbol or raw payload, only names, states, counts, field presence and the distinct status and order-type words. Every
+   `FAIL` must be fixed (in the sheet or on the host) and the collector re-run until none remains; every `WARN` is read by hand; the `SUMMARY`
+   line goes in the evidence pack.
 4. **Prove that the IBKR mobile/portal view does not displace the running Gateway session.** Test once, on a weekend, with the owner's
    explicit approval and the backend in Manual mode, while watching `broker_connected` and the gateway log for a session message. If it
    displaces the session, **stop and redesign the S2/S3 verification** (for example a read-only API client with a distinct client id after
@@ -102,6 +108,7 @@ specification, not a runnable procedure, until they are.
    `[::ffff:8.17.22.31]:4001` for IPv4 sessions (observed on Hetzner on 2026-12-19; the script strips the brackets and the mapped prefix) and the
    owner column as `users:(("java",pid=...,fd=...))`. Before approval, run the read-only `ss` commands in the script against the live gateway
    namespace and confirm the script's parsing accepts the real lines, including the listener on port 4002, with no change to anything.
+   The collector's checks `C07` do exactly this, with the same normalisation and the same Java-owner rule as `d2-assert-session.sh`.
 
 ---
 
