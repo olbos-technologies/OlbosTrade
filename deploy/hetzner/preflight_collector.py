@@ -108,20 +108,29 @@ def hist(values, safe):
 def s_health(b):
     return {"status_ok": isinstance(b, dict) and b.get("status") == "ok",
             "broker_connected": b.get("broker_connected") if isinstance(b, dict) and isinstance(b.get("broker_connected"), bool) else None}
+def qty_ok(o):
+    q, r = o.get("quantity"), o.get("remaining")
+    num_ = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    return num_(q) and num_(r) and q > 0 and 0 < r <= q
 def s_orders(b):
     if not isinstance(b, dict):
         return None
-    orders = b.get("orders") if isinstance(b.get("orders"), list) else []
-    orders = [o for o in orders if isinstance(o, dict)]
+    raw = b.get("orders")
+    is_list = isinstance(raw, list)
+    rows = raw if is_list else []
+    orders = [o for o in rows if isinstance(o, dict)]
     missing = {f: sum(1 for o in orders if o.get(f) in (None, "")) for f in REQUIRED}
     stops = sum(1 for o in orders if o.get("order_type") in ("STP", "STP LMT") and not o.get("stop_price"))
     st, st_unknown = hist([o.get("status") for o in orders], SAFE_STATUS)
     ty, ty_unknown = hist([o.get("order_type") for o in orders], SAFE_TYPES)
-    return {"top_level_complete": all(k in b for k in TOP), "available": b.get("available") is True,
+    pos = b.get("positions_without_stop")
+    return {"top_level_complete": all(k in b for k in TOP), "orders_is_list": is_list, "available": b.get("available") is True,
             "source_refreshed": b.get("source") == "refreshed", "reliable": b.get("unprotected_is_reliable") is True,
-            "order_count": min(len(orders), 10**6), "protective_order_count": num(b.get("protective_order_count")),
+            "order_count": min(len(orders), 10**6), "malformed_rows": min(len(rows) - len(orders), 10**6),
+            "declared_order_count": num(b.get("order_count")), "protective_order_count": num(b.get("protective_order_count")),
             "open_position_count": num(b.get("open_position_count")),
-            "without_stop_count": len(b.get("positions_without_stop")) if isinstance(b.get("positions_without_stop"), list) else None,
+            "without_stop_count": len(pos) if isinstance(pos, list) else None,
+            "bad_quantities": sum(1 for o in orders if not qty_ok(o)),
             "missing_required": {k: v for k, v in missing.items() if v}, "stop_without_trigger": stops,
             "statuses": st, "statuses_unknown": st_unknown, "types": ty, "types_unknown": ty_unknown}
 def s_mode(b):
@@ -200,19 +209,24 @@ def _owner(field: str | None) -> str:
     return OWNERS.get(m.group(1), "other") if m else "none"
 
 
-def parse_established(text: str) -> list[dict]:
-    rows = []
+def parse_established(text: str) -> tuple[list[dict], int]:
+    """Returns (validated rows, number of non-empty lines that could not be parsed). Dropped lines are counted, never hidden."""
+    rows, dropped = [], 0
     for line in text.splitlines():
+        if not line.strip():
+            continue
         parts = line.split(None, 4)
         if len(parts) < 4:
+            dropped += 1
             continue
         ip, port = normalise_peer(parts[3]), parts[3].rsplit(":", 1)[-1]
         try:
             ipaddress.ip_address(ip)
         except ValueError:
-            continue                                               # an unparsable peer is dropped, never echoed
+            dropped += 1                                           # an unparsable peer is counted, never echoed
+            continue
         rows.append({"ip": ip, "port": int(port) if port.isdigit() else None, "owner": _owner(parts[4] if len(parts) > 4 else None)})
-    return rows
+    return rows, dropped
 
 
 def parse_listener(text: str) -> list[str]:
@@ -223,8 +237,50 @@ def _int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def _count(v) -> bool:
+    return _int(v) and 0 <= v < 10**9
+
+
+def _bool(v) -> bool:
+    return isinstance(v, bool)
+
+
+def _hist(h, vocab) -> bool:
+    return isinstance(h, dict) and all(k in vocab and _count(v) and v > 0 for k, v in h.items())
+
+
+STATUS_VOCAB = {"PreSubmitted", "Submitted", "Cancelled", "Filled", "Inactive", "PendingSubmit", "PendingCancel", "ApiPending", "ApiCancelled"}
+TYPE_VOCAB = {"STP", "STP LMT", "LMT", "MKT", "TRAIL", "TRAIL LIMIT", "MOC", "LOC"}
+MODES = {"manual", "copilot", "autopilot", "unknown"}
+ORDER_KEYS = {"top_level_complete", "orders_is_list", "available", "source_refreshed", "reliable", "order_count", "malformed_rows",
+              "declared_order_count", "protective_order_count", "open_position_count", "without_stop_count", "bad_quantities",
+              "missing_required", "stop_without_trigger", "statuses", "statuses_unknown", "types", "types_unknown"}
+ORDER_BOOLS = ("top_level_complete", "orders_is_list", "available", "source_refreshed", "reliable")
+ORDER_COUNTS = ("order_count", "malformed_rows", "declared_order_count", "protective_order_count", "open_position_count",
+                "without_stop_count", "bad_quantities", "stop_without_trigger", "statuses_unknown", "types_unknown")
+
+
+def _valid_summary(name: str, s) -> bool:
+    """Exact keys, exact types, fixed vocabularies. Anything else is rejected, so nothing unvalidated can be printed."""
+    if not isinstance(s, dict):
+        return False
+    if name == "health":
+        return set(s) == {"status_ok", "broker_connected"} and _bool(s["status_ok"]) and _bool(s["broker_connected"])
+    if name == "execution_mode":
+        return set(s) == {"mode"} and s["mode"] in MODES
+    if name == "kill_switch":
+        return set(s) == {"engaged"} and _bool(s["engaged"])
+    if name == "pending":
+        return set(s) == {"count"} and _count(s["count"])
+    if set(s) != ORDER_KEYS:
+        return False
+    return (all(_bool(s[k]) for k in ORDER_BOOLS) and all(_count(s[k]) for k in ORDER_COUNTS)
+            and _hist(s["statuses"], STATUS_VOCAB) and _hist(s["types"], TYPE_VOCAB)
+            and _hist(s["missing_required"], set(REQUIRED_FIELDS)))
+
+
 def validate_probe(stdout: str) -> dict | None:
-    """The host never trusts the probe's output: exact keys, exact types, or the whole result is rejected."""
+    """The host never trusts the probe's output: exact keys, exact types and vocabularies, or the whole result is rejected."""
     try:
         data = json.loads(stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -234,26 +290,10 @@ def validate_probe(stdout: str) -> dict | None:
     for name, entry in data.items():
         if not isinstance(entry, dict) or set(entry) != {"status", "summary"} or not _int(entry["status"]):
             return None
-        if entry["status"] != 200 and entry["summary"] is not None:
-            return None
-    s = {n: data[n]["summary"] for n in ROUTES}
-    if data["health"]["status"] == 200 and not (isinstance(s["health"], dict) and set(s["health"]) == {"status_ok", "broker_connected"}):
-        return None
-    if data["execution_mode"]["status"] == 200 and not (isinstance(s["execution_mode"], dict) and s["execution_mode"].get("mode") in
-                                                        {"manual", "copilot", "autopilot", "unknown"}):
-        return None
-    if data["kill_switch"]["status"] == 200 and not (isinstance(s["kill_switch"], dict) and set(s["kill_switch"]) == {"engaged"}):
-        return None
-    if data["pending"]["status"] == 200 and not (isinstance(s["pending"], dict) and set(s["pending"]) == {"count"}):
-        return None
-    if data["open_orders"]["status"] == 200:
-        o = s["open_orders"]
-        keys = {"top_level_complete", "available", "source_refreshed", "reliable", "order_count", "protective_order_count",
-                "open_position_count", "without_stop_count", "missing_required", "stop_without_trigger", "statuses",
-                "statuses_unknown", "types", "types_unknown"}
-        if not (isinstance(o, dict) and set(o) == keys and _int(o["order_count"]) and _int(o["stop_without_trigger"])
-                and isinstance(o["statuses"], dict) and isinstance(o["types"], dict) and isinstance(o["missing_required"], dict)
-                and all(_int(v) for d in (o["statuses"], o["types"], o["missing_required"]) for v in d.values())):
+        if entry["status"] == 200:
+            if not _valid_summary(name, entry["summary"]):
+                return None
+        elif entry["summary"] is not None:
             return None
     return data
 
@@ -342,6 +382,9 @@ def collect(run=_run, which=None, host_checks=None) -> Report:
             r.fail("C03", f"network #{i}: could not read its members")
             continue
         members = mem.stdout.split()
+        if not members or BACKEND not in members:
+            r.fail("C03", f"network #{i}: member list is empty or does not contain the inspected backend")
+            continue
         strangers = [m for m in members if m not in (BACKEND, DB, GATEWAY)]
         (r.passed if not strangers else r.warn)("C03", f"network #{i}: {len(members)} member(s), {len(strangers)} outside the sheet's allowed set")
 
@@ -389,6 +432,21 @@ def collect(run=_run, which=None, host_checks=None) -> Report:
             complete = (o["top_level_complete"] and o["available"] and o["source_refreshed"] and o["reliable"]
                         and _int(o["protective_order_count"]) and _int(o["open_position_count"]) and _int(o["without_stop_count"]))
             (r.passed if complete else r.fail)("C06", "the open-orders payload has every top-level field and is freshly read and reliable")
+            h, m = data["health"]["summary"], data["execution_mode"]["summary"]
+            (r.passed if h and h["status_ok"] else r.fail)("C06", f"health reports status ok: {bool(h and h['status_ok'])}")
+            (r.passed if h and h["broker_connected"] else r.fail)("C06", f"health reports the broker connected: {bool(h and h['broker_connected'])}")
+            (r.passed if m and m["mode"] != "unknown" else r.fail)("C06", "execution mode is one of the known values")
+            consistent = (o["orders_is_list"] and o["malformed_rows"] == 0 and o["declared_order_count"] == o["order_count"]
+                          and sum(o["statuses"].values()) + o["statuses_unknown"] == o["order_count"]
+                          and sum(o["types"].values()) + o["types_unknown"] == o["order_count"]
+                          and o["protective_order_count"] <= o["order_count"] and o["bad_quantities"] == 0)
+            (r.passed if consistent else r.fail)(
+                "C06", f"open-orders payload is internally consistent (orders is a list, {o['malformed_rows']} malformed row(s), "
+                       f"declared vs counted orders agree, histograms add up, {o['bad_quantities']} bad quantity row(s))")
+            covered = (o["without_stop_count"] == 0 and (o["open_position_count"] == 0 or o["order_count"] > 0))
+            (r.passed if covered else r.fail)(
+                "C06", f"positions without a stop: {o['without_stop_count']}; open positions {o['open_position_count']} vs resting orders "
+                       f"{o['order_count']} (a diagnostic only; it does not prove stop coverage)")
             bad = {**o["missing_required"]}
             (r.passed if not bad and not o["stop_without_trigger"] else r.fail)(
                 "C06", f"orders missing required fields: {bad or 'none'}; stop orders without a trigger: {o['stop_without_trigger']}")
@@ -419,7 +477,11 @@ def collect(run=_run, which=None, host_checks=None) -> Report:
         if not _ok(est):
             r.fail("C07", "could not read the gateway namespace's established sessions")
         else:
-            rows = parse_established(est.stdout)
+            rows, dropped = parse_established(est.stdout)
+            (r.passed if dropped == 0 else r.fail)("C07", f"established-session lines that could not be parsed: {dropped}")
+            unowned = sum(1 for x in rows if x["owner"] != "java")
+            if unowned:
+                r.warn("C07", f"{unowned} established session(s) to port 4000/4001 are not owned by the gateway's Java process (unresolved)")
             r.info("C07", "established broker sessions (validated addresses only): " + json.dumps(rows))
             (r.passed if any(x["owner"] == "java" and x["port"] in BROKER_PORTS for x in rows) else r.fail)(
                 "C07", "at least one Java-owned session to port 4000 or 4001 parses")

@@ -260,8 +260,9 @@ def test_established_parsing_validates_addresses_and_owners():
     text = ('0 0 172.18.0.2:41732 [::ffff:8.17.22.31]:4001 users:(("java",pid=77,fd=88))\n'
             '0 0 172.18.0.2:41733 SENTINEL_STATUS:4000 users:(("java",pid=77,fd=89))\n'
             '0 0 172.18.0.2:1 8.17.22.31:4000 users:(("zzqx-binary",pid=1,fd=2))\n')
-    rows = pc.parse_established(text)
+    rows, dropped = pc.parse_established(text)
     assert rows == [{"ip": "8.17.22.31", "port": 4001, "owner": "java"}, {"ip": "8.17.22.31", "port": 4000, "owner": "other"}]
+    assert dropped == 1                                           # the unparsable peer is counted, not hidden
 
 
 def test_listener_owners_are_a_fixed_vocabulary():
@@ -376,6 +377,10 @@ def test_a_failed_read_is_a_FAIL_never_a_pass(name, match):
     ("ports published", lambda a: len(a) > 4 and a[3:5] == ["inspect", "-f"] and "Ports" in a[5], '{"8000/tcp":[{"HostPort":"8000"}]}'),
     ("restart policy wrong shape", lambda a: len(a) > 4 and a[3:5] == ["inspect", "-f"] and "RestartPolicy" in a[5], '{"Name":"zzqx"}'),
     ("pid not a number", lambda a: len(a) > 4 and a[3:5] == ["inspect", "-f"] and "Pid" in a[5], "abc"),
+    ("network members empty", lambda a: len(a) > 3 and a[3] == "network", ""),
+    ("network members lack the backend", lambda a: len(a) > 3 and a[3] == "network", "olbostrade-db ibkr-gateway "),
+    ("a malformed established line hides beside a good one", lambda a: a[0] == "nsenter" and a[-1] != pc.SS_LISTEN[-1],
+     '0 0 172.18.0.2:41732 [::ffff:8.17.22.31]:4001 users:(("java",pid=77,fd=88))\ngarbage\n'),
     ("empty networks", lambda a: len(a) > 4 and a[3:5] == ["inspect", "-f"] and "Networks" in a[5], ""),
     ("no java listener", lambda a: a[0] == "nsenter" and a[-1] == pc.SS_LISTEN[-1], 'LISTEN 0 5 0.0.0.0:4002 0.0.0.0:* users:(("socat",pid=1,fd=1))\n'),
     ("no established session", lambda a: a[0] == "nsenter" and a[-1] != pc.SS_LISTEN[-1], ""),
@@ -407,6 +412,77 @@ def test_route_problems_fail_the_report(mutate):
     mutate(d)
     rep, _ = _levels(FakeHost(probe=json.dumps(d)))
     assert rep.counts["FAIL"] >= 1, rep.lines
+
+
+def _summary(**kw):
+    d = json.loads(_valid_probe_json())
+    return d
+
+
+HOSTILE = [
+    ("kill engaged is a string", lambda d: d["kill_switch"]["summary"].__setitem__("engaged", "SENTINEL")),
+    ("kill engaged is null", lambda d: d["kill_switch"]["summary"].__setitem__("engaged", None)),
+    ("health status truthy not bool", lambda d: d["health"]["summary"].__setitem__("status_ok", 1)),
+    ("broker_connected null", lambda d: d["health"]["summary"].__setitem__("broker_connected", None)),
+    ("pending count bool", lambda d: d["pending"]["summary"].__setitem__("count", True)),
+    ("pending count negative", lambda d: d["pending"]["summary"].__setitem__("count", -1)),
+    ("pending count huge", lambda d: d["pending"]["summary"].__setitem__("count", 10**12)),
+    ("unknown statuses key", lambda d: d["open_orders"]["summary"]["statuses"].__setitem__("SENTINEL_STATUS", 1)),
+    ("unknown types key", lambda d: d["open_orders"]["summary"]["types"].__setitem__("ZZQX", 1)),
+    ("unknown missing_required key", lambda d: d["open_orders"]["summary"]["missing_required"].__setitem__("DU1234567", 1)),
+    ("histogram value not int", lambda d: d["open_orders"]["summary"]["statuses"].__setitem__("PreSubmitted", "SENTINEL")),
+    ("histogram value zero", lambda d: d["open_orders"]["summary"]["statuses"].__setitem__("PreSubmitted", 0)),
+    ("bool flag is a string", lambda d: d["open_orders"]["summary"].__setitem__("reliable", "SENTINEL")),
+    ("bool flag is truthy int", lambda d: d["open_orders"]["summary"].__setitem__("available", 1)),
+    ("count is null", lambda d: d["open_orders"]["summary"].__setitem__("protective_order_count", None)),
+    ("count is bool", lambda d: d["open_orders"]["summary"].__setitem__("order_count", True)),
+    ("extra key in orders summary", lambda d: d["open_orders"]["summary"].__setitem__("account", "DU1234567")),
+    ("missing key in orders summary", lambda d: d["open_orders"]["summary"].pop("bad_quantities")),
+    ("mode outside vocabulary", lambda d: d["execution_mode"]["summary"].__setitem__("mode", "SENTINEL")),
+]
+
+
+@pytest.mark.parametrize("name,mutate", HOSTILE, ids=[h[0] for h in HOSTILE])
+def test_hostile_summaries_are_rejected_before_they_can_be_printed(name, mutate):
+    d = json.loads(_valid_probe_json())
+    mutate(d)
+    assert pc.validate_probe(json.dumps(d)) is None
+    rep, _ = _levels(FakeHost(probe=json.dumps(d)))
+    assert rep.counts["FAIL"] >= 1
+    assert not any(s in "\n".join(rep.lines) for s in SENTINELS)
+
+
+@pytest.mark.parametrize("name,mutate", [
+    ("health status not ok", lambda d: d["health"]["summary"].__setitem__("status_ok", False)),
+    ("broker disconnected", lambda d: d["health"]["summary"].__setitem__("broker_connected", False)),
+    ("mode unknown", lambda d: d["execution_mode"]["summary"].__setitem__("mode", "unknown")),
+    ("positions open but no orders and no unprotected list", lambda d: d["open_orders"]["summary"].update(
+        order_count=0, declared_order_count=0, protective_order_count=0, open_position_count=2, statuses={}, types={})),
+    ("positions without stop", lambda d: d["open_orders"]["summary"].__setitem__("without_stop_count", 1)),
+    ("malformed rows dropped by the probe", lambda d: d["open_orders"]["summary"].__setitem__("malformed_rows", 1)),
+    ("orders was not a list", lambda d: d["open_orders"]["summary"].__setitem__("orders_is_list", False)),
+    ("declared count disagrees", lambda d: d["open_orders"]["summary"].__setitem__("declared_order_count", 5)),
+    ("histograms do not add up", lambda d: d["open_orders"]["summary"].__setitem__("statuses", {"PreSubmitted": 3})),
+    ("protective exceeds total", lambda d: d["open_orders"]["summary"].__setitem__("protective_order_count", 9)),
+    ("bad quantities", lambda d: d["open_orders"]["summary"].__setitem__("bad_quantities", 1)),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_a_200_with_a_bad_state_is_never_a_clean_result(name, mutate):
+    d = json.loads(_valid_probe_json())
+    mutate(d)
+    assert pc.validate_probe(json.dumps(d)) is not None           # well-formed, so the CHECKS must catch it
+    rep, _ = _levels(FakeHost(probe=json.dumps(d)))
+    assert rep.counts["FAIL"] >= 1, rep.lines
+
+
+def test_the_probe_reports_malformed_rows_non_list_orders_and_bad_quantities():
+    rows = [_order(), "SENTINEL_STATUS", None, _order(remaining=0), _order(quantity=-1)]
+    s = pc.validate_probe(_run_probe(_good_responses(rows)))["open_orders"]["summary"]
+    assert s["malformed_rows"] == 2 and s["bad_quantities"] == 2 and s["order_count"] == 3 and s["declared_order_count"] == 5
+    bad = _good_responses(**{"/api/portfolio/open-orders": (200, json.dumps({
+        "available": True, "source": "refreshed", "unprotected_is_reliable": True, "order_count": 0, "protective_order_count": 0,
+        "open_position_count": 1, "positions_without_stop": [], "orders": "SENTINEL_STATUS"}).encode())})
+    s = pc.validate_probe(_run_probe(bad))["open_orders"]["summary"]
+    assert s["orders_is_list"] is False and s["order_count"] == 0
 
 
 def test_warnings_are_never_a_clean_exit(monkeypatch, capsys):
