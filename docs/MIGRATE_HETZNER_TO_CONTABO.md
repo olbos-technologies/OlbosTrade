@@ -1,5 +1,14 @@
 # Migrating the VPS from Hetzner to Contabo
 
+> **STATUS OF THIS DOCUMENT (2026-12-19).** "Phase 0" to "Phase 6" and the first "Rollback"
+> section below are the **generic procedure written before the Contabo-specific design**. They
+> are **not authoritative for this move** and their commands must not be copied. In
+> particular they predate the manual-start gateway posture, requirement R1 (no broker
+> writes on Contabo before activation approval) and the Coolify raw-compose deployment.
+> The authoritative sequence is `deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md`, with
+> `deploy/contabo/MIGRATION_WORKPLAN_2026-12-19.md`, and the "Amended IBKR gateway handover"
+> section at the end of this file. **Where any of them disagree, the operator sheet wins.**
+
 > **Read this first.** `deploy/contabo/README.md` (OPS-2) and
 > `deploy/contabo/PRODUCTION_MIGRATION.md` (OPS-3, with OPS-4 to OPS-4.6C) are the
 > authoritative, stricter plan: Coolify Raw-mode networking checks, a fresh
@@ -43,7 +52,7 @@ the old stack *before* the new one is started, and keeps execution in Manual mod
 | TLS state | volumes `docker_caddy-data`, `docker_caddy-config` (external) | Optional to copy. Fresh issuance is fine if DNS points at the new box; the compose file expects these volumes to exist (see below) |
 | ML models | `backend/ml/model_registry/` (not in git, mounted read-only) | Copy the directory |
 | IB Gateway | separate container `ibkr-gateway`, volume `ibkr-gateway_ibkr_settings`, network `docker_default` | Recreated with `docker run` from `deploy/hetzner/README.md`; needs IBKR credentials and a 2FA approval |
-| Cron / watchdogs | `install_backup_cron.sh`, `install_ibkr_watchdog.sh`, `install_mem_sampler.sh` | Re-run on the new host |
+| Cron / watchdogs | `install_backup_cron.sh`, `install_mem_sampler.sh` (**not** `install_ibkr_watchdog.sh` on Contabo) | Re-run on the new host |
 | Backups | `/opt/olbostrade-backups` | Local only today; no off-site copy was configured as of `PAPER_PILOT_READINESS.md`. Fix this as part of the move |
 | DNS | `trade.olbos.us` (Caddyfile site) | A/AAAA record to the new IP |
 
@@ -151,18 +160,16 @@ HEAD` on both) before the first start.
 
 ## Phase 3 — Gateway and application (new host)
 
-1. Start the gateway using the command from `deploy/hetzner/README.md`
-   ("Start the gateway"), with `TRADING_MODE=paper`. Credentials come from the
-   operator, typed on the host, not from this repo. Approve 2FA on the IBKR app
-   and confirm `docker logs ibkr-gateway --tail 30` shows "Login has
-   completed". If login is refused, the cause is likely IBKR's new-location
-   check; resolve in the IBKR account, not by changing the app.
+1. *Legacy, do not follow on Contabo.* This step started the gateway with the Hetzner
+   `docker run ... --restart unless-stopped` command. On Contabo the gateway is started only by
+   the reviewed manual-start script (work-plan item 3) after the network policy is verified,
+   with the owner approving 2FA; nothing may start it automatically.
 2. Bring the stack up **in Manual mode with execution disabled** (the mode is persisted
    in the database restored in Phase 2; verify, do not assume):
 
-   ```bash
-   bash deploy/hetzner/up.sh       # first start, builds images
-   ```
+   *Legacy, do not run on Contabo:* `deploy/hetzner/up.sh` is the Hetzner-style compose start.
+   On Contabo the application runs from the Coolify raw-compose resource, and no backend
+   may be given broker access until requirement R1 is implemented and tested.
 
    Caddy will request a certificate only once DNS points at this host, so
    until Phase 4 the HTTPS name will not serve. Use an SSH tunnel to
@@ -196,8 +203,8 @@ cron and the memory sampler only.
 
 ```bash
 bash deploy/hetzner/install_backup_cron.sh
-bash deploy/hetzner/install_ibkr_watchdog.sh
 bash deploy/hetzner/install_mem_sampler.sh
+# The gateway watchdog is deliberately NOT installed on Contabo (its installer refuses).
 ```
 
 - Configure an **off-site** backup target (`BACKUP_RCLONE_REMOTE` or
@@ -218,11 +225,15 @@ bash deploy/hetzner/install_mem_sampler.sh
 
 ## Rollback
 
-Before DNS has moved and before execution is re-enabled: restart the old
-`backend`, `frontend` and `ibkr-gateway` on Hetzner, re-enable its watchdog
-cron, and shut down the new stack. Data written on the new box after the
-cut-over would have to be dumped and brought back; this is why trading stays
-disabled until Phase 6.
+*Legacy generic summary; the authoritative rollback is Part D of the operator sheet.*
+Before DNS has moved and before execution is re-enabled:
+
+1. **Stop and verify Contabo first**: stop its backend, then its gateway, and confirm no
+   Contabo gateway session or process remains. Never have two gateway sessions.
+2. Only then start Hetzner's gateway (its restart policy and watchdog stay suppressed until
+   a **fresh** login and a verified broker book), then its backend in Manual mode.
+3. Data written on the new box after the cut-over would have to be dumped and brought back;
+   this is why trading stays disabled until Phase 6.
 
 ## Checks after the move
 
@@ -230,7 +241,7 @@ disabled until Phase 6.
 - Execution mode (Manual), paper mode, allocation limits and guardrails status
   read the same as before the move.
 - Backend log shows no repeated "Failed to connect to IBKR".
-- Cron has the backup, watchdog and sampler entries.
+- Cron has the backup and sampler entries (and **no** gateway watchdog on Contabo).
 - A restore from the newest backup has been rehearsed into a scratch database.
 
 ## Implications
@@ -351,7 +362,8 @@ approve 2FA in time.
 
 Before any write to the Contabo database and before any broker activity on Contabo:
 
-1. Stop the Contabo backend, then the Contabo gateway. Preserve its volumes.
+1. Stop the Contabo backend, then the Contabo gateway. Preserve its volumes. **Verify** no
+   Contabo gateway container or session remains before touching Hetzner.
 2. On Hetzner, start the gateway first, and the operator approves 2FA; confirm the
    session is up and that positions, orders and stops still match the step 1 record.
 3. Start the Hetzner backend and confirm health; keep the mode Manual until

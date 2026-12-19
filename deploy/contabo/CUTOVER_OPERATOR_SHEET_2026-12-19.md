@@ -1,52 +1,83 @@
-# Cutover operator sheet — Hetzner half, database transfer, rollback (DRAFT)
+# Cutover operator sheet — Hetzner half, database transfer, rollback (DRAFT v2)
 
-**Draft for the owner's review. It authorises nothing.** Do not run any step until the owner
-has given the separate cutover approval. The Contabo gateway, backend-attachment and DNS steps
-(Part C) are **placeholders**: they depend on Codex's items 2–5 and will be filled in from the
-merged, reviewed designs. Times are the operator's; record them as you go.
+**Draft for the owner's review. It authorises nothing.** Do not run any step until the owner has
+given the separate cutover approval. Revised after Codex's independent review of v1.
 
-Read with `docs/MIGRATE_HETZNER_TO_CONTABO.md`, `deploy/contabo/CUTOVER_PLAN_2026-12-19.md` and
-`deploy/contabo/MIGRATION_WORKPLAN_2026-12-19.md`.
+The Contabo gateway, backend-attachment and DNS steps (Part C) are **placeholders**, and they
+carry a hard precondition: **requirement R1** (`R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`)
+must be implemented, tested and independently reviewed **before any Contabo backend is given
+broker access**. Until then this sheet stops after Part B.
 
-## Three rules that override everything below
+Read with `deploy/contabo/CUTOVER_PLAN_2026-12-19.md`, `deploy/contabo/MIGRATION_WORKPLAN_2026-12-19.md`
+and `deploy/contabo/FREEZE_SAFETY_VERIFICATION_2026-12-19.md`. The generic phases in
+`docs/MIGRATE_HETZNER_TO_CONTABO.md` are legacy; **this sheet wins** where they differ.
+
+## Rules that override everything below
 
 1. **Never press the kill switch.** It cancels every open order, **protective stops included**,
-   and flattens all positions with market orders (outside market hours they queue for the next
-   open). The freeze is **Manual execution mode**, which sends no orders and touches none.
-2. **Resting protective stops at IBKR are the safety net.** Nothing in this sheet cancels or
-   modifies an order. If any step asks for that, stop.
-3. **One gateway session at a time.** Hetzner's gateway uses `primaryoverride`: if it restarts
-   it takes the paper session from whoever holds it.
+   and flattens all positions with market orders (outside market hours they queue for the open).
+2. **Manual mode is a soft freeze, not a quiescence barrier.** It stops *new automated* entries
+   at the dispatch step. It does not stop an entry that already passed that step, it does not
+   block the dashboard's approval and manual-trade routes, and it does not stop the scheduler's
+   order cancellers. The barrier is what comes after it: the frontend stopped, the backend
+   stopped, the claims table clean, and a fresh broker-side snapshot that matches the baseline.
+3. **Resting protective stops at IBKR are the safety net. Nothing in this sheet cancels,
+   modifies or places an order.** If anything is in flight, unknown or different, it is a
+   **hard stop**: do not try to cancel or "fix" it; tell Claude.
+4. **One gateway session at a time.** Hetzner's gateway uses `primaryoverride`: a restart takes
+   the paper session from whoever holds it.
+5. **No raw account records in chat or notes.** Never print `orders`, order ids, account ids,
+   screenshots with account numbers, or any key. Share counts, tickers, quantities and pass/fail.
 
-**Stop conditions** (any one: stop, do not continue, tell Claude): a position without a resting
-stop; any position, order or stop that differs from the Part A record; a restore exit code other
-than 0 or any row-count difference; a second gateway session; the operator cannot approve 2FA in
-time; any command output that is not what this sheet says to expect.
+**Stop conditions** (any one: stop, do not continue, tell Claude): a position without a resting stop;
+a difference between any snapshot and the baseline; a working entry order, an in-flight entry or a
+claim in `submitted`/`unknown`; a command with a non-zero exit status; a restore exit code other than 0
+or any row-count difference; a second gateway session; the operator cannot approve 2FA in time; any
+output that is not what this sheet says to expect.
 
-Prompts: **H** = `root@Olbos` (Hetzner), **C** = `root@vmi3775898` (Contabo). Never paste a
-password, key, token or 2FA code into the chat. Outputs below contain none.
+Prompts: **H** = `root@Olbos` (Hetzner), **C** = `root@vmi3775898` (Contabo).
+
+### The four broker-side snapshots (owner, IBKR mobile app or portal, view only)
+
+Record, **by hand and without account numbers**, for every position: ticker, quantity, and whether a
+resting stop exists; plus the count of any other open orders. Take it at **S0** (baseline, before the
+freeze), **S1** (after the freeze and the frontend stop), **S2** (after the backend stop, gateway still
+up) and **S3** (after the gateway stop). Each must equal S0. Any difference, unknown or in-flight order
+is a hard stop.
 
 ---
 
-## Part A — Hetzner: freeze and record (H)
+## Part A — Hetzner: freeze, quiesce, record (H)
 
-**A1. Preconditions the day before** (owner): positions and stops checked in the IBKR mobile app
-(view only), the daily 06:10 UTC backup arrived off-site, `git rev-parse HEAD` noted.
+Run the scripts as files (`bash script.sh`), never pasted into an interactive shell with `set -e`.
 
-**A2. Record the state before touching anything.**
+**A1. Preconditions (the day before, owner):** S0 taken; the 06:10 UTC backup arrived off-site;
+`git -C /opt/olbostrade rev-parse HEAD` noted; no one else logged into the dashboard or IBKR.
+
+**A2. Redacted record before touching anything.**
 ```bash
-cd /opt/olbostrade
-mkdir -p /root/cutover && cd /root/cutover
-date -u +%FT%TZ | tee a2-time.txt
-git -C /opt/olbostrade rev-parse HEAD | tee a2-commit.txt
+umask 077; install -d -m 700 /root/cutover; cd /root/cutover
+{ date -u +%FT%TZ; git -C /opt/olbostrade rev-parse HEAD; } | tee a2-time-commit.txt
 docker ps --format '{{.Names}} {{.Status}}' | tee a2-containers.txt
-docker exec olbostrade-db psql -U olbosquant -d olbostrade -Atc "select version_num from alembic_version" | tee a2-alembic.txt
-docker exec olbostrade-backend python3 -c 'import json,urllib.request as u; print(json.load(u.urlopen("http://127.0.0.1:8000/api/portfolio/open-orders",timeout=15)))' > a2-open-orders.json 2>&1; head -c 600 a2-open-orders.json
+docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' ibkr-gateway | tee prior-restart-policy.txt
+crontab -l > crontab.before
+docker exec -i olbostrade-backend python3 - <<'PY' | tee a2-orders-summary.txt
+import os, json, urllib.request
+req = urllib.request.Request("http://127.0.0.1:8000/api/portfolio/open-orders",
+                             headers={"X-Api-Key": os.environ["SECRET_KEY"]})
+d = json.load(urllib.request.urlopen(req, timeout=15))
+print({k: d.get(k) for k in ("available", "source", "unprotected_is_reliable", "order_count",
+                              "protective_order_count", "open_position_count")})
+print("protected_tickers:", d.get("protected_tickers"))
+print("positions_without_stop:", [(x.get("ticker"), x.get("quantity")) for x in d.get("positions_without_stop", [])])
+PY
 ```
-Screenshot the dashboard positions, open orders and **Stop coverage**. Expected: every position
-has a stop. If the open-orders call returns 401, tell Claude; do not look for a key.
+This prints a **whitelisted summary only**; the raw `orders` list (which carries order and account
+identifiers) is never printed or saved. Expected: `source` `refreshed`, `unprotected_is_reliable` `True`,
+`order_count` equal to `protective_order_count`, `positions_without_stop` empty. If the call returns
+401, do not look for a key: rely on S0 and the dashboard's Stop coverage panel (redact before saving).
 
-**A3. Freeze new entries: Manual mode.** The key is read *inside* the container and never printed.
+**A3. Soft freeze: Manual mode, with confirmed persistence.** The key is read inside the container.
 ```bash
 docker exec -i olbostrade-backend python3 - <<'PY'
 import os, json, urllib.request
@@ -55,161 +86,212 @@ def call(method, path, body=None):
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Content-Type": "application/json", "X-Api-Key": os.environ["SECRET_KEY"]})
     return json.load(urllib.request.urlopen(req, timeout=15))
-print("set  ", call("POST", "/api/trade-desk/execution-mode", {"mode": "manual"}))
-print("mode ", call("GET",  "/api/trade-desk/execution-mode"))
+r = call("POST", "/api/trade-desk/execution-mode", {"mode": "manual"})
+print("set  ", {k: r.get(k) for k in ("mode", "persistence")})
+print("mode ", call("GET",  "/api/trade-desk/execution-mode").get("mode"))
 print("kill ", call("GET",  "/api/trade-desk/kill-switch"))
+print("pending approvals:", call("GET", "/api/trade-desk/pending").get("count"))
 PY
 ```
-Expected: the `set` reply shows mode `manual` with **`"persistence": "confirmed"`**; `mode` shows `manual`;
-kill switch `{'engaged': False}`. If persistence is `unconfirmed`, the freeze is in force but not saved: wait,
-re-run the POST until it reads `confirmed`, otherwise a restart would restore the older mode. Do not continue until it does.
-What Manual mode does and does not stop is in `deploy/contabo/FREEZE_SAFETY_VERIFICATION_2026-12-19.md`. If the POST is refused (for example it
-needs a connected broker), **stop and tell Claude. Do not use the kill switch.** Re-check the
-IBKR app: the same stops, nothing cancelled.
+Expected: `mode: manual` with **`persistence: confirmed`**; kill switch `{'engaged': False}`. If persistence is
+`unconfirmed`, repeat until `confirmed`; do not continue before. If the POST is refused, **stop; do not
+use the kill switch.** From now on **nobody** uses the dashboard, approvals, manual trade or TWS.
+Record the pending-approvals count; do not approve or reject any.
 
-**A4. Stop Hetzner's writers, backend first.**
+**A3b. Block operator order actions, then wait for quiescence.**
 ```bash
 cd /opt/olbostrade
-docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod stop frontend backend
-docker ps --format '{{.Names}} {{.Status}}'      # db and gateway still up; backend, frontend not
+docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod stop frontend
+docker ps --format '{{.Names}} {{.Status}}'          # frontend gone; backend, db, gateway still up
 ```
-Leave `olbostrade-db` running. Do **not** run `docker compose down` here (it can detach the
-gateway's network).
-
-**A5. Stop Hetzner's gateway so it cannot hold the session, and make sure nothing restarts it.**
+Stopping the frontend removes the dashboard's order routes. Then, twice, a minute apart, confirm nothing is
+in flight (both reads must be clean):
 ```bash
-crontab -l > /root/cutover/crontab.before     # kept for the rollback
-crontab -l | sed 's|^\([^#].*ibkr_watchdog\.sh.*\)$|#CUTOVER# \1|' | crontab -
-crontab -l | grep ibkr_watchdog                # expect the line to start with #CUTOVER#
-docker stop ibkr-gateway
-docker update --restart=no ibkr-gateway
-docker inspect -f 'running={{.State.Running}} restart={{.HostConfig.RestartPolicy.Name}}' ibkr-gateway
+for i in 1 2; do
+  docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
+    "select status, count(*) from position_claims where status in ('submitted','unknown') group by 1"
+  sleep 60
+done
 ```
-Expected: `running=false restart=no`. Resting stops at IBKR are unaffected by this. Re-check them in
-the IBKR app (view only).
+Expected: **no rows**, both times. Then re-run the A2 summary: `order_count` still equals `protective_order_count`
+(only protective orders rest). A working entry or an unresolved claim is a **hard stop** — do not cancel it.
 
-**A6. Final dump and exact baseline** (database now quiescent).
+**A4. Stop the backend; confirm; snapshot S1.**
+```bash
+docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod stop backend
+docker ps --format '{{.Names}} {{.Status}}'          # db and gateway up; backend, frontend gone
+docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
+  "select count(*) from position_claims where status in ('submitted','unknown')"      # expect 0
+```
+Owner takes **S1**; compare with S0.
+
+**A5. Stop Hetzner's gateway in the order that cannot race the watchdog.** Take the three actions in
+this order; do not stop the container first.
 ```bash
 cd /root/cutover
-STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-docker exec olbostrade-db pg_dump -U olbosquant -Fc olbostrade > olbostrade-cutover-$STAMP.dump
-pg_restore -l olbostrade-cutover-$STAMP.dump 2>/dev/null | wc -l   # needs pg_restore on the host; else skip and rely on the restore
-sha256sum olbostrade-cutover-$STAMP.dump | tee a6-sha256.txt
-ls -l olbostrade-cutover-$STAMP.dump
-docker exec olbostrade-db psql -U olbosquant -d olbostrade -Atc "
-  select table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint
-  from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1" > a6-rowcounts-source.txt
-wc -l a6-rowcounts-source.txt; docker exec olbostrade-db psql -U olbosquant -d olbostrade -Atc "select version_num from alembic_version" | tee a6-alembic.txt
+docker update --restart=no ibkr-gateway                          # 1. nothing can restart it
+docker inspect -f 'restart={{.HostConfig.RestartPolicy.Name}}' ibkr-gateway    # expect restart=no
+crontab -l | sed 's|^\([^#].*ibkr_watchdog\.sh.*\)$|#CUTOVER# \1|' | crontab -   # 2. disable the watchdog cron
+crontab -l | grep ibkr_watchdog                                  #    expect the line to start with #CUTOVER#
+pgrep -af ibkr_watchdog || echo "no watchdog process"            # 3. no in-flight run
 ```
-Expected: non-empty dump (about 65 MB at the last rehearsal), about 64 tables, revision matches
-A2. Record the file name, size and SHA-256 in the evidence pack.
+If a watchdog process is listed, wait until it exits and repeat the `pgrep`; do not stop the gateway while one
+runs. Then:
+```bash
+docker stop ibkr-gateway
+docker inspect -f 'running={{.State.Running}} restart={{.HostConfig.RestartPolicy.Name}}' ibkr-gateway   # running=false restart=no
+systemctl list-timers --all 2>/dev/null | grep -i -E 'ibkr|gateway' || echo "no gateway timer"
+```
+Owner takes **S3** (stops rest at IBKR server-side and are unaffected). Before any session transfer, confirm
+**both hosts are isolated**: on H the gateway is stopped as above; on **C**:
+`docker ps -a --format '{{.Names}} {{.Status}}' | grep -i -E 'gateway|backend' || echo none-running`.
+Optionally take S2 between A4 and A5 (gateway still up).
 
-**A7. Transfer to Contabo** by the existing restricted backup path (the same one `backup_db.sh`
-uses), then verify the checksum **on Contabo**:
+**A6. Final dump and exact baseline — fail-closed.** Save as `a6-dump.sh` and run `bash a6-dump.sh`:
 ```bash
-scp /root/cutover/olbostrade-cutover-$STAMP.dump olbos-backup:incoming/      # H
+set -euo pipefail
+umask 077
+cd /root/cutover
+STAMP=$(date -u +%Y%m%dT%H%M%SZ); echo "STAMP=$STAMP" > stamp.env
+DUMP="olbostrade-cutover-$STAMP.dump"
+docker exec olbostrade-db pg_dump -U olbosquant -Fc olbostrade > "$DUMP.partial"
+mv "$DUMP.partial" "$DUMP"                       # only a pg_dump that exited 0 gets its real name
+test -s "$DUMP"
+docker exec -i olbostrade-db pg_restore -l < "$DUMP" > "$DUMP.toc"
+test "$(wc -l < "$DUMP.toc")" -gt 100
+q() { docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc "$1"; }
+q "select table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint
+   from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1" > rowcounts-source.txt
+test -s rowcounts-source.txt
+q "select version_num from alembic_version" > alembic-source.txt;  test -s alembic-source.txt
+q "select pg_database_size('olbostrade')" > dbsize-source.txt;      test -s dbsize-source.txt
+sha256sum "$DUMP" > "$DUMP.sha256"
+sha256sum "$DUMP" "$DUMP.toc" rowcounts-source.txt alembic-source.txt dbsize-source.txt stamp.env > MANIFEST.sha256
+echo "dump=$DUMP size=$(stat -c %s "$DUMP") toc_lines=$(wc -l < "$DUMP.toc") tables=$(wc -l < rowcounts-source.txt) alembic=$(cat alembic-source.txt)"
 ```
+Expected: it prints one summary line (about 64 tables, 65 MB at the last rehearsal) and exits 0. A non-zero exit
+or a missing file means **stop**; delete nothing, tell Claude.
+
+**A7. Transfer the exact files, then verify on Contabo.** On H (exact names, no wildcard):
 ```bash
-cd /home/olbosbackup/incoming 2>/dev/null || cd /root/olbos-migration        # C; use the path the file landed in
-sha256sum olbostrade-cutover-*.dump                                            # must equal a6-sha256.txt
+cd /root/cutover && . ./stamp.env && DUMP="olbostrade-cutover-$STAMP.dump"
+scp "$DUMP" "$DUMP.sha256" "$DUMP.toc" rowcounts-source.txt alembic-source.txt dbsize-source.txt stamp.env MANIFEST.sha256 olbos-backup:incoming/
 ```
-If the checksum differs, stop.
+Then on **C**, in the directory where the files landed (`ls -l` to confirm all eight are there):
+```bash
+set -euo pipefail; umask 077
+cd "$(dirname "$(ls -1t /home/olbosbackup/incoming/stamp.env 2>/dev/null || ls -1t /root/olbos-migration/stamp.env)")"
+. ./stamp.env; DUMP="olbostrade-cutover-$STAMP.dump"
+sha256sum -c "$DUMP.sha256" && sha256sum -c MANIFEST.sha256
+```
+Both must print `OK` for every line. Any other output is a stop.
 
 ---
 
 ## Part B — Contabo: restore into the empty production database (C)
 
-Preconditions: backend **not running**; database volume `olbostrade_contabo_prod_pgdata` empty
-(0 tables); the Coolify app has auto-deploy off. Do **not** click Redeploy on the production app.
+Preconditions: no backend running; the Coolify app has auto-deploy off; **do not click Redeploy**. Save
+as `b-restore.sh` in the directory from A7 and run `bash b-restore.sh` (it exits on the first failure):
 ```bash
+set -euo pipefail; umask 077
+. ./stamp.env; DUMP="olbostrade-cutover-$STAMP.dump"
 DB=nriucspkld07ozx9bbzqlxk6-db-1
-docker inspect -f '{{.State.Running}} {{.Config.Image}}' $DB
-docker ps -a --format '{{.Names}}' | grep nriucspkld07ozx9bbzqlxk6      # only the db container
-docker exec $DB sh -c 'echo "user=$POSTGRES_USER db=$POSTGRES_DB"'         # names only, not secrets
+# -- assert this is exactly the intended database, volume, network and image
+test "$(docker inspect -f '{{.State.Running}}' $DB)" = true
+docker inspect -f '{{.Config.Image}}' $DB | grep -q '@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585'
+test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' $DB)" = olbostrade_contabo_prod_pgdata
+test "$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' $DB)" = "nriucspkld07ozx9bbzqlxk6_isolated "
+test "$(docker network inspect nriucspkld07ozx9bbzqlxk6_isolated -f '{{.Internal}}')" = true
+test "$(docker inspect -f '{{json .HostConfig.PortBindings}}' $DB)" = null -o "$(docker inspect -f '{{json .HostConfig.PortBindings}}' $DB)" = '{}'
+test -z "$(docker ps --format '{{.Names}}' | grep nriucspkld07ozx9bbzqlxk6 | grep -v -- '-db-1' || true)"
+U=$(docker exec $DB printenv POSTGRES_USER); D=$(docker exec $DB printenv POSTGRES_DB)    # names, not secrets
+p() { docker exec $DB psql -U "$U" -d "$D" -v ON_ERROR_STOP=1 -Atc "$1"; }
+test "$(p "select count(*) from information_schema.tables where table_schema='public'")" = 0   # empty right now
+# -- restore
+docker exec -i $DB pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -U "$U" -d "$D" < "$DUMP"
+# -- verify
+test "$(p "select version_num from alembic_version")" = "$(cat alembic-source.txt)"
+p "select table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint
+   from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1" > rowcounts-dest.txt
+diff rowcounts-source.txt rowcounts-dest.txt
+test "$(p "select count(*) from pg_index where not indisvalid")" = 0
+test "$(p "select status from execution_events where kind='mode_change' order by created_at desc limit 1")" = manual
+echo "RESTORE VERIFIED: exit 0, alembic equal, counts equal, 0 invalid indexes, latest mode manual"
 ```
-Then, with `U`/`D` set to those names:
-```bash
-docker exec $DB psql -U "$U" -d "$D" -Atc "select count(*) from information_schema.tables where table_schema='public'"   # expect 0
-docker exec -i $DB pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -U "$U" -d "$D" < /path/to/olbostrade-cutover-$STAMP.dump
-echo "exit=$?"                                                                                         # expect exit=0
-```
-Verify:
-```bash
-docker exec $DB psql -U "$U" -d "$D" -Atc "select version_num from alembic_version"                   # equals a6-alembic.txt
-docker exec $DB psql -U "$U" -d "$D" -Atc "
-  select table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint
-  from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1" > /root/cutover/c-rowcounts-dest.txt
-diff /root/cutover/a6-rowcounts-source.txt /root/cutover/c-rowcounts-dest.txt && echo COUNTS-EQUAL
-docker exec $DB psql -U "$U" -d "$D" -Atc "select count(*) from pg_index where not indisvalid"          # expect 0
-docker exec $DB psql -U "$U" -d "$D" -Atc "select status from execution_events where kind='mode_change' order by created_at desc limit 1"   # expect manual
-```
-Copy `a6-rowcounts-source.txt` to Contabo for the diff. Stop if the exit code is not 0, the
-revision differs, or `diff` shows anything. **Do not start the backend yet.**
+Expected last line: `RESTORE VERIFIED …`. Anything else is a stop. **Do not start the backend.**
 
 ---
 
 ## Part C — Contabo gateway, backend attachment, validation, DNS (PLACEHOLDER)
 
-To be written from the merged and independently reviewed outputs of work-plan items 1–5 (G2
-allowlist, G3 DNS, G4 manual-start script and bypass checks, backend↔gateway path, read-only
-reconciliation). It must include, at minimum:
-- the manual-start script and its refusal conditions; creation of `/etc/olbos/gateway-manual-start`;
-- 2FA approval by the owner, "Login has completed", and API port listening;
-- the read-only reconciliation compared with `a2-open-orders.json` and the IBKR-app record;
-- backend start with `EXECUTION_ENABLED=false` and Manual mode verified;
-- private validation, then DNS (`trade.olbos.us`, Cloudflare-proxied; record the old records first).
-
-- **Requirement R1** (`FREEZE_SAFETY_VERIFICATION_2026-12-19.md`): the Contabo backend must not cancel, modify or
-  place any order before the activation approval. `EXECUTION_ENABLED=false` does not stop cancels, so the orphan
-  sweep and the reconciliation canceller must be gated off, with a test.
-
-Until Part C exists, this sheet **stops after Part B**.
+**P0 precondition:** R1 is merged, tested (recording fake broker, every mutating method, every caller) and
+independently reviewed before any Contabo backend can reach a broker. Then, from the reviewed, merged outputs of
+work-plan items 1–5: the manual-start script and its refusal conditions and `/etc/olbos/gateway-manual-start`;
+2FA by the owner, "Login has completed", API port listening; the read-only reconciliation compared with S0;
+backend start with `EXECUTION_ENABLED=false`, Manual mode verified, and zero broker writes; private validation, then
+DNS (`trade.olbos.us`, Cloudflare-proxied; record the old records first). Until it exists, **stop after Part B.**
 
 ---
 
-## Part D — Rollback (H)
+## Part D — Rollback (H and C)
 
-**Rollback A — before any Contabo write, broker activity or DNS change** (the dump restore into
-an empty production volume is not a write the app depends on; wipe is not needed):
-1. Contabo: backend and gateway stopped, volumes preserved. Nothing else to undo.
-2. Hetzner: restore automation and start the gateway **first**:
+**Rollback A — before any Contabo broker activity or DNS change.** Hetzner's restart policy and cron stay
+**suppressed** until step 5.
+1. **Contabo first.** Stop the Contabo backend, then its gateway, preserving volumes. Verify:
+   `docker ps -a --format '{{.Names}} {{.Status}}' | grep -i -E 'gateway|backend' || echo none-running` on **C**.
+   Do not touch Hetzner before this prints `none-running` (or only exited containers).
+2. **Start Hetzner's gateway only** (restart policy still `no`) and note the time:
 ```bash
-docker update --restart=unless-stopped ibkr-gateway
-crontab /root/cutover/crontab.before
+cd /root/cutover; T=$(date -u +%FT%TZ); echo "$T" > rollback-start.txt
 docker start ibkr-gateway
 ```
-3. Owner approves the IBKR 2FA prompt. Wait about 3 minutes, then:
+3. Owner approves the IBKR 2FA prompt. After about 3 minutes **assert a fresh login and an open API listener**:
 ```bash
-docker logs ibkr-gateway 2>&1 | grep -i 'login has completed'
-cd /opt/olbostrade && docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod start backend frontend
-docker exec olbostrade-backend python3 -c 'import json,urllib.request as u; print(json.load(u.urlopen("http://127.0.0.1:8000/health",timeout=8)).get("broker_connected"))'
+set -e; T=$(cat /root/cutover/rollback-start.txt)
+docker logs --since "$T" ibkr-gateway 2>&1 | grep -q 'Login has completed'
+docker exec ibkr-gateway sh -c "grep -qi ':0FA2 .* 0A ' /proc/net/tcp /proc/net/tcp6"
+echo "FRESH LOGIN AND LISTENER OK"
 ```
-Do not roll back on the first read; the backend can take a couple of minutes to reconnect.
-4. Compare positions, open orders and stops with Part A; mode stays **Manual** until the owner
-   raises it through the normal workflow.
+Anything else: do not start the backend; tell Claude. Do not search the historical log for an older success.
+4. Owner verifies the broker book in the IBKR app equals **S0**, and that no second session exists.
+5. Start the backend (mode stays **Manual**), then the frontend, and assert it is healthy and connected:
+```bash
+cd /opt/olbostrade
+docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod start backend frontend
+sleep 120
+docker exec olbostrade-backend python3 -c 'import json,urllib.request as u; d=json.load(u.urlopen("http://127.0.0.1:8000/health",timeout=8)); assert d.get("broker_connected") is True, d; print("healthy, broker_connected")'
+```
+   Wait one reconciliation interval (about 5 minutes) and confirm the dashboard's positions, orders and Stop
+   coverage still equal S0.
+6. **Only now** restore the recorded automation, deliberately:
+```bash
+docker update --restart="$(cat /root/cutover/prior-restart-policy.txt)" ibkr-gateway
+crontab /root/cutover/crontab.before
+docker inspect -f 'restart={{.HostConfig.RestartPolicy.Name}}' ibkr-gateway; crontab -l | grep ibkr_watchdog
+```
+   The mode stays Manual until the owner raises it through the normal workflow.
 
-**Rollback B — after Contabo has written data, connected the broker or DNS has moved:** do **not**
-simply restart Hetzner's stale database. Stop Contabo's writers, reconcile broker state, preserve
-the new data, and recover forward or reverse-sync with the owner's approval. Never run two
-execution instances.
+**Rollback B — after Contabo has written data, connected a broker or DNS has moved:** do **not** restart Hetzner's
+stale database. Stop Contabo's writers, reconcile broker state, preserve the new data, and recover forward or
+reverse-sync with the owner's approval. Never run two execution instances.
 
-**Timed drill.** The owner may measure Rollback A once (stop-to-healthy time) during the
-maintenance window; record it in the evidence pack. Rollback commands must not be run
-speculatively while Hetzner is serving.
+**Timed drill.** The owner may measure Rollback A once (stop-to-healthy time) in the window; do not run rollback
+commands speculatively while Hetzner is serving.
 
 ---
 
-## Evidence pack (fill in; no secrets, account numbers or row contents)
+## Evidence pack (no secrets, account numbers or row contents)
 
 | Item | Value |
 |---|---|
-| Hetzner commit / Alembic before | |
-| Time frozen (A3) / mode Manual confirmed | |
-| Stops confirmed in IBKR app before / after A5 (view only) | |
-| Dump file, size, SHA-256 (A6), match on Contabo (A7) | |
-| Source and destination row-count `diff` empty | |
-| Restore exit code, Alembic equal, invalid indexes = 0 | |
-| Hetzner gateway `restart=no`, watchdog commented | |
-| Part C evidence links (G2, G3, G4, attachment, reconciliation) | |
-| Rollback A timing (if drilled) | |
+| Hetzner commit / Alembic before; time of freeze | |
+| Mode `manual` and `persistence: confirmed` (A3); pending-approvals count | |
+| Claims clean twice and after backend stop; order_count = protective_order_count | |
+| Snapshots S0, S1, S2 (optional), S3 equal (owner) | |
+| Prior restart policy captured; `restart=no` before stop; no watchdog process; cron `#CUTOVER#` | |
+| Dump name, size, toc lines, table count; `MANIFEST.sha256` and `sha256sum -c` OK on Contabo | |
+| `RESTORE VERIFIED …` line; `diff` empty; latest mode `manual` | |
+| Contabo isolation check before session transfer | |
+| Part C evidence links (R1, G2, G3, G4, attachment, reconciliation) | |
+| Rollback A timing, and the fresh-login assertion output (if drilled) | |
 | Owner's cutover approval (separate from trading activation) | |

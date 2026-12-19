@@ -1,5 +1,6 @@
-## Unreleased — cutover operator sheet, kill-switch correction and freeze-safety tests
+## Unreleased — cutover operator sheet, kill-switch correction, freeze-safety tests and the R1 specification
 
-- Add the draft cutover operator sheet (Hetzner freeze and record, final dump, transfer, restore into the empty Contabo database, rollback; Contabo gateway steps are placeholders until the reviewed designs land) and the freeze-safety verification.
-- Correct the migration runbook and plan: the kill switch cancels every order including protective stops and flattens positions, so it must never be used to freeze the system. The freeze is Manual execution mode, which sends no orders. Record requirement R1: `EXECUTION_ENABLED=false` does not stop cancels, so the Contabo backend must not run order-cancelling jobs before the activation approval.
-- Add regression tests pinning the above. Docs and tests only; no application code, deployment, broker, execution or DNS change.
+- Add the draft cutover operator sheet (soft freeze in Manual mode, frontend and backend stopped, claims and broker-side snapshots as the quiescence barrier; restart policy and watchdog suppressed before the gateway stops; fail-closed dump, transfer and restore with a manifest; rollback that stops Contabo first and asserts a fresh login before restoring automation) and the freeze-safety verification.
+- Correct the migration runbook: the kill switch cancels every order including protective stops and flattens positions, so it must never be used to freeze the system; the legacy generic phases and rollback are marked non-authoritative, the watchdog is not installed on Contabo, and rollback stops Contabo first.
+- Specify requirement R1 (zero broker writes on Contabo before activation approval, enforced at the lowest broker layer for every caller, with behavioural acceptance tests) as a precondition for any Contabo backend with broker access.
+- Add tests pinning the current behaviour as characterisation and guarding the procedure. Docs and tests only; no application code, deployment, broker, execution or DNS change.

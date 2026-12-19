@@ -9,7 +9,16 @@ actually does and does not do.
 
 ## Answers
 
-**1. Does Manual mode suppress new automated entries? Yes.**
+**0. Read this first (revised after independent review).** Manual mode is a **soft freeze, not a
+quiescence barrier.** The answers below are about *new automated entries at the dispatch step* and
+about what the mode change itself touches. They do **not** show that no order work is happening:
+`handle_signal` reads the mode once, so an entry already past that point keeps going
+(`execution_interlock` checks only the kill switch epoch, never the mode); the human approval,
+manual-trade and rotation routes stay callable; and the scheduler's order cancellers keep running.
+The migration therefore relies on stopping the frontend and backend and on **broker-side snapshots**
+(operator sheet A3b to A5), not on Manual mode alone. Source-level tests cannot show in-flight safety.
+
+**1. Does Manual mode suppress new automated entries at the dispatch step? Yes.**
 Every scan (equity, options) hands entries to `dispatch_entry`, which runs `handle_signal`.
 In `MANUAL` mode `handle_signal` returns immediately: no order, not even an approval
 queue. `_execute_signal` — the function that builds and submits an entry — has exactly four
@@ -50,7 +59,8 @@ and close routes. So on **Hetzner**, between setting Manual mode and stopping th
 (minutes), the only possible order change is the cancellation of an order that protects no
 held position. A protective stop for a live position is never in that set.
 
-**5. A finding for Contabo (not Hetzner).**
+**5. A finding for Contabo (not Hetzner). This is requirement R1; specification in
+`R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`.**
 `ReadOnlyBroker` — what `EXECUTION_ENABLED=false` installs — blocks only `place_order` and
 `place_equity_order`. **Cancels pass straight through** (tested as a pinned fact). So a
 Contabo backend that is attached to a gateway with execution disabled and the scheduler
@@ -76,7 +86,7 @@ backend attachment (work-plan items 4–5):
 
 ## What was not verified
 
-Behaviour of these routes against a live broker, and the unrun parts of the app that import
-the full dependency stack (the tests above read the source, because this review environment
-lacks the app's dependencies). CI runs the new tests; the real-host behaviour is exercised
-only by the cutover rehearsal.
+Behaviour against a live broker, and in-flight entry behaviour. The tests above are **source-level
+characterisation** (they read the code, because this review environment lacks the application's
+dependencies) and, for the unsafe behaviours, pin what the code does *today* so a change is noticed;
+they are not runtime verification and the R1 PR replaces them with behavioural no-write tests.

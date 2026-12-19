@@ -15,6 +15,16 @@ What this file pins, so a later change has to be a deliberate one:
      cancels. Contabo's backend must not run those jobs before activation approval.
   5. The migration documents never tell an operator to use the kill switch.
 
+IMPORTANT — what these tests are. The AST tests are **source-level characterisation**: they read the
+code and, for the unsafe behaviours (the orphan sweep running with `dry_run=False` and no mode gate,
+`ReadOnlyBroker` blocking only two methods), they pin what the code does TODAY so that a change is
+noticed. They are not runtime verification and do not show in-flight safety (an entry already past the
+Manual-mode check continues; `execution_interlock` looks only at the kill switch). Requirement R1
+(`deploy/contabo/R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`) replaces the pins with behavioural no-write
+tests against a recording fake broker. The document and operator-sheet tests at the end guard the
+procedure itself: no kill-switch instruction, no conflicting legacy phase, the safe ordering of
+steps, fail-closed scripts, and no raw broker records.
+
 Source-level checks (AST) are used where importing the application would need the whole
 dependency stack; a scan that matched nothing would prove nothing, so each asserts that it
 found what it expected to read.
@@ -196,6 +206,7 @@ MIGRATION_DOCS = [
     "deploy/contabo/GATEWAY_READINESS_2026-12-19.md",
     "deploy/contabo/HANDOFF_CODEX_2026-12-19.md",
     "deploy/contabo/FREEZE_SAFETY_VERIFICATION_2026-12-19.md",
+    "deploy/contabo/R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md",
 ]
 _NEGATION = re.compile(r"\b(never|not|no|must not|isn't|without|wrong|cancels?|flatten\w*)\b", re.I)
 
@@ -229,3 +240,103 @@ def test_the_operator_sheet_freezes_with_manual_mode_and_requires_confirmed_pers
         assert forbidden not in sheet
     # the only kill-switch endpoint it may call is the read-only status check
     assert 'call("GET",  "/api/trade-desk/kill-switch")' in sheet
+
+
+# ── 6. The procedure itself: no conflicting legacy phase, safe ordering, fail-closed scripts ──
+
+SHEET = REPO / "deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md"
+LEGACY = REPO / "docs/MIGRATE_HETZNER_TO_CONTABO.md"
+
+
+def _fences(text: str) -> list[str]:
+    blocks = re.findall(r"```(?:bash|sh)?\n(.*?)```", text, re.S)
+    assert blocks, "found no code blocks"
+    return blocks
+
+
+def test_the_legacy_runbook_is_marked_non_authoritative_and_holds_no_conflicting_commands():
+    text = LEGACY.read_text()
+    head = text[:1800]
+    assert "STATUS OF THIS DOCUMENT" in head and "not authoritative" in head
+    assert "operator sheet wins" in head
+    commands = "\n".join(_fences(text))
+    # the watchdog must never be installed, and the Hetzner-style starts must not be runnable commands
+    assert not re.search(r"^\s*bash\s+\S*install_ibkr_watchdog\.sh", commands, re.M)
+    assert not re.search(r"^\s*bash\s+\S*deploy/hetzner/up\.sh", commands, re.M)
+
+
+def test_every_rollback_section_stops_and_verifies_contabo_before_starting_hetzner():
+    text = LEGACY.read_text()
+    sections = re.findall(r"(?ms)^## Rollback\n(.*?)(?=^## |\Z)", text)
+    assert len(sections) == 2, "expected the generic and the amended-handover rollback sections"
+    for body in sections:
+        stop = re.search(r"stop[^\n]{0,60}Contabo|Contabo[^\n]{0,40}stop", body, re.I)
+        start = re.search(r"(start|restart)[^\n]{0,60}Hetzner|Hetzner[^\n]{0,60}(start|restart)", body, re.I)
+        assert stop and start and stop.start() < start.start(), body[:300]
+
+
+def test_the_operator_sheet_calls_manual_mode_a_soft_freeze_and_makes_r1_a_precondition():
+    sheet = SHEET.read_text()
+    assert "soft freeze, not a quiescence barrier" in sheet
+    assert "R1" in sheet and "before any Contabo backend is given" in sheet
+    assert "hard stop" in sheet and "do not try to cancel" in sheet
+
+
+def test_the_operator_sheet_blocks_order_actions_and_checks_quiescence_before_the_backend_stops():
+    sheet = SHEET.read_text()
+    order = [sheet.index(x) for x in ("A3. Soft freeze", "stop frontend", "position_claims", "stop backend", "Owner takes **S1**")]
+    assert order == sorted(order), order
+
+
+def test_the_operator_sheet_removes_every_restart_path_before_stopping_the_gateway():
+    sheet = SHEET.read_text()
+    a5 = sheet[sheet.index("**A5."):sheet.index("**A6.")]
+    restart_no = a5.index("docker update --restart=no ibkr-gateway")
+    cron = a5.index("#CUTOVER#")
+    watchdog_check = a5.index("pgrep -af ibkr_watchdog")
+    stop = a5.index("docker stop ibkr-gateway")
+    assert restart_no < cron < watchdog_check < stop
+    assert "prior-restart-policy.txt" in sheet          # the prior policy is captured before it is changed
+
+
+def test_rollback_keeps_automation_suppressed_until_a_fresh_login_is_asserted():
+    sheet = SHEET.read_text()
+    rb = sheet[sheet.index("**Rollback A"):sheet.index("**Rollback B")]
+    start = rb.index("docker start ibkr-gateway")
+    fresh = rb.index("docker logs --since")
+    restore_policy = rb.index('docker update --restart="$(cat')
+    restore_cron = rb.index("crontab /root/cutover/crontab.before")
+    contabo_first = rb.index("Contabo first")
+    assert contabo_first < start < fresh < restore_policy and fresh < restore_cron
+    assert "grep -q 'Login has completed'" in rb and ":0FA2" in rb         # asserts a login and a listener
+    assert "historical" in rb or "older success" in rb                      # and forbids trusting old log lines
+
+
+def test_the_scripts_fail_closed_and_move_exact_evidence_files():
+    sheet = SHEET.read_text()
+    assert sheet.count("set -euo pipefail") >= 3
+    assert '"$DUMP.partial"' in sheet and 'mv "$DUMP.partial" "$DUMP"' in sheet   # no half-written dump keeps its name
+    assert "MANIFEST.sha256" in sheet and "sha256sum -c" in sheet
+    assert "olbostrade-cutover-*" not in sheet and "*.dump" not in sheet            # exact names, no wildcard
+    for transferred in ("rowcounts-source.txt", "alembic-source.txt", "stamp.env", "dbsize-source.txt"):
+        assert transferred in sheet.split("**A7.")[1]
+    restore = sheet[sheet.index("## Part B"):sheet.index("## Part C")]
+    for assertion in ("olbostrade_contabo_prod_pgdata", "@sha256:32d89e53", ".Internal", "PortBindings", "= 0 "):
+        assert assertion in restore, assertion
+    assert "umask 077" in sheet and "install -d -m 700" in sheet                  # restricted evidence directory
+
+
+def test_the_operator_sheet_never_prints_or_saves_raw_broker_records():
+    sheet = SHEET.read_text()
+    assert "a2-open-orders.json" not in sheet
+    a2 = sheet[sheet.index("**A2."):sheet.index("**A3.")]
+    assert "print(d)" not in a2 and 'd.get("orders")' not in a2 and 'print(d.get("orders' not in a2
+    assert 'for k in ("available"' in a2                                        # a whitelisted projection only
+    assert "never printed or saved" in a2
+
+
+def test_the_r1_specification_lists_the_acceptance_tests_and_a_default_off_setting():
+    spec = (REPO / "deploy/contabo/R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md").read_text()
+    for marker in ("P0", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "default **off**", "recording fake", "every caller"):
+        assert marker in spec, marker
+    assert "not implemented" in spec.lower()

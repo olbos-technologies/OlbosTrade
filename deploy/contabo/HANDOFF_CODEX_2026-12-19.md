@@ -49,22 +49,18 @@ path (wrong port, stranger peer, reverse initiation and removal of the namespace
 denied), and DNS containment after a real Docker container restart. The `Traceback` in
 that log is the deliberate firewall-drift test. Merged by the owner after CI.
 
-## New requirement R1 for items 4–5 (Claude, 2026-12-19)
+## Requirement R1 (P0) — zero broker writes before activation approval
 
-`EXECUTION_ENABLED=false` installs `ReadOnlyBroker`, which blocks only `place_order` and
-`place_equity_order`; **cancels pass through**. The scheduler's orphan sweep
-(`_sweep_orphaned_orders`, `dry_run=False`) and the reconciliation closed-symbol canceller
-are not gated by execution mode, the kill switch or `EXECUTION_ENABLED`. A Contabo backend
-attached to the gateway would therefore be able to cancel orders on the real paper account,
-from a restored copy of the database. Before the owner's separate activation approval, no
-background job on Contabo may cancel, modify or place an order: gate those two jobs off
-by a setting that defaults to off, keep the scheduler from running order-affecting jobs, and
-add a test in which a started Contabo backend is given a fake broker that records every call
-and shows no broker write of any kind. Details and the full job table:
-`deploy/contabo/FREEZE_SAFETY_VERIFICATION_2026-12-19.md`.
+Specification and the acceptance-test table are in `deploy/contabo/R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`,
+written after your review of #334. In short: `EXECUTION_ENABLED=false` installs `ReadOnlyBroker`, which blocks only
+two placement methods and proxies cancels; the orphan sweep and the reconciliation canceller are not gated by mode,
+kill switch or `EXECUTION_ENABLED`; human routes and the kill-switch flow can write. R1 must be enforced at the lowest
+broker layer for **every** caller, default off, with behavioural tests against a recording fake (T1–T7). It is a
+**precondition for any Contabo backend with broker access**, not a later step. Please confirm the proposed behaviour of
+the kill-switch routes under R1 (entry halt still set; cancel and flatten reported unavailable) or propose another.
 
-Also: **the kill switch is never part of the migration** — it cancels all orders, protective
-stops included, and flattens positions. The freeze is Manual execution mode.
+Also: **the kill switch is never part of the migration** — it cancels all orders, protective stops included, and
+flattens positions. The freeze is Manual mode **plus** stopping the frontend and backend and broker-side snapshots.
 
 ## What is needed from you, in order
 

@@ -85,6 +85,9 @@ are stated release blockers. A same-day cutover is therefore only possible as a 
 - [ ] Owner completed: account password change, API credentials check, VNC password/disable.
 - [ ] SSH hardening, ufw (22/80/443 only) and Coolify settings re-verified from Hetzner as the outside vantage point.
 
+**Precondition P0 — broker mutation safeguards**
+- [ ] **R1** implemented, tested (recording fake, every mutating method and caller) and independently reviewed: zero broker writes on Contabo before the activation approval (`R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`). No Contabo backend may reach a broker until this is ticked.
+
 **Gateway network gates (offline evidence exists only for the lab; each needs real-host evidence)**
 - [x] **G1** PR #329 reviewed, marked ready and merged (merge `0d82fed9`, 2026-12-19) (related-ICMP rule, exact 4004 diagnostic API path, namespace restart containment). Claude review: no material findings, 2026-12-19.
 - [ ] **G2** Real IBKR destination addresses and account region chosen and **independently verified** by the owner (not inferred from DNS), with TTL/expiry noted. The lab uses the placeholder 8.8.8.8.
