@@ -545,7 +545,7 @@ Do not copy the Hetzner volume or overwrite existing settings. Require reviewed 
 this verification is not yet a tool and re-running the seed on an existing volume is refused. Record volume and image identity, and re-verify
 `8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours of any use. Other destinations stay denied. If login fails, stop.
 
-**C6 — Gateway start (owner at the keyboard, 2FA ready).** Run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed
+**C6 — Gateway start (owner at the keyboard, 2FA ready).** First re-read the seeded settings, read-only: `python3 deploy/contabo/gateway_settings_check.py --volume <the Gateway settings volume>` must print `RESULT: verified` (the vendor may have rewritten the file; any other result is a stop). Then run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed
 check other than its own unconditional last one. Then the start tool's dry run: `python3 deploy/contabo/gateway_start.py` (prints
 what it verified, starts nothing). Only with the reviewed unlocked command in place, `START_ENABLED` flipped by a reviewed change, and the owner's
 activation file bound to the verified state does `--execute --confirm <first 12 characters of the gateway id>` start it. Success is only
