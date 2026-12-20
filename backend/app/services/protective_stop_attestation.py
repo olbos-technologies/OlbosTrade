@@ -20,13 +20,17 @@ returns ``attested_protected`` ONLY when all of these hold:
 * each attested order carries both confirmations as the boolean ``true``;
 * every counted cover order has a positive perm id (without one it cannot be bound to an attestation).
 
-EXIT CONFIGURATION. A counted stop is only as good as the other orders that can cancel or duplicate it. Orders that share an OCA
-group, or are children of the same parent (a bracket), are mutually exclusive: when one fills the rest are cancelled. So a group
-that contains a counted stop is refused when ANY member could fill for less than the whole position (a 1-share take-profit in the
-same group as a 100-share stop would cancel the stop and leave 99 shares uncovered), and a position is refused when its independent
-exit groups together could close more than the position (two separate full-size stops can over-close or flip it). Every closing-side
+EXIT CONFIGURATION. A counted stop is only as good as the other orders that can cancel, reduce or duplicate it. Exclusivity is
+recognised ONLY for an explicit OCA group in which EVERY resting member of the group (any side, any contract, any account) is a
+closing-side order on this contract and the broker reports ``oca_type`` 1 (cancel all remaining on fill) for every member. A group
+string alone proves nothing: ``oca_type`` None, 2 or 3 (reduce, non-blocking) or any other value, a member on another contract or on
+the opening side, or a parent/child (bracket) link, is NOT treated as exclusive, so the orders count as independent exits. A
+recognised group is still refused when any member could fill for less than the whole position (a 1-share order that would cancel
+a 100-share stop), and a position is refused when its independent exits together could close more than the position (two separate
+full-size stops, a stop plus an independent take-profit, or a bracket whose exclusivity is not established). Every closing-side
 resting order on the contract is considered, whatever its type or status. These refusals are deliberately conservative: an
-ambiguous layout is never attested; the operator must simplify it first.
+ambiguous layout is never attested, and a normal bracket is therefore refused until its exclusivity is positively established
+(simplify to one stop, or use an explicit type-1 OCA group); the operator may not rely on a label.
 
 WHAT AN ATTESTATION IS NOT. The fingerprint binds everything the broker read can SEE; it cannot detect a later change to the
 unobservable properties (an activation window added, an order held), so a fingerprint match proves nothing about them: a fresh
@@ -84,20 +88,15 @@ LIMITS = ("point_in_time_only", "fingerprint_cannot_detect_changes_to_unobservab
 UNRESOLVED_BLOCKERS = ("cross_session_order_visibility_and_perm_id_continuity_unverified", "separate_owner_approval_required")
 
 
-def _group(o: dict) -> tuple:
-    """Exclusivity group of a resting order: its OCA group, else its parent (bracket children), else itself alone."""
-    if o.get("oca_group"):
-        return ("oca", o["oca_group"])
-    if isinstance(o.get("parent_id"), int) and o["parent_id"] > 0:
-        return ("parent", o["parent_id"])
-    return ("single", o.get("order_id"), o.get("perm_id"))
-
-
 def exit_analysis(snap: dict) -> list[dict]:
-    """Per held position: every closing-side resting order on the contract with its exclusivity group, and the reasons the layout is
-    ambiguous (empty when it is not). Call only on an authoritative snapshot."""
+    """Per held position: every closing-side resting order on the contract with its group and ``oca_type``, and the reasons the
+    layout is ambiguous (empty when it is not). Call only on an authoritative snapshot."""
     resting = [r for r in snap["orders"] if ar._is_resting(r)]
     resting_ids = {r["order_id"] for r in resting if r.get("order_id") is not None}
+    by_oca: dict = {}
+    for o in resting:
+        if o.get("oca_group"):
+            by_oca.setdefault(o["oca_group"], []).append(o)
     result = []
     for p in snap["positions"]:
         qty = float(p["quantity"])
@@ -105,23 +104,36 @@ def exit_analysis(snap: dict) -> list[dict]:
             continue
         size, close = abs(qty), ("SELL" if qty > 0 else "BUY")
         exits = [o for o in resting if o["account"] == p["account"] and o["con_id"] == p["con_id"] and o["action"] == close]
+        exit_ids = {id(o) for o in exits}
         counted = {id(o) for o in exits if o["order_type"] in ar.STOP_ORDER_TYPES and ar._counts_as_protection(o, resting_ids)}
-        groups: dict = {}
-        for o in exits:
-            groups.setdefault(_group(o), []).append(o)
-        problems = []
-        for key, members in groups.items():
-            if len(members) > 1 and any(id(m) in counted for m in members) and any(float(m["remaining"]) + EPS < size for m in members):
-                problems.append("exit_group_member_smaller_than_position")
-        if sum(max(float(m["remaining"]) for m in members) for members in groups.values()) > size + EPS:
+        problems, exclusive = [], {}
+        for name, members in by_oca.items():
+            mine = [m for m in members if id(m) in exit_ids]
+            if not mine or len(members) == 1:
+                continue                                        # not ours, or a group of one: nothing to exclude
+            if len(mine) != len(members):
+                problems.append("oca_group_has_member_that_is_not_a_closing_order_on_this_contract")
+            elif any(m.get("oca_type") != 1 for m in members):
+                problems.append("oca_semantics_not_established")
+            else:
+                exclusive[name] = members
+                if any(id(m) in counted for m in members) and any(float(m["remaining"]) + EPS < size for m in members):
+                    problems.append("exit_group_member_smaller_than_position")
+        # A recognised exclusive group counts once (its largest member); every other exit counts in full.
+        total = sum(max(float(m["remaining"]) for m in members) for members in exclusive.values())
+        total += sum(float(o["remaining"]) for o in exits if o.get("oca_group") not in exclusive)
+        if total > size + EPS:
             problems.append("independent_exits_exceed_position")
         result.append({
             "symbol": p["symbol"], "sec_type": p["sec_type"], "con_id": p["con_id"], "quantity": qty,
             "exit_orders": sorted(({"perm_id": o.get("perm_id") or 0, "order_id": o.get("order_id"), "order_type": o["order_type"],
                                     "remaining": float(o["remaining"]), "stop_price": o.get("stop_price"), "limit_price": o.get("limit_price"),
                                     "tif": o.get("tif"), "good_till_date": o.get("good_till_date"), "status": o["status"],
-                                    "group": ":".join(str(x) for x in _group(o) if x is not None), "counted_as_cover": id(o) in counted}
-                                   for o in exits), key=lambda r: (r["perm_id"], r["order_id"] or 0)),
+                                    "oca_group": o.get("oca_group"), "oca_type": o.get("oca_type"), "parent_id": o.get("parent_id"),
+                                    "counted_as_cover": id(o) in counted} for o in exits), key=lambda r: (r["perm_id"], r["order_id"] or 0)),
+            "oca_groups": {o["oca_group"]: [{"perm_id": m.get("perm_id") or 0, "con_id": m["con_id"], "action": m["action"],
+                                             "order_type": m["order_type"], "remaining": float(m["remaining"]), "oca_type": m.get("oca_type")}
+                                            for m in by_oca[o["oca_group"]]] for o in exits if o.get("oca_group")},
             "ambiguity": sorted(set(problems))})
     return sorted(result, key=lambda r: r["con_id"])
 

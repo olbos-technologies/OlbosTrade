@@ -266,13 +266,13 @@ def test_a_one_share_order_in_the_same_oca_group_can_cancel_the_stop_so_it_is_ne
 
 
 def test_a_one_share_take_profit_in_the_same_oca_group_is_also_ambiguous_and_visible_in_the_checklist():
-    s = snap([pos()], [order(perm_id=11, oca_group="g"),
-                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, qty=1.0, oca_group="g")])
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1),
+                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, qty=1.0, oca_group="g", oca_type=1)])
     v, out = refused(s, (11,))
     assert "exit_group_member_smaller_than_position" in out["reasons"]
     exits = psa.checklist(s, v, ACCT)["positions"][0]["exit_orders"]
-    assert {(e["perm_id"], e["order_type"], e["group"], e["counted_as_cover"]) for e in exits} == {
-        (11, "STP", "oca:g", True), (12, "LMT", "oca:g", False)}
+    assert {(e["perm_id"], e["order_type"], e["oca_group"], e["counted_as_cover"]) for e in exits} == {
+        (11, "STP", "g", True), (12, "LMT", "g", False)}
 
 
 def test_two_independent_full_size_stops_can_over_close_so_they_are_not_attested():
@@ -293,23 +293,96 @@ def test_an_inactive_closing_order_still_counts_as_possible_over_close():
     assert "independent_exits_exceed_position" in out["reasons"]
 
 
-def test_a_normal_bracket_is_attestable_children_of_one_parent_are_one_exclusive_group():
+def test_a_bracket_is_not_attested_because_a_parent_link_is_not_established_exclusivity():
     stop = order(perm_id=11, order_id=11, parent_id=10)
     take = order(perm_id=12, order_id=12, otype="LMT", stop_price=None, limit_price=12.0, parent_id=10)
     s = snap([pos()], [stop, take])
-    v = ar.assess(s, ACCT)
-    assert not v.unprotected_positions
-    assert verify(s, v, att(v))["status"] == "attested_protected"
-    # but a bracket whose take-profit is smaller than the position can cancel the stop: refused
-    small = dict(take, quantity=50.0, remaining=50.0)
-    s2 = snap([pos()], [stop, small])
-    refused(s2, (11,))
+    v, out = refused(s, (11,))
+    assert not v.unprotected_positions and "independent_exits_exceed_position" in out["reasons"]
+    # the operator can simplify to a single stop, which is attestable
+    only = snap([pos()], [order(perm_id=11, order_id=11, parent_id=10)])
+    vo = ar.assess(only, ACCT)
+    assert verify(only, vo, att(vo))["status"] == "attested_protected"
 
 
 def test_an_oca_group_whose_members_are_all_full_size_is_attestable():
-    s = snap([pos()], [order(perm_id=11, oca_group="g"), order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g")])
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1),
+                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g", oca_type=1)])
     v = ar.assess(s, ACCT)
     assert verify(s, v, att(v))["status"] == "attested_protected"
+
+
+def test_an_exclusive_group_plus_an_independent_full_size_stop_can_still_over_close():
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1),
+                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g", oca_type=1),
+                       order(perm_id=13, order_id=3)])
+    v = ar.assess(s, ACCT)
+    out = verify(s, v, att(v, perm_ids=(11, 13)))
+    assert out["status"] == "cover_observed_unverified" and "independent_exits_exceed_position" in out["reasons"]
+
+
+def test_an_opening_side_member_in_the_same_oca_group_can_cancel_the_stop_and_add_exposure():
+    # reviewer's case: 100 long, SELL STP 100 and BUY LMT 100 in one type-1 OCA group: the BUY can fill, cancel the stop, and add exposure.
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1),
+                       order(perm_id=12, order_id=2, action="BUY", otype="LMT", stop_price=None, limit_price=8.0, oca_group="g", oca_type=1)])
+    v = ar.assess(s, ACCT)
+    assert v.authoritative and not v.unprotected_positions
+    out = verify(s, v, att(v))
+    assert out["status"] == "cover_observed_unverified"
+    assert "oca_group_has_member_that_is_not_a_closing_order_on_this_contract" in out["reasons"]
+    assert "ambiguous_exit_configuration" in out["reasons"]
+
+
+def test_a_member_on_another_contract_in_the_same_oca_group_is_refused():
+    s = snap([pos(), pos("BBB", con_id=2)], [order(perm_id=11, oca_group="g", oca_type=1),
+                                            order("BBB", con_id=2, perm_id=21, order_id=2, oca_group="g", oca_type=1)])
+    v = ar.assess(s, ACCT)
+    assert v.unprotected_positions            # the base verdict already credits no cover to a group that spans contracts
+    assert verify(s, v, att(v, perm_ids=(11, 21)))["status"] == "unprotected"
+    # a foreign member that is NOT a position at all (an order on a contract we do not hold) is refused for the held one too
+    s2 = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1), order("ZZZ", con_id=9, perm_id=31, order_id=3, oca_group="g", oca_type=1)])
+    v2 = ar.assess(s2, ACCT)
+    out = verify(s2, v2, att(v2))
+    assert out["status"] != "attested_protected"
+
+
+@pytest.mark.parametrize("oca_type", [None, 2, 3, 0, 99])
+def test_oca_exclusivity_is_not_assumed_from_the_group_string_or_a_non_cancelling_type(oca_type):
+    # non-blocking / reduce types (3, 2) and an unreported type (None) do not establish that a fill cancels the stop
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=oca_type),
+                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g", oca_type=oca_type)])
+    v = ar.assess(s, ACCT)
+    out = verify(s, v, att(v))
+    assert out["status"] == "cover_observed_unverified"
+    assert {"ambiguous_exit_configuration", "oca_semantics_not_established", "independent_exits_exceed_position"} <= set(out["reasons"])
+
+
+def test_a_boolean_oca_type_is_not_even_an_authoritative_snapshot():
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=True)])
+    v = ar.assess(s, ACCT)
+    assert not v.authoritative and verify(s, v, att(ar.assess(snap(), ACCT)))["status"] == "not_authoritative"
+
+
+def test_one_member_with_a_different_oca_type_spoils_an_otherwise_exclusive_group():
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1),
+                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g", oca_type=3)])
+    v = ar.assess(s, ACCT)
+    assert "oca_semantics_not_established" in verify(s, v, att(v))["reasons"]
+
+
+def test_a_single_member_oca_group_needs_no_semantics():
+    s = snap([pos()], [order(perm_id=11, oca_group="solo", oca_type=None)])
+    v = ar.assess(s, ACCT)
+    assert verify(s, v, att(v))["status"] == "attested_protected"
+
+
+def test_the_checklist_reports_every_oca_group_member_including_opening_side_and_other_contracts():
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1),
+                       order(perm_id=12, order_id=2, action="BUY", otype="LMT", stop_price=None, limit_price=8.0, oca_group="g", oca_type=1),
+                       order("ZZZ", con_id=9, perm_id=31, order_id=3, oca_group="g", oca_type=1)])
+    v = ar.assess(s, ACCT)
+    groups = psa.checklist(s, v, ACCT)["positions"][0]["oca_groups"]
+    assert {(m["perm_id"], m["con_id"], m["action"]) for m in groups["g"]} == {(11, 1, "SELL"), (12, 1, "BUY"), (31, 9, "SELL")}
 
 
 def test_a_short_position_uses_the_buy_side_for_exits():
