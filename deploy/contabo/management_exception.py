@@ -77,38 +77,41 @@ def _cron_rows(rows):
     return out
 
 
-def _doc(path, owner_uid, lstat, clock):
-    """The validated approval document from a trusted, current approval file, else None."""
+def load_snapshot(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
+    """Validate peers AND cron from one stable document; any malformed field refuses both."""
     try:
-        st = lstat(path)
-        if (st.st_mode & 0o7777) not in (0o400, 0o600) or not gate._trusted_file(path, owner_uid, lstat):
+        data = gate._bounded_trusted_bytes(path, owner_uid, lstat, private=True)
+        if data is None:
             return None
-        text = gate._read_text(path, owner_uid, lstat)
-        doc = json.loads(text) if text else None
+
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("duplicate JSON key")
+            return obj
+
+        doc = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
         keys = set(doc) if isinstance(doc, dict) else set()
         if not (keys in ({"decision", "expires", "peers"}, {"decision", "expires", "peers", "cron_files"}) and doc["decision"] == DECISION):
             return None
         expires, now = doc["expires"], clock()
-        if not (isinstance(expires, int) and not isinstance(expires, bool) and now < expires <= now + MAX_VALIDITY_SECONDS):
+        if not (type(expires) is int and now < expires <= now + MAX_VALIDITY_SECONDS):
             return None
-        return doc
-    except Exception:                                           # noqa: BLE001 - anything unexpected means "no approval"
+        peers = _rows(doc["peers"])
+        cron = {} if "cron_files" not in doc else (_cron_rows(doc["cron_files"]) if doc["cron_files"] is not None else None)
+        return (peers, cron) if peers is not None and cron is not None else None
+    except Exception:  # fail closed; never print input or exception
         return None
 
 
 def load(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
-    """The approved rows ({id: row}) from a trusted, current approval file, else None."""
-    doc = _doc(path, owner_uid, lstat, clock)
-    return _rows(doc["peers"]) if doc is not None else None
+    snapshot = load_snapshot(path, owner_uid, lstat, clock)
+    return snapshot[0] if snapshot is not None else None
 
 
 def load_cron(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
-    """The approved cron files ({path: sha256}, empty when none) from the same approval file, else None. A cron file the owner reviewed
-    (for example a network-route job at boot) is accepted only with exactly that content; it never relaxes the gateway/ibkr words."""
-    doc = _doc(path, owner_uid, lstat, clock)
-    if doc is None or _rows(doc["peers"]) is None:
-        return None
-    return _cron_rows(doc.get("cron_files"))
+    snapshot = load_snapshot(path, owner_uid, lstat, clock)
+    return snapshot[1] if snapshot is not None else None
 
 
 def cron_accepts(path: str, data: bytes, approved_cron) -> bool:
@@ -159,3 +162,4 @@ def digest(approved, cron=None) -> str:
     peers = sorted((approved or {}).values(), key=lambda r: r["id"])
     body = peers if not cron else {"peers": peers, "cron": sorted(cron.items())}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
