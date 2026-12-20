@@ -452,6 +452,10 @@ class Settings(BaseSettings):
     # untracked options position is logged for manual review instead.
     # Rollback: set false.
     reconciliation_auto_adopt_untracked: bool = Field(default=True)
+    # Authoritative whole-account reconciliation (services/authoritative_reconciliation.py): the ONE paper account an activation
+    # reconciliation may judge, pinned server-side (env RECONCILIATION_EXPECTED_ACCOUNT, e.g. DU1234567). Empty = unpinned: the
+    # operator-supplied account is accepted as an explicit diagnostic only. When set, a different supplied account is refused.
+    reconciliation_expected_account: str = Field(default="")
     # Reconciliation gate for NEW IBKR entries (services/reconciliation_entry_gate.py).
     #   off      never evaluated
     #   observe  evaluate before each entry send, record what WOULD have been

@@ -148,6 +148,9 @@ ACCOUNT_VALUES_STALE_AFTER_SECONDS = 600.0
 OPEN_ORDERS_TIMEOUT_SECONDS = 10.0
 #: How long a second snapshot waits for the first before reporting itself busy (the two never overlap on the wire).
 SNAPSHOT_LOCK_WAIT_SECONDS = 10.0
+#: After a read of one kind times out or is cancelled, ib_insync may still deliver its reply later and would resolve whichever
+#: request of that kind is current. An authoritative snapshot refuses that kind for this long afterwards.
+LATE_REPLY_QUARANTINE_SECONDS = 60.0
 
 # ── Fill timeout & retry settings (overridden by .env via settings) ────────────
 # How long to wait for a fill before cancelling and retrying at a better price.
@@ -1425,12 +1428,8 @@ class IBKRClient(BrokerInterface):
         """
         try:
             self._require_connection()
-            positions = await asyncio.wait_for(
-                self.ib.reqPositionsAsync(), timeout=OPEN_ORDERS_TIMEOUT_SECONDS,
-            )
-            await asyncio.wait_for(
-                self.ib.reqAllOpenOrdersAsync(), timeout=OPEN_ORDERS_TIMEOUT_SECONDS,
-            )
+            positions = await self._ib_read("positions", self.ib.reqPositionsAsync)
+            await self._ib_read("openOrders", self.ib.reqAllOpenOrdersAsync)
         except Exception as exc:
             logger.warning(
                 "confirm_symbol_flat(%s): could not establish broker state (%s)",
@@ -1483,9 +1482,7 @@ class IBKRClient(BrokerInterface):
         source = "cache"
         if refresh:
             try:
-                await asyncio.wait_for(
-                    self.ib.reqAllOpenOrdersAsync(), timeout=OPEN_ORDERS_TIMEOUT_SECONDS,
-                )
+                await self._ib_read("openOrders", self.ib.reqAllOpenOrdersAsync)
                 source = "refreshed"
             except Exception as exc:
                 # Serve the cache rather than failing outright, but say so —
@@ -1531,80 +1528,106 @@ class IBKRClient(BrokerInterface):
         out.sort(key=lambda r: (r["symbol"] or "", r["order_id"] or 0))
         return {"source": source, "app_client_id": settings.ibkr_client_id, "orders": out}
 
+    async def _ib_read(self, kind: str, start, *, authoritative: bool = False):
+        """The ONE coordinator for ib_insync's single-future-per-kind requests ("positions", "openOrders").
+
+        ib_insync keeps one future per kind, so two overlapping requests of a kind cross: the later start replaces the earlier
+        future and either reply can resolve the wrong caller. Every call site in this client goes through here, so within this
+        process requests of one kind are serialised (bounded wait), refuse to start while one is still pending, and a timeout
+        or cancellation opens a quarantine for that kind. `authoritative=True` callers (the account snapshot) additionally
+        refuse during the quarantine, because a late reply could otherwise be taken for the answer to their request.
+        """
+        import time
+        locks = self.__dict__.setdefault("_read_locks", {})
+        quarantine = self.__dict__.setdefault("_read_quarantine", {})
+        lock = locks.setdefault(kind, asyncio.Lock())
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=SNAPSHOT_LOCK_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            raise ConnectionError(f"another {kind} read is still running") from None
+        try:
+            pending = getattr(getattr(self.ib, "wrapper", None), "_futures", {})
+            existing = pending.get(kind) if hasattr(pending, "get") else None
+            if existing is not None and not getattr(existing, "done", lambda: False)():
+                raise ConnectionError(f"a {kind} request is already in flight")
+            if authoritative and time.monotonic() < quarantine.get(kind, 0.0):
+                raise ConnectionError(f"{kind} reads are quarantined after a timeout")
+            try:
+                return await asyncio.wait_for(start(), timeout=OPEN_ORDERS_TIMEOUT_SECONDS)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                quarantine[kind] = time.monotonic() + LATE_REPLY_QUARANTINE_SECONDS
+                raise
+        finally:
+            lock.release()
+
     async def read_account_snapshot(self) -> dict:
         """One snapshot of the WHOLE account for authoritative reconciliation. STRICTLY READ-ONLY.
 
         Built only from the responses to this method's own requests (reqPositions, message 61; reqAllOpenOrders, message 16 — both
-        on the wire read allowlist), never from shared caches such as ``ib.openTrades()``. A request that returns nothing, a
-        non-list, or times out is recorded as not read; the account identity and the session are captured before AND after, so
-        a disconnect, reconnect or account change during the capture is visible; and an overlapping request of the same kind
-        (ib_insync keeps one future per kind, so a second request would cross the first) makes the capture refuse to start.
-        Concurrent snapshots are serialised with a bounded wait. The two reads are sequential, not atomic. Never raises.
+        on the wire read allowlist), never from shared caches such as ``ib.openTrades()``. Both requests go through
+        ``_ib_read``, the one coordinator every same-kind request in this client uses, so they never cross another reader's
+        request or a late reply to a timed-out one (an authoritative read refuses during the quarantine). A request that returns
+        nothing, a non-list, or times out is recorded as not read. The account identity and session are captured before AND
+        after, so a disconnect, reconnect or account change during the capture is visible. The two reads are sequential, not
+        atomic. Never raises.
         """
         out: dict = {"connected": False, "connected_after": False, "managed_accounts": [], "managed_accounts_after": [],
                      "session_changed": None, "positions_source": "not_requested", "orders_source": "not_requested",
                      "positions": [], "orders": []}
-        lock = self.__dict__.setdefault("_snapshot_lock", asyncio.Lock())
+
+        def _identity():
+            client = getattr(self.ib, "client", None)
+            return (bool(self._connected and self.ib.isConnected()), [str(a) for a in self.ib.managedAccounts()],
+                    getattr(client, "_startTime", None))
         try:
-            await asyncio.wait_for(lock.acquire(), timeout=SNAPSHOT_LOCK_WAIT_SECONDS)
-        except Exception:
-            out["positions_source"] = out["orders_source"] = "failed:snapshot_busy"
+            out["connected"], out["managed_accounts"], session = _identity()
+        except Exception as exc:
+            out["error"] = type(exc).__name__
+            return out
+        if not out["connected"]:
             return out
         try:
-            def _identity():
-                client = getattr(self.ib, "client", None)
-                return (bool(self._connected and self.ib.isConnected()), [str(a) for a in self.ib.managedAccounts()],
-                        getattr(client, "_startTime", None))
-            try:
-                out["connected"], out["managed_accounts"], session = _identity()
-                futures = getattr(getattr(self.ib, "wrapper", None), "_futures", {})
-                busy = [k for k in ("positions", "openOrders") if k in futures]
-            except Exception as exc:
-                out["error"] = type(exc).__name__
-                return out
-            if not out["connected"]:
-                return out
-            if busy:
-                out["positions_source"] = out["orders_source"] = "failed:overlapping_request_in_flight"
-                return out
-            try:
-                raw_positions = await asyncio.wait_for(self.ib.reqPositionsAsync(), timeout=OPEN_ORDERS_TIMEOUT_SECONDS)
-                if not isinstance(raw_positions, list):
-                    raise TypeError("no_response")
-                for p in raw_positions:
-                    c = getattr(p, "contract", None)
-                    out["positions"].append({"account": getattr(p, "account", None), **_contract_fields(c),
-                                             "quantity": getattr(p, "position", None), "avg_cost": getattr(p, "avgCost", None)})
-                out["positions_source"] = "refreshed"
-            except Exception as exc:
-                out["positions_source"] = f"failed:{type(exc).__name__}"
-            try:
-                raw_trades = await asyncio.wait_for(self.ib.reqAllOpenOrdersAsync(), timeout=OPEN_ORDERS_TIMEOUT_SECONDS)
-                if not isinstance(raw_trades, list):
-                    raise TypeError("no_response")
-                for t in raw_trades:
-                    o, c, st = t.order, t.contract, t.orderStatus
-                    out["orders"].append({
-                        "order_id": getattr(o, "orderId", None), "perm_id": getattr(o, "permId", 0) or None,
-                        "parent_id": getattr(o, "parentId", 0) or None, "account": getattr(o, "account", "") or None,
-                        **_contract_fields(c), "action": getattr(o, "action", None), "order_type": getattr(o, "orderType", None),
-                        "quantity": getattr(o, "totalQuantity", None), "remaining": getattr(st, "remaining", None),
-                        "limit_price": _price_or_none(getattr(o, "lmtPrice", None)), "stop_price": _price_or_none(getattr(o, "auxPrice", None)),
-                        "status": getattr(st, "status", None), "tif": getattr(o, "tif", None) or None,
-                        "oca_group": getattr(o, "ocaGroup", "") or None, "oca_type": getattr(o, "ocaType", None),
-                        "transmit": getattr(o, "transmit", None), "conditions_count": len(getattr(o, "conditions", None) or []),
-                    })
-                out["orders_source"] = "refreshed"
-            except Exception as exc:
-                out["orders_source"] = f"failed:{type(exc).__name__}"
-            try:
-                out["connected_after"], out["managed_accounts_after"], session_after = _identity()
-                out["session_changed"] = session != session_after
-            except Exception as exc:
-                out["error"] = type(exc).__name__
-            return out
-        finally:
-            lock.release()
+            raw_positions = await self._ib_read("positions", self.ib.reqPositionsAsync, authoritative=True)
+            if not isinstance(raw_positions, list):
+                raise TypeError("no_response")
+            for p in raw_positions:
+                c = getattr(p, "contract", None)
+                out["positions"].append({"account": getattr(p, "account", None), **_contract_fields(c),
+                                         "quantity": getattr(p, "position", None), "avg_cost": getattr(p, "avgCost", None)})
+            out["positions_source"] = "refreshed"
+        except Exception as exc:
+            out["positions_source"] = f"failed:{type(exc).__name__}"
+        try:
+            raw_trades = await self._ib_read("openOrders", self.ib.reqAllOpenOrdersAsync, authoritative=True)
+            if not isinstance(raw_trades, list):
+                raise TypeError("no_response")
+            for t in raw_trades:
+                o, c, st = t.order, t.contract, t.orderStatus
+                out["orders"].append({
+                    "order_id": getattr(o, "orderId", None), "perm_id": getattr(o, "permId", 0) or None,
+                    "parent_id": getattr(o, "parentId", 0) or None, "account": getattr(o, "account", "") or None,
+                    **_contract_fields(c), "action": getattr(o, "action", None), "order_type": getattr(o, "orderType", None),
+                    "quantity": getattr(o, "totalQuantity", None), "remaining": getattr(st, "remaining", None),
+                    "limit_price": _price_or_none(getattr(o, "lmtPrice", None)), "stop_price": _price_or_none(getattr(o, "auxPrice", None)),
+                    "status": getattr(st, "status", None), "tif": getattr(o, "tif", None) or None,
+                    "oca_group": getattr(o, "ocaGroup", "") or None, "oca_type": getattr(o, "ocaType", None),
+                    "transmit": getattr(o, "transmit", None), "conditions_count": len(getattr(o, "conditions", None) or []),
+                    # execution restrictions: anything that can delay, expire, hide or reroute a stop
+                    "good_after_time": getattr(o, "goodAfterTime", "") or None, "good_till_date": getattr(o, "goodTillDate", "") or None,
+                    "outside_rth": bool(getattr(o, "outsideRth", False)), "hidden": bool(getattr(o, "hidden", False)),
+                    "algo_strategy": getattr(o, "algoStrategy", "") or None,
+                    "trail_stop_price": _price_or_none(getattr(o, "trailStopPrice", None)),
+                    "trailing_percent": _price_or_none(getattr(o, "trailingPercent", None)),
+                })
+            out["orders_source"] = "refreshed"
+        except Exception as exc:
+            out["orders_source"] = f"failed:{type(exc).__name__}"
+        try:
+            out["connected_after"], out["managed_accounts_after"], session_after = _identity()
+            out["session_changed"] = session != session_after
+        except Exception as exc:
+            out["error"] = type(exc).__name__
+        return out
 
     async def get_account_summary(self) -> AccountSummary:
         """

@@ -14,7 +14,9 @@ ratios are not reconstructed here, so no claim is made about them.
 PROTECTION. A position is protected only by orders that are confirmed active and executable: status PreSubmitted or Submitted,
 transmitted, unconditional, a stop-type order with a valid trigger, on the closing side, on the same account and contract, not a
 child still waiting on a resting parent. Orders in one OCA group are mutually exclusive, so a group counts once (its largest
-remaining quantity). Inactive, PendingCancel, pending-submit and unknown orders never count.
+remaining quantity). Inactive, PendingCancel, pending-submit and unknown orders never count. Anything that can delay, expire, hide or
+reroute a stop — a good-after time, any good-till date, a non-GTC/DAY time in force, a hidden or algorithmic order — is
+UNCERTAIN protection and is not counted. An OCA group that spans more than one contract is not credited to any of them.
 
 LIMITS. The two requests are sequential, not atomic. Two snapshots with equal fingerprints prove an unchanged account as
 observed, not that nothing happened between them. A True ``flat`` means "this snapshot, at this time".
@@ -143,7 +145,10 @@ def _order_problem(row: Any, account: str) -> Optional[str]:
           and (row.get("order_id") is None or _is_int(row.get("order_id"), 0)) and (row.get("perm_id") is None or _is_int(row.get("perm_id"), 0))
           and (row.get("parent_id") is None or _is_int(row.get("parent_id"), 1)) and _opt_text(row.get("oca_group"))
           and (row.get("oca_type") is None or _is_int(row.get("oca_type"), 0)) and _opt_text(row.get("tif"), 16)
-          and isinstance(row.get("transmit"), bool) and _is_int(row.get("conditions_count"), 0))
+          and isinstance(row.get("transmit"), bool) and _is_int(row.get("conditions_count"), 0)
+          and _opt_text(row.get("good_after_time"), 32) and _opt_text(row.get("good_till_date"), 32) and _opt_text(row.get("algo_strategy"))
+          and isinstance(row.get("outside_rth"), bool) and isinstance(row.get("hidden"), bool)
+          and _price_ok(row.get("trail_stop_price")) and _price_ok(row.get("trailing_percent")))
     if not ok:
         return "malformed_order_row"
     if row["status"] not in RESTING_STATUSES | DONE_STATUSES:
@@ -192,6 +197,13 @@ def validate_snapshot(snap: Any, expected_account: str) -> list[str]:
             row_problem = True
             break
     if not row_problem:
+        seen_pos: set = set()
+        for row in positions:
+            key = (row["account"], row["con_id"])
+            if key in seen_pos:                                     # includes zero-quantity duplicates: contradictory identity
+                reasons.append("duplicate_position_identity")
+                break
+            seen_pos.add(key)
         seen_order: set = set()
         seen_perm: set = set()
         for row in orders:
@@ -217,25 +229,44 @@ def _stop_valid(order: dict) -> bool:
     return price is not None and price > 0.0           # STP/STP LMT trigger, or a TRAIL amount: positive and finite
 
 
+_SAFE_TIF = frozenset({"GTC", "DAY"})
+
+
+def _unrestricted(order: dict) -> bool:
+    """No execution restriction that could delay, expire, hide or reroute the stop. Unknown means NOT unrestricted."""
+    return (not order.get("good_after_time") and not order.get("good_till_date") and not order.get("algo_strategy")
+            and order.get("hidden") is False and order.get("tif") in _SAFE_TIF)
+
+
 def _counts_as_protection(order: dict, resting_order_ids: set) -> bool:
     if order["status"] not in ACTIVE_STATUSES or order["order_type"] not in STOP_ORDER_TYPES:
         return False
-    if order["transmit"] is not True or order["conditions_count"] != 0 or not _stop_valid(order):
+    if order["transmit"] is not True or order["conditions_count"] != 0 or not _stop_valid(order) or not _unrestricted(order):
         return False
     parent = order.get("parent_id")
     return not (parent is not None and parent in resting_order_ids)     # a child waits for its parent to fill
 
 
+def _oca_contracts(resting: list[dict]) -> dict:
+    """OCA group -> the set of (account, contract) its resting members belong to."""
+    groups: dict = {}
+    for o in resting:
+        if o.get("oca_group"):
+            groups.setdefault(o["oca_group"], set()).add((o["account"], o["con_id"]))
+    return groups
+
+
 def _cover(position: dict, resting: list[dict], resting_order_ids: set) -> tuple[float, int]:
     """(confirmed protective quantity, number of stop-type orders on this contract that were NOT counted)."""
     qty = float(position["quantity"])
+    spanning = {g for g, members in _oca_contracts(resting).items() if len(members) > 1}
     close_side = "SELL" if qty > 0 else "BUY"
     ungrouped, groups, ignored = 0.0, {}, 0
     for o in resting:
         if o["account"] != position["account"] or o["con_id"] != position["con_id"] or o["order_type"] not in STOP_ORDER_TYPES:
             continue
-        if o["action"] != close_side or not _counts_as_protection(o, resting_order_ids):
-            ignored += 1
+        if o["action"] != close_side or not _counts_as_protection(o, resting_order_ids) or o.get("oca_group") in spanning:
+            ignored += 1                                          # a group spanning contracts is exclusive ACROSS them: credit none
             continue
         remaining = float(o["remaining"])
         group = o.get("oca_group")
@@ -261,7 +292,8 @@ def fingerprint(snap: dict, expected_account: str) -> str:
         (r["account"], r["sec_type"], r["symbol"], r["con_id"], r["action"], r["order_type"], _dec(r["quantity"]), _dec(r["remaining"]),
          _dec(r.get("limit_price")), _dec(r.get("stop_price")), r["status"], r.get("order_id") or 0, r.get("perm_id") or 0,
          r.get("parent_id") or 0, r.get("oca_group") or "", r.get("oca_type") if r.get("oca_type") is not None else -1,
-         r.get("tif") or "", r["transmit"], r["conditions_count"])
+         r.get("tif") or "", r["transmit"], r["conditions_count"], r.get("good_after_time") or "", r.get("good_till_date") or "",
+         r["outside_rth"], r["hidden"], r.get("algo_strategy") or "", _dec(r.get("trail_stop_price")), _dec(r.get("trailing_percent")))
         for r in snap["orders"] if r["status"] in RESTING_STATUSES)
     blob = json.dumps({"account": expected_account, "positions": pos, "orders": orders}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()

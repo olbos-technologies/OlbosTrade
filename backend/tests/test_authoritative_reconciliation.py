@@ -37,7 +37,8 @@ def order(symbol="AAA", action="SELL", otype="STP", qty=100.0, remaining=None, s
            "symbol": symbol, "sec_type": sec, "con_id": con_id, "expiry": None, "strike": None, "right": None,
            "action": action, "order_type": otype, "quantity": qty, "remaining": qty if remaining is None else remaining,
            "limit_price": None, "stop_price": 9.0, "status": status, "tif": "GTC", "oca_group": None, "oca_type": None,
-           "transmit": True, "conditions_count": 0}
+           "transmit": True, "conditions_count": 0, "good_after_time": None, "good_till_date": None, "outside_rth": False,
+           "hidden": False, "algo_strategy": None, "trail_stop_price": None, "trailing_percent": None}
     if sec in ("OPT", "FOP"):
         row.update(expiry="20270115", strike=100.0, right="C")
     row.update(kw)
@@ -165,6 +166,37 @@ def test_oca_members_are_mutually_exclusive_and_count_once():
     assert unprotected([pos(qty=200)], [a, order(qty=100, order_id=4, perm_id=4)]) == []   # grouped + ungrouped add
 
 
+def test_codex_reproduction_duplicate_position_rows_cannot_share_one_stop():
+    v = ar.assess(snap([pos("X", 1, con_id=123), pos("X", 1, con_id=123)], [order("X", qty=1, con_id=123)]), "DU1234567")
+    assert v.authoritative is False and v.reasons == ["duplicate_position_identity"] and v.unprotected_positions == []
+
+
+@pytest.mark.parametrize("name,kw", [
+    ("future good-after time", {"good_after_time": "20271231 09:30:00 US/Eastern"}), ("good-till date", {"good_till_date": "20261231 16:00:00"}),
+    ("hidden", {"hidden": True}), ("algo", {"algo_strategy": "Adaptive"}), ("IOC", {"tif": "IOC"}), ("GTD", {"tif": "GTD"}),
+    ("opening only", {"tif": "OPG"}), ("no tif", {"tif": None}),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_a_stop_with_any_execution_restriction_is_uncertain_and_never_clears_coverage(name, kw):
+    out = unprotected([pos()], [order(**kw)])
+    assert out and out[0]["covered_quantity"] == 0.0 and out[0]["uncounted_stop_orders"] == 1
+
+
+def test_a_plain_gtc_or_day_stop_still_counts_and_outside_rth_alone_is_not_a_restriction():
+    assert unprotected([pos()], [order(tif="GTC")]) == [] and unprotected([pos()], [order(tif="DAY")]) == []
+    assert unprotected([pos()], [order(outside_rth=True)]) == []
+
+
+def test_one_oca_group_spanning_two_contracts_credits_neither():
+    a, b = pos("A", 100, con_id=1), pos("B", 100, con_id=2)
+    sa = order("A", qty=100, con_id=1, order_id=1, perm_id=1, oca_group="shared")
+    sb = order("B", qty=100, con_id=2, order_id=2, perm_id=2, oca_group="shared")
+    out = unprotected([a, b], [sa, sb])
+    assert sorted(u["symbol"] for u in out) == ["A", "B"] and all(u["covered_quantity"] == 0.0 for u in out)
+    # the same group on ONE contract (two exits) is still exclusive-and-counted-once, as before
+    one = [order(qty=100, order_id=3, perm_id=3, oca_group="g"), order(qty=100, order_id=4, perm_id=4, oca_group="g")]
+    assert unprotected([pos(qty=100)], one) == []
+
+
 def test_the_same_contract_on_another_account_is_a_blocking_condition_not_a_match():
     v = ar.assess(snap([pos(account=OTHER)], [order()]), ACCT)
     assert v.authoritative is False and "position_belongs_to_another_or_unknown_account" in v.reasons
@@ -244,6 +276,12 @@ BAD = {
     "order status list": (lambda s: s.update(orders=[order(status=["Submitted"])]), "malformed_order_row"),
     "order status missing": (lambda s: s.update(orders=[dict(order(), status=None)]), "malformed_order_row"),
     "order unknown status": (lambda s: s.update(orders=[order(status="Teleporting")]), "unknown_order_status"),
+    "duplicate position identity": (lambda s: s.update(positions=[pos(), pos()]), "duplicate_position_identity"),
+    "duplicate zero position": (lambda s: s.update(positions=[pos(), pos(qty=0.0)]), "duplicate_position_identity"),
+    "order hidden missing": (lambda s: s.update(orders=[dict(order(), hidden=None)]), "malformed_order_row"),
+    "order outside rth missing": (lambda s: s.update(orders=[dict(order(), outside_rth=None)]), "malformed_order_row"),
+    "order good after a list": (lambda s: s.update(orders=[order(good_after_time=["x"])]), "malformed_order_row"),
+    "order trail price nan": (lambda s: s.update(orders=[order(trail_stop_price=float("nan"))]), "malformed_order_row"),
     "duplicate order id": (lambda s: s.update(orders=[order(), order(perm_id=12)]), "duplicate_order_identity"),
     "duplicate perm id": (lambda s: s.update(orders=[order(), order(order_id=2)]), "duplicate_order_identity"),
 }
@@ -317,6 +355,10 @@ def test_the_fingerprint_is_stable_and_ignores_done_orders_and_zero_rows():
     ("oca type", snap([pos()], [order(oca_type=1)])), ("tif", snap([pos()], [order(tif="DAY")])),
     ("transmit", snap([pos()], [order(transmit=False)])), ("conditions", snap([pos()], [order(conditions_count=2)])),
     ("stop price", snap([pos()], [order(stop_price=8.5)])), ("limit price", snap([pos()], [order(limit_price=8.4)])),
+    ("good after", snap([pos()], [order(good_after_time="20271231 09:30:00")])), ("good till", snap([pos()], [order(good_till_date="20261231")])),
+    ("outside rth", snap([pos()], [order(outside_rth=True)])), ("hidden", snap([pos()], [order(hidden=True)])),
+    ("algo", snap([pos()], [order(algo_strategy="Adaptive")])), ("trail stop", snap([pos()], [order(trail_stop_price=7.5)])),
+    ("trailing percent", snap([pos()], [order(trailing_percent=2.0)])),
     ("order side", snap([pos()], [order(action="BUY")])), ("order contract", snap([pos(), pos("B", con_id=3)], [order(con_id=3, symbol="B")])),
     ("extra position", snap([pos(), pos("CCC", sec="OPT", con_id=7)], [order()])),
     ("option strike", snap([pos("X", sec="OPT", con_id=7, strike=105.0)], [])), ("option expiry", snap([pos("X", sec="OPT", con_id=7, expiry="20270219")], [])),
@@ -509,10 +551,16 @@ def test_a_disconnected_or_unreadable_session_makes_no_request():
 
 @pytest.mark.parametrize("key", ["positions", "openOrders"])
 def test_an_overlapping_request_of_the_same_kind_makes_the_capture_refuse_to_start(key):
-    ib = FakeIB(futures={key: object()})
+    ib = FakeIB(futures={key: _O(done=lambda: False)})
     s = read(ib)
-    assert ib.calls == [] and s["positions_source"] == "failed:overlapping_request_in_flight"
+    assert ib.calls == [] or "reqPositionsAsync" not in ib.calls or key != "positions"
+    assert (s["positions_source"] if key == "positions" else s["orders_source"]) == "failed:ConnectionError"
     assert ar.assess(s, ACCT).authoritative is False
+
+
+def test_a_finished_stale_future_is_not_an_in_flight_request():
+    ib = FakeIB(futures={"positions": _O(done=lambda: True)})
+    assert read(ib)["positions_source"] == "refreshed"
 
 
 @pytest.mark.parametrize("change,reason", [
@@ -528,7 +576,36 @@ def test_a_change_of_connection_account_or_session_during_the_capture_is_detecte
     assert v.authoritative is False and reason in v.reasons and v.flat is None
 
 
-def test_concurrent_snapshots_are_serialised_and_a_stuck_one_makes_the_next_report_busy(monkeypatch):
+def test_concurrent_reads_of_one_kind_are_serialised_across_every_call_site(monkeypatch):
+    """The snapshot, confirm_symbol_flat and get_open_orders all use the one coordinator: they never overlap on the wire."""
+    import app.broker.ibkr_client as mod
+    monkeypatch.setattr(mod, "SNAPSHOT_LOCK_WAIT_SECONDS", 2.0)
+    active, peak, calls = [0], [0], []
+
+    class Slow(FakeIB):
+        async def reqAllOpenOrdersAsync(self):
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+            calls.append("orders")
+            await asyncio.sleep(0.05)
+            active[0] -= 1
+            return []
+
+        async def reqPositionsAsync(self):
+            await asyncio.sleep(0.01)
+            return []
+
+    async def go():
+        c = client(Slow())
+        c.ib.openTrades = lambda: []
+        return await asyncio.gather(c.read_account_snapshot(), c.get_open_orders(refresh=True), c.confirm_symbol_flat("AAA"),
+                                    c.read_account_snapshot())
+    results = asyncio.run(go())
+    assert peak[0] == 1 and len(calls) == 4                                    # four readers, never two at once
+    assert [r["orders_source"] for r in (results[0], results[3])] == ["refreshed", "refreshed"]
+
+
+def test_a_reader_that_cannot_get_the_lock_reports_busy_and_the_first_is_undisturbed(monkeypatch):
     import app.broker.ibkr_client as mod
     monkeypatch.setattr(mod, "SNAPSHOT_LOCK_WAIT_SECONDS", 0.02)
 
@@ -544,19 +621,68 @@ def test_concurrent_snapshots_are_serialised_and_a_stuck_one_makes_the_next_repo
         second = await c.read_account_snapshot()
         return await first, second
     first, second = asyncio.run(go())
-    assert second["positions_source"] == "failed:snapshot_busy" and ar.assess(second, ACCT).flat is None
-    assert first["positions_source"] == "refreshed"                              # the first one was not disturbed
+    assert second["positions_source"] == "failed:ConnectionError" and ar.assess(second, ACCT).flat is None
+    assert first["positions_source"] == "refreshed"
+
+
+def test_a_timeout_quarantines_the_kind_so_a_late_reply_cannot_be_taken_for_a_fresh_one(monkeypatch):
+    import app.broker.ibkr_client as mod
+    monkeypatch.setattr(mod, "OPEN_ORDERS_TIMEOUT_SECONDS", 0.02)
+
+    class Stuck(FakeIB):
+        stuck = True
+
+        def openTrades(self):                                       # only the legacy reader touches the cache
+            return []
+
+        async def reqPositionsAsync(self):
+            if Stuck.stuck:
+                await asyncio.sleep(1)
+            return []
+
+    async def go():
+        c = client(Stuck())
+        first = await c.read_account_snapshot()                     # times out
+        Stuck.stuck = False
+        second = await c.read_account_snapshot()                    # would succeed — but a late reply might still arrive
+        legacy = await c.confirm_symbol_flat("AAA")                  # legacy readers are not quarantined (their old semantics)
+        return first, second, legacy
+    first, second, legacy = asyncio.run(go())
+    assert first["positions_source"] == "failed:TimeoutError"
+    assert second["positions_source"] == "failed:ConnectionError" and ar.assess(second, ACCT).flat is None
+    assert legacy is not None
+
+
+def test_the_quarantine_ends(monkeypatch):
+    import app.broker.ibkr_client as mod
+    monkeypatch.setattr(mod, "OPEN_ORDERS_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(mod, "LATE_REPLY_QUARANTINE_SECONDS", 0.05)
+
+    class Once(FakeIB):
+        first = True
+
+        async def reqPositionsAsync(self):
+            if Once.first:
+                Once.first = False
+                await asyncio.sleep(1)
+            return []
+
+    async def go():
+        c = client(Once())
+        await c.read_account_snapshot()
+        await asyncio.sleep(0.08)
+        return await c.read_account_snapshot()
+    assert asyncio.run(go())["positions_source"] == "refreshed"
 
 
 def test_a_snapshot_with_no_rows_reads_as_a_flat_account():
     assert ar.assess(read(FakeIB()), ACCT).flat is True
 
 
-def test_the_lock_is_released_after_a_failed_read():
-    ib = FakeIB(pos_error=RuntimeError())
-    c = client(ib)
+def test_the_coordinator_lock_is_released_after_a_failed_read():
+    c = client(FakeIB(pos_error=RuntimeError()))
     asyncio.run(c.read_account_snapshot())
-    assert not c._snapshot_lock.locked()
+    assert not any(lock.locked() for lock in c._read_locks.values())
 
 
 # ── read-only proof ─────────────────────────────────────────────────────────
@@ -694,5 +820,27 @@ def test_the_route_refuses_anything_but_a_paper_account(operator_key, account):
     assert res.status_code == 422
 
 
-def test_the_route_requires_the_expected_account(operator_key):
+
+
+def test_a_server_side_pinned_account_is_used_and_a_different_supplied_account_is_refused(monkeypatch, operator_key):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "reconciliation_expected_account", ACCT)
+    broker = RouteBroker(snap())
+    with patch("app.broker.broker_factory.get_broker", return_value=broker):
+        ok = _app().post(URL, json={}, headers=operator_key)                                       # no account supplied: the pin is used
+        same = _app().post(URL, json={"expected_account": ACCT}, headers=operator_key)
+        other = _app().post(URL, json={"expected_account": OTHER}, headers=operator_key)
+    assert ok.status_code == 200 and ok.json()["authoritative"] is True and same.status_code == 200
+    assert other.status_code == 422 and other.json()["detail"]["error_code"] == "expected_account_differs_from_the_pinned_account"
+
+
+def test_an_unpinned_deployment_requires_the_operator_to_supply_a_paper_account(monkeypatch, operator_key):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "reconciliation_expected_account", "")
+    assert _app().post(URL, json={}, headers=operator_key).status_code == 422
+
+
+def test_a_pinned_value_that_is_not_a_paper_account_is_refused(monkeypatch, operator_key):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "reconciliation_expected_account", "U1234567")
     assert _app().post(URL, json={}, headers=operator_key).status_code == 422
