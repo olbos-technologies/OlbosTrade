@@ -506,7 +506,7 @@ reviewed change plus the owner's separate approval. Each tool prints fixed label
 | Private path (L2 rules, compose overlay, holder isolation compose) | merged; host `br_netfilter` state **unverified** |
 | G2 primary destination record (`cdc1.ibllc.com` to `8.17.22.31`, TCP 4000/4001) | recorded; **the first offline capture asked for other names** (`G2_ALLOWLIST_OPTIONS.md`): decision open, seeded experiment available |
 | Order screen with a snapshot fingerprint (Codex PR #356), management inventory review (PR #357) | **not merged**; the cutover gate cannot pass without the screen's fingerprint |
-| Management-peer inventory collector | **not built**: the management exception cannot be enabled until it exists |
+| Management-peer inventory collector (`management_inventory.py`) | read-only collector built; **never run on the host**; the exception stays disabled until the owner reviews its output |
 | Unlocked gateway command (the compose files ship the unconditional startup lock) | **not written**; needs its own reviewed change and the owner's approval |
 | Cross-session order visibility and perm-id continuity | **unproven** until two Contabo-session reads equal the Hetzner read |
 | Final rehearsal | **not done** |
@@ -518,7 +518,7 @@ and `python3 deploy/contabo/g4_host_netfacts.py` (steps in `G4_HOST_EVIDENCE.md`
 while Coolify's docker-socket peers exist: that is expected until the exception is enabled. If the facts verdict is `BLOCKED` (a
 `br_netfilter` that applies forward rules to bridged traffic), **stop**: the private path needs a design decision, not a host-wide sysctl change.
 
-**C2 — Management exception (only once the collector exists and the owner has reviewed its inventory).** The owner reviews each management
+**C2 — Management exception (only after the owner has run `python3 deploy/contabo/management_inventory.py` on Contabo and reviewed its output).** The owner reviews each management
 peer's exact identity (full container id, name, image id, risk labels, configuration digest) and writes `/etc/olbos/management-exception.json`
 (root-owned, 0400/0600, the exact decision sentence, expiring within 14 days). A redeploy, image update or change to a reviewed peer voids the
 exception until re-reviewed; **never click Redeploy on the Contabo production application or any Coolify resource during the window.**
