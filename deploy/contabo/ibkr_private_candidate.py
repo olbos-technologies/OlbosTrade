@@ -3,6 +3,7 @@
 Host veth/iflink provenance, namespace-mode observation, host bridge netfilter,
 and exact policy install/verification are separate prerequisites. No activation.
 """
+import re
 from ipaddress import IPv4Interface, IPv4Network
 from ibkr_egress import BROKER, EGRESS, validate_networks
 from ibkr_namespace_policy import render as namespace_rules
@@ -10,6 +11,7 @@ from ibkr_private_path import render as bridge_rules
 
 
 def candidate(expected, observed, networks, *, mode, interface, writes, execution):
+    """Render only. The mode string and veth labels are not independent host evidence."""
     if writes is not False or execution is not False:
         raise ValueError("read-only rehearsal required")
     if not isinstance(expected, dict) or set(expected) != {"backend", "holder"} or expected != observed:
@@ -20,7 +22,8 @@ def candidate(expected, observed, networks, *, mode, interface, writes, executio
             raise ValueError("gateway must share the idle holder namespace")
         validate_networks(networks, holder["id"], backend_id=backend["id"])
         broker, egress = (next(n for n in networks if n["Name"] == name) for name in (BROKER, EGRESS))
-        if (not broker["Id"] or not egress["Id"] or broker["Id"] == egress["Id"]
+        if (not all(isinstance(n["Id"], str) and re.fullmatch(r"[0-9a-f]{64}", n["Id"]) for n in (broker, egress))
+                or broker["Id"] == egress["Id"]
                 or broker["Id"] != holder["network"] or broker["Id"] != backend["network"]):
             raise ValueError("network identity drift")
         subnet = IPv4Network(broker["IPAM"]["Config"][0]["Subnet"])
@@ -36,7 +39,9 @@ def candidate(expected, observed, networks, *, mode, interface, writes, executio
         remote_addr = IPv4Interface(remote["IPv4Address"])
         remote_subnet = IPv4Network(egress["IPAM"]["Config"][0]["Subnet"])
         if (remote_addr.network != remote_subnet or remote_addr.ip in (remote_subnet.network_address, remote_subnet.broadcast_address)
-                or remote.get("IPv6Address") or not remote["EndpointID"] or not remote["MacAddress"]
+                or remote.get("IPv6Address")
+                or not isinstance(remote["EndpointID"], str) or not re.fullmatch(r"[0-9a-f]{64}", remote["EndpointID"])
+                or not isinstance(remote["MacAddress"], str) or not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", remote["MacAddress"])
                 or remote["EndpointID"] in (backend["endpoint"], holder["endpoint"])):
             raise ValueError("unexpected egress endpoint")
         def private(items):

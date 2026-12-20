@@ -92,3 +92,25 @@ class TestPrivatePath(unittest.TestCase):
         self.egress["Containers"]["3"*64]["EndpointID"] = "4"*64
         with self.assertRaises(ValueError):
             self.render()
+
+    def test_malformed_network_shapes_and_egress_records(self):
+        for key, value in [("Options", None), ("IPAM", None), ("IPAM", {"Config":[{}]}),
+                           ("Id", "not-an-id"), ("Containers", [])]:
+            saved, self.egress[key] = self.egress[key], value
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    self.render()
+            self.egress[key] = saved
+        remote = self.egress["Containers"]["3"*64]
+        for key, value in [("MacAddress", "not-a-mac"), ("EndpointID", "not-an-id"),
+                           ("IPv4Address", "10.43.0.3/16"), ("IPv6Address", "::1")]:
+            saved = remote.get(key)
+            had = key in remote
+            remote[key] = value
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    self.render()
+            if had:
+                remote[key] = saved
+            else:
+                del remote[key]

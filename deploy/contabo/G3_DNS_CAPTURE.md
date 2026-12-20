@@ -24,3 +24,23 @@ An empty capture fails the run: it means inconclusive, never "the Gateway needs 
 ## Owner prerequisites
 
 Create the GitHub environment `ops4-offline-capture` with a required reviewer, then dispatch the workflow from `main`. Run the controls-only workflow first if it has not been run yet. This file and the workflow do not authorise anything on either server.
+
+## Option A experiment: does a remembered server change the names? (offline, no credentials)
+
+The first capture asked for `ndc1…`, `gw1-hb99…`, `api.ibkr.com` and `download2…` but not `cdc1`, which Hetzner uses. The hypothesis (unverified)
+is that a fresh settings volume lacks the remembered server. The workflow now has two optional inputs for a second capture:
+
+- `seed_peer`: `none` (default, identical to before) or `seeded`. When seeded, the lab writes a NEW `/home/ibgateway/Jts/jts.ini` containing only
+  `[<section>]`, `Peer=cdc1.ibllc.com:4001`, `Region=usr` before the vendor starts. The values are constants in the script, passed as arguments, never
+  inputs; an existing file is never overwritten; no secret is involved. It is refused in a controls-only run.
+- `seed_section`: `Communication` (default), `Logon` or `IBGateway`: the section the owner's Hetzner file shows those lines under. To read it
+  without exposing anything else, on Hetzner: `docker exec ibkr-gateway awk '/^\[/{s=$0} /^(Peer|Region)=/{print s": "$0}' /home/ibgateway/Jts/jts.ini`
+  (read-only; prints only the section header and the Peer and Region lines).
+
+The artifact now also records `seed` (mode, section, peer, region) and `jts_peer_region_after`: only the `Peer=`/`Region=` lines of the settings
+file as the vendor left it (anything else is never read out), which shows whether the start script rewrote the seed. The workflow now passes
+`GITHUB_RUN_ID` and `GITHUB_SHA` through `sudo`, so `provenance.run_id` and `.sha` are filled.
+
+Run order for the experiment: dispatch with `seed_peer: none` (a baseline with filled provenance), then with `seeded` and the section above.
+Compare `names`: if `ndc1…` disappears and `cdc1.ibllc.com` appears, the hypothesis holds (option A in `G2_ALLOWLIST_OPTIONS.md`); if the names are
+unchanged, or `jts_peer_region_after` shows the file was rewritten, it does not. Neither outcome widens any allowlist by itself.

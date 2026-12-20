@@ -28,6 +28,8 @@ def validate_networks(networks, gateway_id=None, *, backend_id=None):
         raise ValueError("exactly two dedicated networks required")
     for n in networks:
         name = n["Name"]
+        if not isinstance(n.get("Options"), dict) or not isinstance(n.get("IPAM"), dict):
+            raise ValueError("invalid network option or IPAM inventory")
         if (n.get("Driver") != "bridge" or n.get("Scope") != "local"
                 or n.get("Internal") is not (name == BROKER)
                 or n.get("EnableIPv6") is not False
@@ -45,8 +47,9 @@ def validate_networks(networks, gateway_id=None, *, backend_id=None):
             wanted.add(backend_id)
         if members != wanted:
             raise ValueError("unexpected network members: " + name)
-        configs = n.get("IPAM", {}).get("Config") or []
-        if len(configs) != 1 or ipaddress.ip_network(configs[0]["Subnet"]).version != 4:
+        configs = n["IPAM"].get("Config")
+        if (not isinstance(configs, list) or len(configs) != 1 or not isinstance(configs[0], dict)
+                or not isinstance(configs[0].get("Subnet"), str) or ipaddress.ip_network(configs[0]["Subnet"]).version != 4):
             raise ValueError("expected one IPv4 subnet")
     a, b = [ipaddress.ip_network(n["IPAM"]["Config"][0]["Subnet"]) for n in networks]
     if a.overlaps(b):
