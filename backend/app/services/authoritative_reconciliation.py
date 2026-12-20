@@ -148,7 +148,7 @@ def _order_problem(row: Any, account: str) -> Optional[str]:
           and isinstance(row.get("transmit"), bool) and _is_int(row.get("conditions_count"), 0)
           and _opt_text(row.get("good_after_time"), 32) and _opt_text(row.get("good_till_date"), 32) and _opt_text(row.get("algo_strategy"))
           and isinstance(row.get("outside_rth"), bool) and isinstance(row.get("hidden"), bool)
-          and _price_ok(row.get("trail_stop_price")) and _price_ok(row.get("trailing_percent")))
+          and _opt_text(row.get("why_held"), 256) and _price_ok(row.get("trail_stop_price")) and _price_ok(row.get("trailing_percent")))
     if not ok:
         return "malformed_order_row"
     if row["status"] not in RESTING_STATUSES | DONE_STATUSES:
@@ -226,7 +226,11 @@ def _is_resting(row: dict) -> bool:
 
 def _stop_valid(order: dict) -> bool:
     price = _num(order.get("stop_price"), 0.0, _MAX_PRICE)
-    return price is not None and price > 0.0           # STP/STP LMT trigger, or a TRAIL amount: positive and finite
+    # Only plain stops are supported as proof of protection. Limit and
+    # trailing orders remain visible exposure until separately verified.
+    return (order.get("order_type") == "STP" and price is not None and price > 0.0
+            and order.get("why_held") == "" and order.get("trailing_percent") is None
+            and order.get("trail_stop_price") is None)
 
 
 _SAFE_TIF = frozenset({"GTC", "DAY"})
@@ -293,7 +297,7 @@ def fingerprint(snap: dict, expected_account: str) -> str:
          _dec(r.get("limit_price")), _dec(r.get("stop_price")), r["status"], r.get("order_id") or 0, r.get("perm_id") or 0,
          r.get("parent_id") or 0, r.get("oca_group") or "", r.get("oca_type") if r.get("oca_type") is not None else -1,
          r.get("tif") or "", r["transmit"], r["conditions_count"], r.get("good_after_time") or "", r.get("good_till_date") or "",
-         r["outside_rth"], r["hidden"], r.get("algo_strategy") or "", _dec(r.get("trail_stop_price")), _dec(r.get("trailing_percent")))
+         r["outside_rth"], r["hidden"], r.get("algo_strategy") or "", _dec(r.get("trail_stop_price")), _dec(r.get("trailing_percent")), r.get("why_held"))
         for r in snap["orders"] if r["status"] in RESTING_STATUSES)
     blob = json.dumps({"account": expected_account, "positions": pos, "orders": orders}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
