@@ -388,6 +388,8 @@ def test_main_exits_one_and_prints_refused_even_for_a_perfect_world(tmp_path, mo
     w = World(tmp_path)
     f = files(tmp_path, w)
     monkeypatch.setattr(g.os, "geteuid", lambda: 0)
+    real_locked = g.locked
+    monkeypatch.setattr(g, "locked", lambda path=None: real_locked(str(tmp_path / "lock")))      # the default /run path is root-only
     result = run_gate(w, f)
     monkeypatch.setattr(g, "gate_stable", lambda: result)
     assert g.main(["gate"]) == 1
@@ -432,6 +434,8 @@ def test_main_audit_says_it_is_not_an_all_clear(tmp_path, monkeypatch, capsys):
     w = World(tmp_path)
     f = files(tmp_path, w)
     monkeypatch.setattr(g.os, "geteuid", lambda: 0)
+    real_locked = g.locked
+    monkeypatch.setattr(g, "locked", lambda path=None: real_locked(str(tmp_path / "lock")))
     result = run_audit(w, f["marker"])
     monkeypatch.setattr(g, "audit", lambda: result)
     assert g.main(["audit"]) == 0
