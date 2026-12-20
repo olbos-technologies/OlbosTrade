@@ -116,11 +116,14 @@ def _ok(r) -> bool:
     return r is not None and r.returncode == 0
 
 
-def _json(r):
+_UNREADABLE = object()
+
+
+def _json(r, error=None):
     try:
-        return json.loads(r.stdout) if _ok(r) else None
+        return json.loads(r.stdout) if _ok(r) else error
     except ValueError:
-        return None
+        return error
 
 
 def _inspect(runner, fmt: str, cid: str):
@@ -320,15 +323,17 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
                   bool(holder_id and _ok(net) and net.stdout.strip() == f"container:{holder_id}"))
         priv = _inspect(runner, "{{.HostConfig.Privileged}}", g)
         res.check("gateway is not privileged", _ok(priv) and priv.stdout.strip() == "false")
-        cap_add = _json(_inspect(runner, "{{json .HostConfig.CapAdd}}", g))
-        res.check("gateway has no added capabilities", _ok(_inspect(runner, "{{json .HostConfig.CapAdd}}", g)) and cap_add in (None, []))
+        cap_add = _json(_inspect(runner, "{{json .HostConfig.CapAdd}}", g), _UNREADABLE)
+        res.check("gateway has no added capabilities", cap_add in (None, []))
         cap_drop = _json(_inspect(runner, "{{json .HostConfig.CapDrop}}", g))
         res.check("gateway drops NET_ADMIN and NET_RAW", isinstance(cap_drop, list) and {"NET_ADMIN", "NET_RAW"} <= {str(c).upper() for c in cap_drop})
-        ports = _json(_inspect(runner, "{{json .HostConfig.PortBindings}}", g))
+        ports = _json(_inspect(runner, "{{json .HostConfig.PortBindings}}", g), _UNREADABLE)
         res.check("gateway publishes no ports", ports in (None, {}))
-        ep, cmd = _json(_inspect(runner, "{{json .Config.Entrypoint}}", g)), _json(_inspect(runner, "{{json .Config.Cmd}}", g))
-        res.check("entrypoint and command readable", ep is not None or cmd is not None)
-        cmd_digest = command_digest(ep, cmd) if (ep is not None or cmd is not None) else None
+        ep, cmd = _json(_inspect(runner, "{{json .Config.Entrypoint}}", g), _UNREADABLE), _json(_inspect(runner, "{{json .Config.Cmd}}", g), _UNREADABLE)
+        valid = all(v is None or (isinstance(v, list) and all(isinstance(x, str) for x in v))
+                    for v in (ep, cmd)) and bool(ep or cmd)
+        res.check("entrypoint and command readable", valid)
+        cmd_digest = command_digest(ep, cmd) if valid else None
     approval = _read_text(start_approval, owner_uid, lstat)
     digest = pin.split("@", 1)[1] if pin else None
     expected = approval_value(approved["host"], approved["namespace"], digest, cmd_digest) if approved and digest and cmd_digest else None
