@@ -10,7 +10,7 @@ Purpose: learn which DNS names the pinned Gateway image (`ghcr.io/gnzsnz/ib-gate
 2. `docker exec --detach` of `/home/ibgateway/scripts/run.sh` (the image Cmd; Entrypoint is null) in that same container. The sink is already listening, so early queries are not lost.
 3. 150 s window, re-attesting the namespace every 5 s; abort on drift, dead sink, or a capture log over 4 MiB.
 4. `docker rm -f -v`, then verify the container is gone. The vendor process cannot outlive it.
-5. Output: `g3-dns-names` artifact and step summary — sorted names, protocols seen, query/malformed counts, and `docker top` of the container.
+5. Output: `g3-dns-names` artifact and step summary — sorted names, per-name query types (A, AAAA, …), protocols seen, query/malformed counts, `docker top` of the container, and a `provenance` block (pinned image, run id, commit, approval, attempt, ref) so a review can require the controls and the capture to come from one run.
 
 An empty capture fails the run: it means inconclusive, never "the Gateway needs no names".
 

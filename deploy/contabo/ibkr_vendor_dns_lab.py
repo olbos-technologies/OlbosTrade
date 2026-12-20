@@ -107,20 +107,32 @@ def decode_record(line):
     return proto, name
 
 
+QTYPES = {1: "A", 28: "AAAA", 5: "CNAME", 15: "MX", 16: "TXT", 6: "SOA", 2: "NS", 12: "PTR", 33: "SRV", 65: "HTTPS"}
+
+
+def question_type(line):
+    """Textual QTYPE of a record already accepted by decode_record (unknown types stay numeric)."""
+    code = int.from_bytes(bytes.fromhex(line.split()[1])[-4:-2], "big")
+    return QTYPES.get(code, f"TYPE{code}")
+
+
 def observed_names(capture_text):
     """Summarise a capture log. Malformed records are counted, never dropped silently."""
-    names, protocols, total, malformed = set(), set(), 0, 0
+    names, protocols, total, malformed, qtypes = set(), set(), 0, 0, {}
     for line in capture_text.splitlines():
         total += 1
         try:
             proto, name = decode_record(line)
+            qtype = question_type(line)
         except (ValueError, UnicodeDecodeError):
             malformed += 1
             continue
         if name != CONTROL:
             names.add(name)
             protocols.add(proto)
-    return sorted(names), sorted(protocols), total, malformed
+            qtypes.setdefault(name, set()).add(qtype)
+    return {"names": sorted(names), "protocols": sorted(protocols), "queries": total, "malformed": malformed,
+            "qtypes": {n: sorted(t) for n, t in sorted(qtypes.items())}}
 
 
 def vendor_window(docker, cid, capture, attest, sink, sleep=time.sleep, clock=time.monotonic):
@@ -139,9 +151,7 @@ def vendor_window(docker, cid, capture, attest, sink, sleep=time.sleep, clock=ti
         if capture.stat().st_size > MAX_CAPTURE_BYTES:
             raise RuntimeError("capture log exceeded size cap")
     processes = docker("top", cid, "-eo", "pid,user,comm", capture_output=True).stdout
-    names, protocols, total, malformed = observed_names(capture.read_text())
-    return {"names": names, "protocols": protocols, "queries": total, "malformed": malformed,
-            "window_seconds": WINDOW_SECONDS, "vendor_cmd": VENDOR_CMD,
+    return {**observed_names(capture.read_text()), "window_seconds": WINDOW_SECONDS, "vendor_cmd": VENDOR_CMD,
             "processes": processes.splitlines()}
 
 
@@ -232,7 +242,7 @@ def main():
             if mode == "controls":
                 print("CONTROLS ONLY: vendor entrypoint not invoked", flush=True)
             else:
-                result = vendor_window(d, cid, capture, attest, sink)
+                result = {**vendor_window(d, cid, capture, attest, sink), **provenance(os.environ)}
                 if attest() != (prefix, identity):
                     raise RuntimeError("namespace changed during vendor window")
         finally:
@@ -248,6 +258,13 @@ def main():
                     sink.wait(timeout=5)
     if result is not None:
         report(result)
+
+
+def provenance(env):
+    """Run identity inside the artifact, so a review can require controls and capture to come from one run."""
+    keys = {"run_id": "GITHUB_RUN_ID", "sha": "GITHUB_SHA", "approval": "OPS4_DNS_CAPTURE_APPROVAL",
+            "attempt": "GITHUB_RUN_ATTEMPT", "ref": "GITHUB_REF"}
+    return {"provenance": {"image": IMAGE, **{k: env.get(v, "") for k, v in keys.items()}}}
 
 
 def report(result):

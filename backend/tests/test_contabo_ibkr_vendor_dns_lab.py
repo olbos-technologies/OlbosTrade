@@ -9,7 +9,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy/contabo"))
 import ibkr_vendor_dns_lab as lab
-from ibkr_vendor_dns_lab import DUMMY, check_container, decode_record, main, observed_names, report, require_runner, vendor_window
+from ibkr_vendor_dns_lab import DUMMY, provenance, question_type, check_container, decode_record, main, observed_names, report, require_runner, vendor_window
 
 
 class VendorDnsLabTests(unittest.TestCase):
@@ -142,7 +142,8 @@ class VendorDnsLabTests(unittest.TestCase):
         self.assertEqual(result["names"], ["api.ibkr.com", "cdc1.ibllc.com"])
         self.assertEqual((result["queries"], result["malformed"]), (4, 1))
         self.assertEqual(result["protocols"], ["TCP", "UDP"])
-        self.assertEqual(observed_names("")[0], [])
+        self.assertEqual(result["qtypes"], {"api.ibkr.com": ["A"], "cdc1.ibllc.com": ["A"]})
+        self.assertEqual(observed_names("")["names"], [])
 
     def test_vendor_window_aborts_on_drift_dead_sink_or_oversize_log(self):
         import tempfile
@@ -165,6 +166,21 @@ class VendorDnsLabTests(unittest.TestCase):
         ticks = iter(range(0, 1000, 1))
         with self.assertRaises(RuntimeError):
             vendor_window(docker, "c", capture, lambda: None, Live(), lambda n: None, lambda: next(ticks))
+
+    def test_qtypes_and_provenance_are_recorded(self):
+        def rec(name, qtype):
+            wire = struct.pack("!HHHHHH", 1, 256, 1, 0, 0, 0)
+            wire += b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0" + struct.pack("!HH", qtype, 1)
+            return "UDP " + wire.hex()
+        text = "\n".join([rec("a.example", 1), rec("a.example", 28), rec("b.example", 999), rec(lab.CONTROL, 1)])
+        summary = observed_names(text)
+        self.assertEqual(summary["qtypes"], {"a.example": ["A", "AAAA"], "b.example": ["TYPE999"]})
+        self.assertEqual(question_type(rec("a.example", 28)), "AAAA")
+        prov = provenance({"GITHUB_RUN_ID": "7", "GITHUB_SHA": "abc", "OPS4_DNS_CAPTURE_APPROVAL": "D1-OFFLINE-ONCE",
+                           "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REF": "refs/heads/main"})["provenance"]
+        self.assertEqual(prov["image"], lab.IMAGE)
+        self.assertEqual((prov["run_id"], prov["sha"], prov["attempt"]), ("7", "abc", "1"))
+        self.assertEqual(provenance({})["provenance"]["run_id"], "")
 
     def test_report_writes_then_fails_closed_when_nothing_observed(self):
         import json, os, tempfile

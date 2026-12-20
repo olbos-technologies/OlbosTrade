@@ -1,0 +1,3 @@
+## Unreleased — G3 capture artifact: per-name query types and run provenance
+
+- The offline vendor DNS capture artifact now records the query types seen for each name (A, AAAA, …, unknown types as `TYPEn`) and a `provenance` block (pinned image digest, workflow run id, commit, approval value, attempt, ref). A reviewer can then treat AAAA lookups as informational instead of rejecting a whole capture, and can require the controls and the capture to come from the same run. Raised in the independent review of PR #345. No workflow, approval or production behaviour changes; the capture has still not been run.
