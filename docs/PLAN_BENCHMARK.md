@@ -68,3 +68,41 @@ against the landing page by a test, so any change is a deliberate, owner-approve
    an indicator picker? That choice sets what can be tiered.
 3. Prices are unchanged and uncharged until billing exists. When it does, check the competitor
    figures again and settle the market-data rights for any real-time claim.
+
+## 2026-12-19 — Owner decision: shared real-time data for Pro and Elite
+
+**Milestones:** SaaS-1 (commercial readiness), ML-1 (validation), UX-3 (signal explainability). This is a subordinate product decision under [the master upgrade plan](MASTER_UPGRADE_PLAN.md) and [architecture](MASTER_ARCHITECTURE.md), not an alternate roadmap or release approval.
+
+The owner confirmed that paid Pro and Elite should both include reliable real-time market data. Retain the intended pricing ($0 / $29 / $99 per month) and the existing Free end-of-day signal policy. The following is a **target** subject to licensing, engineering, and acceptance; it is not a representation of currently available feeds or billing.
+
+| Entitlement | Free | Pro | Elite |
+| --- | --- | --- | --- |
+| Licensed market data | End-of-day | Real-time US stocks and options | Same real-time feed quality as Pro |
+| Signals | Existing end-of-day policy | Real-time when verified available | Same freshness; deeper analytics planned |
+| Analytics | Existing basic capabilities | Options scanner, indicators and alerts (as implemented and validated) | Advanced research, backtesting and risk analytics (planned enhancements) |
+| Broker access | No | No | Existing eligibility only; not permission to trade |
+
+Do not degrade Pro quotes to manufacture an Elite differentiator. Keep the current watchlist/history limits and execution access policy unchanged unless approved separately. Do not activate billing, expand user access, or advertise unverified live data.
+
+### Commercial licensing and procurement gate
+
+- Keep personal brokerage data separate from the commercial shared feed. An ordinary IBKR API market-data subscription is for the account holder's trading-related use, not customer redistribution or commercial distribution of derived models/outputs. See [IBKR API usage FAQ](https://www.interactivebrokers.com/docs/market-data/faq).
+- Evaluate MarketData.app commercial, Massive business, and other licensed alternatives. Obtain written terms for both intended brands (Olbos Trade and Siamsil Trade), display, non-display analytics, automated signal generation, training, derived outputs, historical storage, caching, geography, and any user/exchange fees. Delayed and end-of-day data also require suitable rights.
+- No provider, quote, spend, recurring subscription, contract or data transfer is approved by this decision. Obtain owner approval of the actual vendor, license scope and costs first.
+- Validate whether the advertised feed is exchange quotes, NBBO or derived prices. Derived prices and delayed/indicative quotes are not execution-quality substitutes. No unauthorized fallback to yfinance or personal brokerage feeds for customer use.
+
+### Engineering acceptance sequence (after migration)
+
+1. Inventory existing data-fetcher, broker, scanner, signal engine and tier enforcement paths; extend rather than duplicate working services. Keep shared market intelligence separate from isolated broker execution and tenant account data.
+2. Specify a provider-neutral quote interface with source, venue/coverage, instrument identity, exchange timestamp, receipt timestamp, bid/ask, data quality, entitlement and freshness; preserve those attributes through caching, API, and UI. Protect credentials on the server. Use existing persistence and cache mechanisms unless measurements justify new dependencies.
+3. Enforce commercial licensing and paid tier entitlements server-side for REST, WebSocket, historical queries and exports; do not trust client tier claims. Include tests for Free, Pro, Elite, expired subscription, revoked entitlement, unauthenticated and cross-tenant access, and cache/reconnect replay. Preserve private single-operator behavior without permitting a public bypass.
+4. Treat stale, missing, crossed, indicative or otherwise unfit prices as unavailable for execution-sensitive uses. Label delayed/derived/stale data visibly. Keep all existing risk, position, order and reconciliation controls. A market-data entitlement is not an execution permission.
+5. Establish an offline baseline and a matched candidate evaluation using authorized historical data; test timestamp integrity, feed latency/coverage, option spread and liquidity checks, temporal leakage, out-of-sample and walk-forward results, calibration, false-signal rate, net expectancy, drawdown, and execution assumptions including fees and slippage. Report sample sizes and uncertainty. Better data is not evidence of improved profitability until validated.
+6. Test paper-only in isolation, including provider outages, throttling, stale caches, reconnect gaps and entitlement revocation. No production activation until security, commercial/broker/legal review, billing/entitlement tests, migration stability, independent review and explicit owner approval.
+
+### Handoff and exclusions
+
+- Branch: `codex/saas1-market-data-entitlements`; baseline `ca978bcebdc522c8fe97862ca390f46fd070a897`.
+- Scope: documentation-only amendment of this benchmark. No change to tier code, marketing claims, database schema, environment, broker connectivity, signal engine, CI or deploy files. No subscription purchased.
+- The active Contabo migration remains the priority. Keep Hetzner unchanged, reserved production database empty and trading disabled on Contabo; no deployment, gateway handover, order mutation or cutover is authorized here. Existing protective orders and separate activation approvals remain mandatory.
+- Next owner: product owner approves commercial terms; engineering agents coordinate post-migration implementation in small reviewed PRs, using the existing SaaS-1/ML-1 acceptance gates. Record exact CI outcomes on the PR; this document alone proves no runtime capability.
