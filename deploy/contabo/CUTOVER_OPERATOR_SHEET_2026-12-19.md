@@ -536,8 +536,9 @@ digest is written, and `--execute --confirm <first 12 characters of the digest>`
 success; `rolled_back` and `rollback_unverified` are stops (the latter means treat the firewall as unknown and re-audit by hand). The printed
 fingerprints are reviewed and recorded by the owner into `/etc/olbos/gateway-policy.fingerprint`; the tool never writes it.
 
-**C5 — Destination decision.** Do not apply any widening of the allowlist. Run the seeded-server capture experiment first and decide
-options A to D in `G2_ALLOWLIST_OPTIONS.md` with evidence. Re-verify `8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours
+**C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
+`cdc1`; see `G2_ALLOWLIST_OPTIONS.md`); seed the NEW Gateway settings volume with `gateway_settings_seed.py` (dry run first, then `--execute --confirm`),
+and decide the remaining names with the rehearsal's real paper-Gateway test. Re-verify `8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours
 of any use.
 
 **C6 — Gateway start (owner at the keyboard, 2FA ready).** Run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed

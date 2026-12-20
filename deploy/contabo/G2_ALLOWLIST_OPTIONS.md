@@ -1,6 +1,6 @@
 # G2/G3 — destination allowlist: what the offline capture showed and the options (decision document; nothing is changed)
 
-Status: **needs an owner decision.** This document changes no rule, no record and no workflow. The reviewed record
+Status: **needs an owner decision** for the remaining names and live login (option A now has offline evidence: see "Result of the seeded experiment"). This document changes no rule, no record and no workflow. The reviewed record
 `ibkr-destinations.primary.json` (`cdc1.ibllc.com` → `8.17.22.31`, TCP 4000/4001) is unchanged and remains the only approved destination.
 
 ## What was observed
@@ -46,6 +46,33 @@ setting that disables the update/version check (vendor documentation; unverified
 
 **D. A controlled DNS forwarder in the namespace.** Out of scope for this design (it reintroduces DNS as an egress channel). Listed only
 so it is not proposed accidentally.
+
+## Result of the seeded experiment (2026-12-20, read from the job logs)
+
+Two captures on the same pinned image, `--network=none`, 150 s, 40 UDP queries each, 0 malformed, A and AAAA only (workflow runs 50675553199 at
+`4fe9192b`, no seed; 50676281737 at `f1cd7a00`, seeded `Peer=cdc1.ibllc.com:4001`, `Region=usr` under `[Communication]`; the readback after the run was
+exactly those two lines):
+
+| | no seed | seeded |
+|---|---|---|
+| server names | `ndc1.ibllc.com`, `ndc1-hb1.ibllc.com`, `ndc1-hb2.ibllc.com` | `cdc1.ibllc.com`, `cdc1-hb1.ibllc.com`, `cdc1-hb2.ibllc.com` |
+| other names (both runs) | `api.ibkr.com`, `download2.interactivebrokers.com`, `gw1-hb99.ibll.com`, the container hostname | the same |
+
+Reading: the seeded file makes the vendor go to the reviewed primary host instead of `ndc1`, so the hypothesis holds **for server selection**. It
+does not show that the Gateway can log in, or stay connected, with the heartbeat hosts and the four other names unresolved; only a real paper
+Gateway test at the rehearsal (owner's 2FA, nothing else changed) answers that. No allowlist is widened by this result, and no name beyond
+`cdc1.ibllc.com` is approved.
+
+How to apply option A on the real volume: `gateway_settings_seed.py` creates a NEW volume and writes only those two lines (offline, pinned image,
+no secret, nothing started):
+
+```
+python3 deploy/contabo/gateway_settings_seed.py --volume <new volume name>                       # dry run: checks only
+python3 deploy/contabo/gateway_settings_seed.py --volume <new volume name> --execute --confirm <new volume name>
+```
+
+It refuses an existing volume, reads the two lines back and fails unless they are exactly the seeded ones. Confirm the section against the
+Hetzner file first with the read-only `awk` in `G3_DNS_CAPTURE.md` (`--section` takes `Communication`, `Logon` or `IBGateway`).
 
 ## Recommendation
 
