@@ -14,8 +14,10 @@ no others, without weakening any other check:
 * the digest of the accepted set is part of the gate's verified state (and so of the owner's activation), so approving a different set
   invalidates an existing activation.
 
-DISABLED IN THIS REVISION: ``MANAGEMENT_EXCEPTION_ENABLED`` is False and the gate is not given any approved rows; flipping it is a reviewed change
-that needs the owner's separate approval. This module never starts, stops or changes anything, and it does not decide that the Coolify
+ENABLED (separate reviewed change, on the owner's approval of 2026-12-20): ``MANAGEMENT_EXCEPTION_ENABLED`` is True, so the audit and the start tool load
+``/etc/olbos/management-exception.json``. Enabling changes nothing without that file: with no file, or an expired, loose, malformed or mismatched one, the
+audit refuses exactly as before and adds its own "management approval document is valid" failure. It enables nothing else (the start tool, the firewall tool and
+the cutover gate keep their own locks, asserted by tests). This module never starts, stops or changes anything, and it does not decide that the Coolify
 plane is trustworthy: that is the owner's recorded decision, which the file represents. A missing approval refuses even without risky peers.
 The distinct ordinary-app role requires live bind verification and never inherits management trust.
 """
@@ -31,7 +33,7 @@ import gateway_startup_gate as gate
 import peer_risk
 import reviewed_app_bind
 
-MANAGEMENT_EXCEPTION_ENABLED = False          # reviewed change + the owner's separate approval required to flip; asserted by tests
+MANAGEMENT_EXCEPTION_ENABLED = True           # enabled by a separate reviewed change on the owner's approval of 2026-12-20; it still needs the owner's valid, unexpired approval FILE; asserted by tests
 APPROVAL_FILE = "/etc/olbos/management-exception.json"
 DECISION = "owner accepts the Coolify management plane on this host as trusted infrastructure"
 ROLE = "trusted_infrastructure_management"

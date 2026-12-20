@@ -492,7 +492,7 @@ Expected last line: `RESTORE VERIFIED …`. Anything else is a stop. **Do not st
 ## Part C — Contabo gateway, backend attachment, validation, DNS
 
 Every item below is performed **only after the owner's separate cutover approval**, on **C** unless stated, using the repository's tools. The
-tools ship **disabled** (`START_ENABLED`, `APPLY_ENABLED`, `MANAGEMENT_EXCEPTION_ENABLED` are all False); each is enabled only by a
+tools ship **disabled** (`START_ENABLED` and `APPLY_ENABLED` are False; `MANAGEMENT_EXCEPTION_ENABLED` was enabled on 2026-12-20 on the owner's approval and still needs the owner's valid approval file); each is enabled only by a
 reviewed change plus the owner's separate approval. Each tool prints fixed labels and never an account, order or container identifier.
 **Refusal means stop: nothing here authorises cancelling, modifying or creating an order, and protective stops are never touched.**
 

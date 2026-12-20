@@ -139,8 +139,7 @@ def test_the_tool_never_writes_the_approval_overwrites_or_follows_links(tmp_path
     assert mi.write_proposal(str(d / "none.json"), None, owner_uid=UID).startswith("refused")
 
 
-def test_main_refuses_without_root_and_the_module_changes_nothing_by_default():
-    assert me.MANAGEMENT_EXCEPTION_ENABLED is False
+def test_main_refuses_without_root():
     if os.geteuid() != 0:
         assert mi.main([]) == 2
 
