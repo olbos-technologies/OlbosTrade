@@ -1,0 +1,125 @@
+# OPS-4 ISOLATED gateway candidate (G4 design): an idle namespace holder owns the network attachments; the gateway joins the
+# holder's network namespace and nothing else. NOT deployed, NOT referenced by Coolify, and the gateway startup lock below is the
+# same unconditional lock as docker-compose.coolify.ibkr.yml (it never invokes the vendor entrypoint). Creating these containers
+# starts no login. The host policy and the namespace-local policy (ibkr_namespace_policy) are installed from the host into the
+# holder's namespace by a reviewed step, and `gateway_startup_gate.py gate` must verify all of it before any later start tool.
+# Open conflict recorded in deploy/contabo/PRIVATE_PATH_DESIGN.md: the password secret below is a file bind mount, which the
+# gate currently rejects for the gateway.
+services:
+  ibkr-namespace-holder:
+    profiles: [paper-handover]
+    container_name: ibkr-namespace-holder
+    # Idle by construction: sleeps, runs as an unprivileged user with every capability dropped and no mounts. The pinned image is
+    # reused only so no second image has to be trusted; its vendor entrypoint is overridden and never runs.
+    image: ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exec sleep 2147483647"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    # Do not use Docker embedded DNS for external lookups (host-side DNS mediation remains a release gate).
+    dns: [127.0.0.1]
+    networks:
+      broker:
+        aliases: [ibkr-gateway]
+        ipv4_address: "${PRIVATE_GATEWAY_IP:?set the reviewed Gateway broker-bridge IPv4}"
+      gateway_egress: {}
+    healthcheck:
+      test: ["CMD-SHELL", "test -r /proc/net/tcp"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    mem_limit: 64m
+    pids_limit: 16
+  ibkr-gateway:
+    profiles: [paper-handover]
+    container_name: ibkr-gateway
+    # Shares the idle holder's network namespace, so the broker/egress attachments, DNS override and IPv6 sysctls live on the
+    # holder. Nothing here can add an interface, a route or a published port.
+    network_mode: "service:ibkr-namespace-holder"
+    depends_on:
+      ibkr-namespace-holder:
+        condition: service_healthy
+    # 10.50.1l. The earlier pin (10.45.1g) was retired by IBKR on 2026-12-18 and can no
+    # longer log in. Keep gateway_settings NEW when the image changes: an old volume
+    # hides the new install. See docs/runbook.md (gateway "Up" but never logs in).
+    image: ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
+    restart: "no"
+    cap_drop: [NET_ADMIN, NET_RAW]
+    security_opt: [no-new-privileges:true]
+    environment:
+      TWS_USERID: "${OPS4_PAPER_USER:-}"
+      TWS_PASSWORD: ""
+      TWS_PASSWORD_FILE: /run/secrets/ibkr_password
+      TRADING_MODE: paper
+      DUAL_MODE: "no"
+      GATEWAY_OR_TWS: gateway
+      READ_ONLY_API: "yes"
+      TWOFA_TIMEOUT_ACTION: exit
+      RELOGIN_AFTER_TWOFA_TIMEOUT: "no"
+      EXISTING_SESSION_DETECTED_ACTION: secondary
+      ALLOW_BLIND_TRADING: "no"
+      TWS_ACCEPT_INCOMING: manual
+      VNC_SERVER_PASSWORD: ""
+      CUSTOM_CONFIG: "no"
+      OPS4_HANDOVER_APPROVED: "${OPS4_HANDOVER_APPROVED:-no}"
+    # Validate before the unconditional lock; never invoke vendor startup.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        fail() { echo "OPS-4.1 preflight rejected: $$1" >&2; exit 1; }
+        [ "$$OPS4_HANDOVER_APPROVED" = yes ] || fail approval
+        [ "$$TRADING_MODE" = paper ] || fail trading-mode
+        [ "$$DUAL_MODE" = no ] || fail dual-mode
+        [ "$$GATEWAY_OR_TWS" = gateway ] || fail gateway-type
+        [ "$$CUSTOM_CONFIG" = no ] || fail custom-config
+        [ "$$READ_ONLY_API" = yes ] || fail read-only
+        [ "$$EXISTING_SESSION_DETECTED_ACTION" = secondary ] || fail session-policy
+        [ "$$TWOFA_TIMEOUT_ACTION" = exit ] || fail mfa-timeout
+        [ "$$RELOGIN_AFTER_TWOFA_TIMEOUT" = no ] || fail mfa-relogin
+        [ "$$ALLOW_BLIND_TRADING" = no ] || fail blind-trading
+        [ -z "$$VNC_SERVER_PASSWORD" ] || fail vnc
+        [ -n "$$TWS_USERID" ] || fail username
+        [ -z "$$TWS_PASSWORD" ] || fail inline-password
+        [ "$$TWS_PASSWORD_FILE" = /run/secrets/ibkr_password ] || fail password-path
+        [ -f "$$TWS_PASSWORD_FILE" ] && [ ! -L "$$TWS_PASSWORD_FILE" ] && [ -r "$$TWS_PASSWORD_FILE" ] && [ -s "$$TWS_PASSWORD_FILE" ] || fail password-file
+        case "$$(stat -c %a "$$TWS_PASSWORD_FILE")" in
+          400|600) ;;
+          *) fail password-permissions ;;
+        esac
+        # Verified vendor Cmd: /home/ibgateway/scripts/run.sh
+        # Intentionally NO invocation, even with valid settings and approval.
+        echo "OPS-4.1 preflight passed; unconditional startup lock remains" >&2
+        exit 1
+    secrets:
+      - ibkr_password
+    volumes:
+      - gateway_settings:/home/ibgateway/Jts
+    healthcheck:
+      test: ["CMD-SHELL", "test -r /proc/net/tcp && grep -qi ':0FA4 .* 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    mem_limit: 2g
+networks:
+  broker:
+    external: true
+    name: olbostrade_contabo_broker_private
+  gateway_egress:
+    external: true
+    name: olbostrade_contabo_ibkr_egress
+volumes:
+  gateway_settings:
+    external: true
+    name: olbostrade_contabo_ibkr_settings
+
+secrets:
+  ibkr_password:
+    file: "${OPS4_PASSWORD_FILE:-./deploy/contabo/ibkr_password.NOT_PROVISIONED}"

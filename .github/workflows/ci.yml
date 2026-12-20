@@ -133,6 +133,7 @@ jobs:
           command -v ip
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_network_lab.py
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_backend_lab.py
+          sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_private_path_lab.py
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_packet_lab.py
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_process_lab.py
       - name: OPS-4.6 actual systemd dependency regression
@@ -228,6 +229,11 @@ jobs:
         run: >
           python -m pytest tests/test_ibkr_flex_intake.py
           --cov=app.services.ibkr_flex_intake --cov=scripts.inspect_ibkr_flex
+          --cov-report=term-missing --cov-fail-under=95
+      - name: Authoritative read-only reconciliation — hard 95% gate
+        run: >
+          python -m pytest tests/test_authoritative_reconciliation.py
+          --cov=app.services.authoritative_reconciliation
           --cov-report=term-missing --cov-fail-under=95
       - name: History import staging — hard 95% gate
         run: >

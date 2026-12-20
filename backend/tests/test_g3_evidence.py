@@ -1,36 +1,84 @@
+import copy
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "contabo"))
-from ibkr_g3_evidence import CONTROL, PRIMARY, review_capture
+from ibkr_g3_evidence import review_capture
+from ibkr_vendor_dns_lab import IMAGE, VENDOR_APPROVAL, VENDOR_CMD, WINDOW_SECONDS, decode_record
 
-
-def query(name, proto="UDP"):
-    labels = b"".join(bytes([len(p)]) + p.encode() for p in name.split("."))
-    return proto + " " + (bytes.fromhex("000001000001000000000000") + labels + bytes.fromhex("0000010001")).hex()
+PRIMARY = "cdc1.ibllc.com"
+SHA = "a" * 40
+RUN = "1234"
 
 
 class TestEvidence(unittest.TestCase):
-    controls = [query(CONTROL), query(CONTROL, "TCP")]
-    records = [{"hostname": PRIMARY, "ipv4": "8.17.22.31"}]
+    def setUp(self):
+        self.report = dict(names=[PRIMARY], protocols=["UDP"], queries=4, malformed=0,
+                           qtypes={PRIMARY: ["A", "AAAA"]}, window_seconds=WINDOW_SECONDS,
+                           vendor_cmd=VENDOR_CMD, processes=["PID USER COMMAND"],
+                           provenance=dict(image=IMAGE, run_id=RUN, sha=SHA,
+                                           approval=VENDOR_APPROVAL, attempt="1", ref="refs/heads/main"))
+        self.records = [dict(hostname=PRIMARY, ipv4="8.17.22.31", g2_verified=True,
+                             evidence="synthetic independent G2 fixture")]
 
-    def test_controls_do_not_approve_names(self):
-        self.assertEqual(review_capture(self.controls, [], self.records),
-                         {"result": "controls_only", "candidate_hosts": [], "activation": False})
+    def review(self, **kwargs):
+        return review_capture(self.report, self.records, **{**dict(run_id=RUN, sha=SHA, conclusion="success"), **kwargs})
+
+    def test_real_schema_a_aaaa(self):
+        r = self.review()
+        self.assertEqual(r["candidate_hosts"], ["cdc1.ibllc.com:8.17.22.31"])
+        self.assertEqual(r["result"], "candidate_only")
+        self.assertIs(r["activation"], False)
+
+    def test_unknown_names_and_types_visible_never_mapped(self):
+        self.report["names"].append("unknown.invalid")
+        self.report["qtypes"]["unknown.invalid"] = ["A"]
+        self.report["queries"] += 1
+        self.assertEqual(self.review()["unreviewed_names"], ["unknown.invalid"])
+        self.report["qtypes"][PRIMARY].append("TYPE99")
+        self.report["queries"] += 1
+        self.assertEqual(self.review()["candidate_hosts"], [])
+        self.assertEqual(self.review()["result"], "review_required")
+
+    def test_provenance_fields_must_match(self):
+        original = copy.deepcopy(self.report)
+        for key in original["provenance"]:
+            self.report = copy.deepcopy(original)
+            self.report["provenance"][key] = "bad"
+            with self.assertRaises(ValueError):
+                self.review()
+
+    def test_missing_failed_or_empty_capture(self):
+        self.assertEqual(self.review(conclusion="failure")["result"], "inconclusive")
+        self.report.update(names=[], protocols=[], queries=2, qtypes={})
+        self.assertEqual(self.review()["result"], "inconclusive")
+        self.report = None
+        self.assertEqual(self.review()["result"], "inconclusive")
+
+    def test_malformed_or_unverified_record(self):
+        self.report["malformed"] = 1
+        self.report["queries"] += 1
+        self.assertEqual(self.review()["candidate_hosts"], [])
+        self.report["malformed"] = 0
+        self.records[0]["g2_verified"] = False
         with self.assertRaises(ValueError):
-            review_capture(self.controls[:1], [query(PRIMARY)], self.records)
+            self.review()
+        self.records = []
+        self.assertEqual(self.review()["unreviewed_names"], [PRIMARY])
 
-    def test_candidate_is_offline_only(self):
-        result = review_capture(self.controls, [query(PRIMARY), query(PRIMARY, "TCP")], self.records)
-        self.assertEqual(result["candidate_hosts"], ["cdc1.ibllc.com:8.17.22.31"])
-        self.assertFalse(result["activation"])
+    def test_bad_summary_counts_or_types(self):
+        for field, bad in (("queries", True), ("queries", 2), ("protocols", ["ICMP"]),
+                           ("names", [PRIMARY, PRIMARY]), ("qtypes", {PRIMARY: [1]})):
+            saved = self.report[field]
+            self.report[field] = bad
+            with self.assertRaises(ValueError):
+                self.review()
+            self.report[field] = saved
 
-    def test_drift_or_malformed_capture(self):
-        for record in [query("other.invalid"), query(CONTROL), "UDP 00", query(PRIMARY)+"00",
-                       query(PRIMARY)[:-8]+"001c0001", query(PRIMARY).replace("00000100", "00008100", 1)]:
+    def test_wire_trailing_bytes_or_non_in_class_rejected(self):
+        wire = "UDP 00000100000100000000000003666f6f0000010001"
+        self.assertEqual(decode_record(wire), ("UDP", "foo"))
+        for bad in (wire+"00", wire[:-4]+"0002", wire.replace("00000100","00008100",1)):
             with self.assertRaises(ValueError):
-                review_capture(self.controls, [query(PRIMARY), record], self.records)
-        for records in [[], self.records*2, [{"hostname": PRIMARY, "ipv4": "8.8.8.8"}]]:
-            with self.assertRaises(ValueError):
-                review_capture(self.controls, [query(PRIMARY)], records)
+                decode_record(bad)
