@@ -341,20 +341,47 @@ def _trusted_dir(path: str, owner_uid: int, lstat=os.lstat) -> bool:
     return st.st_uid == owner_uid and statmod.S_ISDIR(st.st_mode) and not st.st_mode & 0o022
 
 
-def _cron_bytes(path: str, owner_uid: int, lstat=os.lstat):
-    """The exact bytes of a cron file that is a regular file (never a link), owned by the expected user, not group/other writable and
-    small; None otherwise. Read without following links."""
-    if not _trusted_file(path, owner_uid, lstat):
-        return None
+def _bounded_trusted_bytes(path: str, owner_uid: int, lstat=os.lstat, *, limit=65536, private=False):
+    """Read one stable, bounded regular-file snapshot without following a final symlink."""
+    def trusted(st):
+        return (statmod.S_ISREG(st.st_mode) and st.st_uid == owner_uid
+                and not st.st_mode & 0o022 and st.st_size <= limit
+                and (not private or st.st_mode & 0o7777 in (0o400, 0o600)))
+
+    def stamp(st):
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid,
+                st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        before = lstat(path)
+        if not trusted(before):
+            return None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
-            data = os.read(fd, 65537)
+            opened = os.fstat(fd)
+            if not trusted(opened) or stamp(opened) != stamp(before):
+                return None
+            data = bytearray()
+            while len(data) <= limit:
+                chunk = os.read(fd, min(8192, limit + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            after = os.fstat(fd)
+            current = lstat(path)
+            if (len(data) > limit or len(data) != opened.st_size
+                    or not trusted(after) or not trusted(current)
+                    or stamp(opened) != stamp(after) or stamp(after) != stamp(current)):
+                return None
+            return bytes(data)
         finally:
             os.close(fd)
-    except OSError:
+    except (OSError, AttributeError):
         return None
-    return data if len(data) <= 65536 else None
+
+
+def _cron_bytes(path: str, owner_uid: int, lstat=os.lstat):
+    return _bounded_trusted_bytes(path, owner_uid, lstat)
 
 
 def _at_spool_problem(dirs, lstat=os.lstat) -> str | None:
@@ -426,6 +453,7 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
             gatewayish.append((cid, labels))
         res.check("container image and labels readable", _ok(image) and isinstance(labels, dict)) if not (_ok(image) and isinstance(labels, dict)) else None
     if management is not None:
+        res.check("management approval document is valid", management_approved is not None)
         ok_ids, why = management.accepted(live_risky, management_approved)
         accepted_peers = {k: v for k, v in (management_approved or {}).items() if k in ok_ids}
         res.management = management.digest(accepted_peers)
@@ -784,8 +812,9 @@ def management_kwargs() -> dict:
     import management_exception
     if not management_exception.MANAGEMENT_EXCEPTION_ENABLED:
         return {}
-    return {"management": management_exception, "management_approved": management_exception.load(),
-            "management_cron": management_exception.load_cron()}
+    snapshot = management_exception.load_snapshot()
+    peers, cron = snapshot if snapshot is not None else (None, None)
+    return {"management": management_exception, "management_approved": peers, "management_cron": cron}
 
 
 def main(argv=None) -> int:
@@ -815,3 +844,4 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
