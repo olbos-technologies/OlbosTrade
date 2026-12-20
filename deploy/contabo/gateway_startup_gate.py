@@ -78,6 +78,45 @@ MANUAL_CHECKS = (
 )
 
 
+VOLUME_FORMAT = "[{{json .Driver}},{{json .Options}},{{json .Mountpoint}}]"
+VOLUME_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}")
+
+
+def _verified_mounts(runner, mounts, *, strict):
+    """Accept only plain local volumes on the two isolated containers.
+    Audit peers for socket access including aliases and parent directories.
+    """
+    if not isinstance(mounts, list):
+        return None
+    verified = []
+    for m in mounts:
+        if not isinstance(m, dict) or not isinstance(m.get("Destination"), str) or "docker.sock" in m["Destination"]:
+            return None
+        source = m.get("Source")
+        if m.get("Type") == "volume":
+            name = m.get("Name")
+            if not isinstance(name, str) or not VOLUME_NAME.fullmatch(name):
+                return None
+            meta = _json(runner(DOCKER + ["volume", "inspect", "-f", VOLUME_FORMAT, name]))
+            if (not isinstance(meta, list) or len(meta) != 3 or meta[0] != "local" or meta[1] not in (None, {})
+                    or not isinstance(source, str) or not source.startswith("/") or meta[2] != source):
+                return None
+            verified.append({"mount": m, "volume": meta})
+        elif m.get("Type") == "bind" and not strict and isinstance(source, str) and source.startswith("/"):
+            try:
+                resolved = os.path.realpath(source, strict=True)
+                if resolved in ("/", "/var", "/run", "/var/run") or resolved.endswith("/docker.sock") or statmod.S_ISSOCK(os.stat(resolved).st_mode):
+                    return None
+            except (OSError, ValueError):
+                return None
+            verified.append(m)
+        elif m.get("Type") == "tmpfs":
+            verified.append(m)
+        else:
+            return None
+    return verified
+
+
 def allowed(argv: list) -> bool:
     """Exact read-only command templates; nothing else can run."""
     if not argv or not all(isinstance(a, str) for a in argv):
@@ -86,6 +125,8 @@ def allowed(argv: list) -> bool:
         if argv[:3] != DOCKER:
             return False
         rest = argv[3:]
+        if len(rest) == 5 and rest[:4] == ["volume", "inspect", "-f", VOLUME_FORMAT]:
+            return VOLUME_NAME.fullmatch(rest[4]) is not None
         if rest == ["ps", "-a", "--format", "{{.ID}} {{.Names}}"]:
             return True
         return len(rest) == 4 and rest[:2] == ["inspect", "-f"] and rest[2] in INSPECT_FORMATS and _ID.match(rest[3] or "") is not None
@@ -179,14 +220,19 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
     rows = _containers(runner)
     res.check("docker container list readable", rows is not None)
     gatewayish = []
+    mounts_ok = True
     for cid, name in rows or []:
         image = _inspect(runner, "{{.Config.Image}}", cid)
         labels = _json(_inspect(runner, "{{json .Config.Labels}}", cid))
+        mounts = _json(_inspect(runner, "{{json .Mounts}}", cid))
+        if _verified_mounts(runner, mounts, strict=False) is None:
+            mounts_ok = False
         by_image = _ok(image) and GATEWAY_WORDS.search(image.stdout) is not None
         by_label = isinstance(labels, dict) and any(GATEWAY_WORDS.search(f"{k}={v}") for k, v in labels.items())
         if GATEWAY_WORDS.search(name) or by_image or by_label:
             gatewayish.append((cid, labels))
         res.check("container image and labels readable", _ok(image) and isinstance(labels, dict)) if not (_ok(image) and isinstance(labels, dict)) else None
+    res.check("all container mounts readable without Docker socket access or opaque volume options", mounts_ok)
     res.check("gateway-like containers (by name, image or label) found; none is also fine", True, f"{len(gatewayish)}")
     for index, (cid, labels) in enumerate(gatewayish, 1):
         policy = _json(_inspect(runner, "{{json .HostConfig.RestartPolicy}}", cid))
@@ -330,17 +376,6 @@ def approval_value(host: str, namespace: str, image_digest: str, cmd_digest: str
     return hashlib.sha256(f"{host}|{namespace}|{image_digest}|{cmd_digest}|{gateway_cfg}|{holder_cfg}".encode()).hexdigest()
 
 
-_DANGEROUS_ROOTS = ("/etc", "/proc", "/sys", "/dev", "/root", "/var/lib/docker", "/var/run", "/run", "/boot", "/usr", "/bin", "/sbin", "/lib")
-
-
-def _dangerous_source(src: str) -> bool:
-    """A HOST path (never a named volume) that is the filesystem root, the Docker socket or a system directory or anything under one."""
-    if not src.startswith("/"):
-        return False
-    norm = os.path.normpath("/" + src.lstrip("/"))
-    return norm == "/" or any(norm == r or norm.startswith(r + "/") for r in _DANGEROUS_ROOTS)
-
-
 def config_digest(host_config, config, mounts) -> str | None:
     """Digest of the whole effective container configuration: HostConfig, the parts of Config that define what runs and how it is
     wired, and the resolved mounts. Printed nowhere; compared with the digest the root-owned approval binds."""
@@ -364,7 +399,7 @@ def _isolation_problems(host_config, mounts) -> list[str]:
         problems.append("user namespace mode set")
     options = host_config.get("SecurityOpt")
     if (not isinstance(options, list) or not all(isinstance(o, str) for o in options)
-            or [o for o in options if o.startswith("no-new-privileges")] not in
+            or options not in
             (["no-new-privileges"], ["no-new-privileges:true"], ["no-new-privileges=true"])):
         problems.append("no-new-privileges is not set")
     if host_config.get("Devices"):
@@ -374,7 +409,7 @@ def _isolation_problems(host_config, mounts) -> list[str]:
     sources = [str(m.get("Source", "")) for m in mounts if isinstance(m, dict) and m.get("Type") != "volume"] + [
         str(b).split(":", 1)[0] for b in (host_config.get("Binds") or [])]
     targets = [str(m.get("Destination", "")) for m in mounts if isinstance(m, dict)]
-    if any(_dangerous_source(src) for src in sources):
+    if any(src.startswith("/") for src in sources):
         problems.append("a host path that exposes the system or the Docker socket is mounted")
     if any("docker.sock" in t for t in targets):
         problems.append("the Docker socket is mounted")
@@ -418,7 +453,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
     if len(holder) == 1:
         h = holder[0]
         hc, cf, mt = (_json(_inspect(runner, f, h), _UNREADABLE) for f in ("{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"))
-        holder_cfg = config_digest(hc, cf, mt)
+        holder_cfg = config_digest(hc, cf, _verified_mounts(runner, mt, strict=True))
         res.check("holder effective configuration readable", holder_cfg is not None)
         problems = _isolation_problems(hc, mt) if holder_cfg else ["configuration unreadable"]
         res.check("holder effective configuration cannot defeat the isolation", not problems, "; ".join(problems))
@@ -449,7 +484,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         res.check("entrypoint and command readable", valid)
         cmd_digest = command_digest(ep, cmd) if valid else None
         hc, cf, mt = (_json(_inspect(runner, f, g), _UNREADABLE) for f in ("{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"))
-        gateway_cfg = config_digest(hc, cf, mt)
+        gateway_cfg = config_digest(hc, cf, _verified_mounts(runner, mt, strict=True))
         res.check("gateway effective configuration readable", gateway_cfg is not None)
         problems = _isolation_problems(hc, mt) if gateway_cfg else ["configuration unreadable"]
         res.check("gateway effective configuration cannot defeat the isolation", not problems, "; ".join(problems))
