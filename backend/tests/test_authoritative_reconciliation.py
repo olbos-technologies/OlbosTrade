@@ -531,7 +531,7 @@ def ib_position(symbol="AAA", qty=10, sec="STK", account=ACCT, con_id=7, **kw):
 
 
 def ib_trade(symbol="AAA", status="Submitted", otype="STP", action="SELL", con_id=7, **kw):
-    return _O(order=_O(orderId=3, permId=33, parentId=0, account=ACCT, action=action, orderType=otype, totalQuantity=10.0,
+    return _O(order=_O(clientId=1, orderId=3, permId=33, parentId=0, account=ACCT, action=action, orderType=otype, totalQuantity=10.0,
                        lmtPrice=1.7976931348623157e308, auxPrice=9.5, tif="GTC", ocaGroup="", ocaType=0, transmit=True, conditions=[]),
               contract=ib_contract(symbol, "STK", con_id), orderStatus=_O(status=status, remaining=10.0, whyHeld=""))
 
@@ -545,7 +545,7 @@ class FakeIB:
     def __init__(self, positions=_UNSET, trades=_UNSET, stale_cache=(), accounts=(ACCT,), connected=True, futures=None, **fail):
         self._p, self._t, self.stale, self.fail = ([] if positions is _UNSET else positions), ([] if trades is _UNSET else trades), list(stale_cache), fail
         self._accounts, self._connected, self.calls = accounts, connected, []
-        self.wrapper = _O(_futures=futures if futures is not None else {})
+        self.wrapper = _O(openOrder=lambda *a: None, orderStatus=lambda *a: None, openOrderEnd=lambda: None, _futures=futures if futures is not None else {})
         self.client = _O(_startTime=1000.0)
         self.after = {}                                  # mutate between the reads
 
@@ -569,6 +569,12 @@ class FakeIB:
             setattr(self if k != "start" else self.client, "_connected" if k == "connected" else ("_accounts" if k == "accounts" else "_startTime"), v)
         if "ord_error" in self.fail:
             raise self.fail["ord_error"]
+        if isinstance(self._t, list):
+            for t in self._t:
+                o, st = t.order, t.orderStatus
+                self.wrapper.openOrder(o.orderId, t.contract, o, st)
+                self.wrapper.orderStatus(o.orderId, st.status, 0, st.remaining, 0, o.permId, o.parentId, 0, o.clientId, st.whyHeld, 0)
+            self.wrapper.openOrderEnd()
         return self._t
 
     def openTrades(self):
@@ -666,6 +672,7 @@ def test_concurrent_reads_of_one_kind_are_serialised_across_every_call_site(monk
             calls.append("orders")
             await asyncio.sleep(0.05)
             active[0] -= 1
+            self.wrapper.openOrderEnd()
             return []
 
         async def reqPositionsAsync(self):
@@ -802,7 +809,10 @@ def test_the_whole_read_runs_through_a_guarded_ib_with_writes_off_and_sends_noth
     ib.isConnected = lambda: True
     ib.managedAccounts = lambda: [ACCT]
     ib.reqPositionsAsync = AsyncMock(return_value=[ib_position()])
-    ib.reqAllOpenOrdersAsync = AsyncMock(return_value=[ib_trade()])
+    async def empty_read():
+        ib.wrapper.openOrderEnd()
+        return []
+    ib.reqAllOpenOrdersAsync = empty_read
     s = read(ib)
     assert ar.assess(s, ACCT).authoritative and wg.refused_count() == 0
 
@@ -934,3 +944,46 @@ def test_cancelled_read_cannot_be_reused_on_same_session():
             await c._ib_read("openOrders", c.ib.reqAllOpenOrdersAsync, authoritative=True)
         assert c.ib.calls == []
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("case", ["scheduled", "missing_status", "held", "wrong_identity", "changed_remaining", "no_end"])
+def test_reused_ib_trade_cannot_hide_wire_restrictions_or_status(case):
+    from ib_insync import IB, OrderState
+    ib = IB()
+    ib.isConnected = lambda: True
+    ib.managedAccounts = lambda: [ACCT]
+    ib.reqPositionsAsync = AsyncMock(return_value=[ib_position(qty=100)])
+    w = ib.wrapper
+    old = _real_trade()
+    old.order.clientId = 1
+    w.openOrder(3, old.contract, old.order, OrderState(status="Submitted"))
+    w.orderStatus(3, "Submitted", 0, 100, 0, 33, 0, 0, 1, "", 0)
+    original = (w.openOrder, w.orderStatus, w.openOrderEnd)
+
+    async def response():
+        result = w.startReq("openOrders")
+        fresh = _real_trade()
+        fresh.order.clientId = 1
+        if case == "scheduled":
+            fresh.order.tif = "GTD"
+            fresh.order.activeStartTime = "20300101 09:30:00"
+            fresh.order.goodTillDate = "20310101 09:30:00"
+        w.openOrder(3, fresh.contract, fresh.order, OrderState(status="Submitted"))
+        if case != "missing_status":
+            w.orderStatus(3, "Submitted", 0, 50 if case == "changed_remaining" else 100, 0,
+                          99 if case == "wrong_identity" else 33, 0, 0, 1, "locate" if case == "held" else "", 0)
+        if case == "no_end":
+            return [old]
+        w.openOrderEnd()
+        return await result
+
+    ib.reqAllOpenOrdersAsync = response
+    snapshot = read(ib)
+    assert original == (w.openOrder, w.orderStatus, w.openOrderEnd)
+    verdict = ar.assess(snapshot, ACCT)
+    if case in ("missing_status", "wrong_identity", "no_end"):
+        assert not verdict.authoritative and verdict.flat is None
+    else:
+        assert verdict.authoritative and verdict.unprotected_positions
+        if case == "scheduled":
+            assert snapshot["orders"][0]["active_start_time"] == "20300101 09:30:00"
