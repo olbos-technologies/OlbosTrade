@@ -14,7 +14,7 @@ VPS that includes Coolify's management plane. The owner has decided to accept it
 * ``--write PATH`` saves a PROPOSAL (``proposal_only: true``, no decision, no expiry, no role) that ``management_exception.load`` can never
   read as an approval. It refuses to write at or under the approval path, to overwrite anything, or into a directory that is not
   root-owned and closed to others. Turning a proposal into an approval is the owner's own act: add the decision sentence, a
-  short expiry and the role to each row they have reviewed, then save it as ``/etc/olbos/management-exception.json`` (0400/0600).
+  short expiry and the distinct permitted role to each row they have reviewed, then save it as ``/etc/olbos/management-exception.json`` (0400/0600).
 
 It never starts, stops or changes a container and never enables the exception. A clean inventory is not an approval and does not say the
 peers are trustworthy.
@@ -32,6 +32,7 @@ import time
 import gateway_startup_gate as gate
 import management_exception as me
 import peer_risk
+import reviewed_app_bind
 
 PROPOSAL_KEYS = {"proposal_only", "generated", "peers", "digest"}
 PEER_KEYS = {"id", "name", "image_id", "config_sha256", "risks"}
@@ -44,7 +45,7 @@ def _classify(row, name: str) -> list[str]:
         why.append("looks_like_the_gateway_or_its_holder")
     if not row["risks"]:
         why.append("no_risk_label_the_exception_cannot_represent_it")
-    if me._rows([{**row, "role": me.ROLE}]) is None:
+    if me._rows([{**row, "role": me.role_for(name)}]) is None:
         why.append("identity_not_representable")
     return why
 
@@ -73,6 +74,8 @@ def collect(runner=gate.run) -> dict | None:
             unreadable += 1
             continue
         why = _classify(row, name)
+        if name == reviewed_app_bind.APP and not reviewed_app_bind.eligible(name, host_config, mounts):
+            why.append("ordinary_app_bind_not_runtime_verified")
         (ineligible if why else peers).append({**row, "why": why} if why else row)
     key = lambda r: r["id"]                                     # noqa: E731
     return {"peers": sorted(peers, key=key), "ineligible": sorted(ineligible, key=key), "unreadable": unreadable}
@@ -97,10 +100,11 @@ def screen(inv: dict | None) -> list[str]:
     """Fixed labels, names, 12-character ids, risk labels and a digest. No environment, labels, mounts or raw inspect output."""
     if inv is None:
         return ["INVENTORY REFUSED: docker could not be listed, or the containers changed between two reads. Nothing is proposed."]
-    out = [f"{len(inv['peers'])} peer(s) can be reviewed as management peers; {len(inv['ineligible'])} must stay refused; "
+    out = [f"{len(inv['peers'])} peer(s) can be reviewed in their distinct roles; {len(inv['ineligible'])} must stay refused; "
            f"{inv['unreadable']} unreadable."]
     for r in inv["peers"]:
-        out.append(f"  REVIEW  {r['name']}  id={r['id'][:12]}  risks={','.join(r['risks'])}  config={r['config_sha256'][:12]}")
+        prefix = "APP BIND" if me.role_for(r["name"]) == reviewed_app_bind.ROLE else "REVIEW"
+        out.append(f"  {prefix}  {r['name']}  id={r['id'][:12]}  risks={','.join(r['risks'])}  config={r['config_sha256'][:12]}")
     for r in inv["ineligible"]:
         out.append(f"  REFUSED {r['name']}  id={r['id'][:12]}  risks={','.join(r['risks']) or 'none'}  because={','.join(r['why'])}")
     if inv["unreadable"]:
@@ -157,3 +161,4 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

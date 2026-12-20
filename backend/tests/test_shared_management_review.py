@@ -26,7 +26,7 @@ def approved(row):
 
 class SharedTrustTests(unittest.TestCase):
     def setUp(self):
-        self.peers = [peer(1, "management", Binds=["/var/run/docker.sock:/var/run/docker.sock"]),
+        self.peers = [peer(1, "coolify-proxy", Binds=["/var/run/docker.sock:/var/run/docker.sock"]),
                       peer(2, "application")]
         self.approved = [approved(self.peers[0])]
 
@@ -35,7 +35,7 @@ class SharedTrustTests(unittest.TestCase):
         after = rows if after is None else after
         return review(capture(rows), capture(after, 102),
                       self.approved if expected is None else expected,
-                      ["management"] if names is None else names)
+                      ["coolify-proxy"] if names is None else names)
 
     def test_exact_match_is_not_authority(self):
         out = self.result()
@@ -66,13 +66,13 @@ class SharedTrustTests(unittest.TestCase):
         for b in (a, capture(self.peers, 100.5), capture(self.peers[:1], 102, total=2),
                   capture(self.peers[:1], 102, ids=[self.peers[1]["Id"]]),
                   capture([self.peers[0]]*2, 102), capture([], 102)):
-            self.assertFalse(review(a, b, self.approved, ["management"])["inventory_consistent"])
+            self.assertFalse(review(a, b, self.approved, ["coolify-proxy"])["inventory_consistent"])
         incomplete = capture(self.peers[:1], 100, total=2)
         self.assertFalse(review(incomplete, {**incomplete, "captured_at":102}, self.approved,
-                                ["management"])["reviewed_management_matches"])
+                                ["coolify-proxy"])["reviewed_management_matches"])
 
     def test_expected_names_and_approval_fields(self):
-        for names in ([], ["other"], ["management", "application"], ["management"]*2):
+        for names in ([], ["other"], ["coolify-proxy", "application"], ["coolify-proxy"]*2):
             self.assertFalse(self.result(names=names)["reviewed_management_matches"])
         for field, value in [("risks", []), ("image_id", "sha256:"+"a"*64), ("name", True),
                              ("id", 1), ("risks", ["unknown"]), ("name", "application")]:
@@ -89,3 +89,4 @@ class SharedTrustTests(unittest.TestCase):
         changed = copy.deepcopy(self.peers)
         changed[1]["Config"] = {"Env":["SECRET=value"]}
         self.assertFalse(self.result(after=changed)["inventory_consistent"])
+

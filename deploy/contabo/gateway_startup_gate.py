@@ -50,6 +50,7 @@ import sys
 from pathlib import Path
 
 import peer_risk
+import reviewed_app_bind
 
 MARKER = "/etc/olbos/gateway-manual-start"
 APPROVED_POLICY = "/etc/olbos/gateway-policy.fingerprint"        # two lines: host=<sha256>, namespace=<sha256>; written by a reviewed step
@@ -424,6 +425,7 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
     mount_reasons: dict = {}
     escape_reasons: dict = {}
     per_peer, live_risky, unreadable_peers = [], [], 0
+    verified_app_binds = set()
     for cid, name in rows or []:
         image = _inspect(runner, "{{.Config.Image}}", cid)
         labels = _json(_inspect(runner, "{{json .Config.Labels}}", cid))
@@ -446,6 +448,9 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
                 else:
                     live_risky.append(row)
                     full_id = row["id"]
+                    if (reason == "dangerous_host_path" and escape is None
+                            and reviewed_app_bind.eligible(name, host_config, mounts)):
+                        verified_app_binds.add(full_id)
         per_peer.append((full_id, reason, escape))
         by_image = _ok(image) and GATEWAY_WORDS.search(image.stdout) is not None
         by_label = isinstance(labels, dict) and any(GATEWAY_WORDS.search(f"{k}={v}") for k, v in labels.items())
@@ -454,13 +459,13 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
         res.check("container image and labels readable", _ok(image) and isinstance(labels, dict)) if not (_ok(image) and isinstance(labels, dict)) else None
     if management is not None:
         res.check("management approval document is valid", management_approved is not None)
-        ok_ids, why = management.accepted(live_risky, management_approved)
+        ok_ids, why = management.accepted(live_risky, management_approved, verified_app_binds=verified_app_binds)
         accepted_peers = {k: v for k, v in (management_approved or {}).items() if k in ok_ids}
         res.management = management.digest(accepted_peers)
-        res.check("every container that can reach the host is a reviewed management peer with exactly the reviewed identity",
+        res.check("every host-reaching peer has exactly its reviewed identity and permitted role",
                   not why and not unreadable_peers, ", ".join(why) + (f"; {unreadable_peers} unreadable" if unreadable_peers else ""))
         if ok_ids:
-            res.manual(f"{len(ok_ids)} management peer(s) accepted by exact identity on the owner's recorded decision; their trustworthiness is not judged here")
+            res.manual(f"{len(ok_ids)} peer(s) accepted by exact identity on the owner's recorded decision; their trustworthiness is not judged here")
     else:
         ok_ids = set()
     for full_id, reason, escape in per_peer:

@@ -16,7 +16,8 @@ no others, without weakening any other check:
 
 DISABLED IN THIS REVISION: ``MANAGEMENT_EXCEPTION_ENABLED`` is False and the gate is not given any approved rows; flipping it is a reviewed change
 that needs the owner's separate approval. This module never starts, stops or changes anything, and it does not decide that the Coolify
-plane is trustworthy: that is the owner's recorded decision, which the file represents.
+plane is trustworthy: that is the owner's recorded decision, which the file represents. A missing approval refuses even without risky peers.
+The distinct ordinary-app role requires live bind verification and never inherits management trust.
 """
 from __future__ import annotations
 
@@ -28,11 +29,21 @@ import time
 
 import gateway_startup_gate as gate
 import peer_risk
+import reviewed_app_bind
 
 MANAGEMENT_EXCEPTION_ENABLED = False          # reviewed change + the owner's separate approval required to flip; asserted by tests
 APPROVAL_FILE = "/etc/olbos/management-exception.json"
 DECISION = "owner accepts the Coolify management plane on this host as trusted infrastructure"
 ROLE = "trusted_infrastructure_management"
+MANAGEMENT_NAMES = frozenset({"coolify", "coolify-proxy", "coolify-sentinel"})
+
+def role_for(name):
+    if isinstance(name, str) and name in MANAGEMENT_NAMES:
+        return ROLE
+    if name == reviewed_app_bind.APP:
+        return reviewed_app_bind.ROLE
+    return None
+
 MAX_VALIDITY_SECONDS = 14 * 24 * 3600
 NONE = "none"
 _HEX = re.compile(r"[0-9a-f]{64}")
@@ -48,7 +59,7 @@ def _rows(rows):
         return None
     out, names = {}, set()
     for r in rows:
-        if not (isinstance(r, dict) and set(r) == ROW_KEYS and r["role"] == ROLE):
+        if not (isinstance(r, dict) and set(r) == ROW_KEYS and isinstance(r.get("name"), str) and role_for(r["name"]) is not None and r["role"] == role_for(r["name"])):
             return None
         if not all(isinstance(r[k], str) and _HEX.fullmatch(r[k]) for k in ("id", "image_id", "config_sha256")):
             return None
@@ -56,6 +67,8 @@ def _rows(rows):
         if not (isinstance(_n := r["name"], str) and _NAME.fullmatch(_n)) or r["id"] in out or r["name"] in names:
             return None
         if not (isinstance(risks, list) and risks and len(set(risks)) == len(risks) and all(x in peer_risk.VOCAB for x in risks)):
+            return None
+        if r["role"] == reviewed_app_bind.ROLE and risks != ["host_system_mount"]:
             return None
         names.add(r["name"])
         out[r["id"]] = {**{k: r[k] for k in ROW_KEYS - {"risks"}}, "risks": sorted(risks)}
@@ -134,7 +147,7 @@ def identity(cid: str, name: str, image_id: str, host_config, config, mounts):
     return {"id": cid, "name": name, "image_id": image_id, "config_sha256": digest, "risks": risks}
 
 
-def accepted(live, approved):
+def accepted(live, approved, *, verified_app_binds=()):
     """(set of container ids accepted, sorted reason codes). `live` is the list of identity rows of every RISKY peer."""
     reasons, ok = set(), set()
     if approved is None:
@@ -147,6 +160,10 @@ def accepted(live, approved):
             reasons.add("risky_peer_not_approved")
         elif {k: want[k] for k in want if k != "role"} != row:
             reasons.add("approved_peer_identity_or_risk_drift")
+        elif role_for(row["name"]) is None or want.get("role") != role_for(row["name"]):
+            reasons.add("peer_role_not_permitted")
+        elif want["role"] == reviewed_app_bind.ROLE and (row["id"] not in verified_app_binds or row["risks"] != ["host_system_mount"]):
+            reasons.add("ordinary_app_bind_not_runtime_verified")
         else:
             ok.add(row["id"])
     if set(approved) - seen:
