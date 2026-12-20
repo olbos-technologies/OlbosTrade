@@ -100,6 +100,12 @@ services:
       # must reconnect. That is why it is its own variable and not derived
       # from SECRET_KEY, which is rotated routinely.
       BROKER_ENCRYPTION_KEY: "${BROKER_ENCRYPTION_KEY:-}"
+      # R1: broker writes fail closed in the application (unset means OFF). Hetzner is the host that trades today, so this
+      # explicit value preserves its CURRENT behaviour exactly: orders, cancels and flattens work as before, under the
+      # same EXECUTION_ENABLED and kill-switch semantics. It is Hetzner-only; Contabo pins it "false". It must be
+      # present in this file BEFORE the R1 code is deployed here, or the application would stop all broker writes,
+      # protective-stop cancels included. Deploying R1 to Hetzner is a separate, owner-approved act.
+      BROKER_WRITES_ENABLED: "true"
     volumes:
       # Trained models are not committed (see .gitignore) and the build context
       # is ./backend, so nothing puts a .pkl inside the image. Mounting the

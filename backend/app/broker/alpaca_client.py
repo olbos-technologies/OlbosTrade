@@ -26,6 +26,8 @@ from typing import List, Literal, Optional, Sequence
 
 import httpx
 
+from app.broker.write_guard import guarded_async_client, require_writes
+
 from app.broker.broker_interface import (
     CancelSweep,
     AccountSummary,
@@ -179,19 +181,19 @@ class AlpacaClient(BrokerInterface):
     __str__ = __repr__
 
     async def _get(self, base: str, path: str, params: Optional[dict] = None) -> dict | list:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        async with guarded_async_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
             resp = await client.get(f"{base}{path}", headers=self._headers, params=params)
             resp.raise_for_status()
             return resp.json()
 
     async def _post(self, base: str, path: str, body: dict) -> dict:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        async with guarded_async_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
             resp = await client.post(f"{base}{path}", headers=self._headers, json=body)
             resp.raise_for_status()
             return resp.json()
 
     async def _delete(self, base: str, path: str) -> None:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        async with guarded_async_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
             resp = await client.delete(f"{base}{path}", headers=self._headers)
             if resp.status_code not in (200, 204, 207):
                 resp.raise_for_status()
@@ -265,6 +267,7 @@ class AlpacaClient(BrokerInterface):
         stop: Optional[float] = None,
         take_profit: Optional[float] = None,
     ) -> EquityOrderResult:
+        require_writes("AlpacaClient.place_equity_order")        # R1: refuse at the public mutation boundary, before any read or other action
         body: dict = {
             "symbol": ticker.upper(),
             "qty": str(qty),
@@ -302,6 +305,7 @@ class AlpacaClient(BrokerInterface):
         See the module docstring — verify this against Alpaca's current
         multi-leg options order docs before relying on it live.
         """
+        require_writes("AlpacaClient.place_order")        # R1: refuse at the public mutation boundary, before any read or other action
         legs_payload = [
             {
                 "symbol": _build_occ_symbol(
@@ -366,7 +370,7 @@ class AlpacaClient(BrokerInterface):
         """
         url = f"{self._trading_base}/v2/orders:by_client_order_id"
         try:
-            async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+            async with guarded_async_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
                 resp = await client.get(
                     url, headers=self._headers,
                     params={"client_order_id": client_order_id},
@@ -395,6 +399,7 @@ class AlpacaClient(BrokerInterface):
         dropped from the tally the way `cancel_open_orders` does — during an
         emergency stop the orders that did NOT cancel are the whole story.
         """
+        require_writes("AlpacaClient.cancel_all_open_orders")        # R1: refuse at the public mutation boundary, before any read or other action
         sweep = CancelSweep()
         try:
             orders = await self._get(
@@ -425,6 +430,7 @@ class AlpacaClient(BrokerInterface):
     async def cancel_open_orders(self, symbol: str) -> int:
         """Cancel all working orders for `symbol` — used before a manual
         position close, same purpose as IBKRClient's implementation."""
+        require_writes("AlpacaClient.cancel_open_orders")        # R1: refuse at the public mutation boundary, before any read or other action
         orders = await self._get(
             self._trading_base, "/v2/orders",
             params={"status": "open", "symbols": symbol.upper()},

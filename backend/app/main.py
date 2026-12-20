@@ -365,6 +365,8 @@ async def _on_startup() -> None:
     global _current_regime, _greeks_tracker
 
     _log_auth_posture()
+    from app.broker.write_guard import check_startup as _check_broker_write_guard
+    _check_broker_write_guard()          # R1: fail closed before anything can reach a broker
     from app.core.build_info import log_build_stamp
     log_build_stamp(logger)
 
@@ -3770,6 +3772,8 @@ async def health_detail() -> dict:
         # Which commit this backend was built from (deploy/hetzner/update.sh bakes it
         # in). Deliberately NOT on the public /health, which carries one bit.
         "build": build_info(),
+        # R1: whether broker writes are enabled on this deployment, and how many were refused (never any env values).
+        "broker_writes": __import__("app.broker.write_guard", fromlist=["status"]).status(),
         "scanner": {
             "alive": scanner_ok,
             "last_tick_age_seconds": round(age, 1) if age is not None else None,

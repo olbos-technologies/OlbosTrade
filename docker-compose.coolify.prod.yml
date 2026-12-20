@@ -15,6 +15,12 @@ services:
       SECRET_KEY: "${PROD_OPERATOR_KEY:?set production-only operator key}"
       TRUSTED_PROXY_SECRET: "${PROD_PROXY_SECRET:?set production-only proxy secret}"
       EXECUTION_ENABLED: "false"
+      # R1: zero broker writes (place, modify, cancel, flatten) until the owner's separate activation approval. Pinned off
+      # here, asserted by test_broker_write_guard.py. The marker directory is the host's /etc/olbos mounted read-only
+      # below; if it is unreadable the backend refuses to start, and it also refuses to start with writes on while
+      # the gateway manual-start marker is visible.
+      BROKER_WRITES_ENABLED: "false"
+      BROKER_WRITES_HOST_MARKER_DIR: "/host-olbos"
       EXECUTION_TEST_MODE: "false"
       PAPER_TRADE_VISIBILITY_MODE: "false"
       BROKER: ibkr
@@ -56,6 +62,14 @@ services:
         exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --loop uvloop --access-log
     volumes:
       - production_models:/app/ml/model_registry:ro
+      # The host's marker directory, read-only. create_host_path:false means a missing /etc/olbos is a START FAILURE
+      # (fail closed), never a silently created empty directory that would read as "marker absent".
+      - type: bind
+        source: /etc/olbos
+        target: /host-olbos
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       db:
         condition: service_healthy

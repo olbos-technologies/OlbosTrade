@@ -7,6 +7,7 @@ Tests that want the stub ask for it by name.
 """
 from __future__ import annotations
 
+import os
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -14,6 +15,11 @@ import pytest
 import pytest_asyncio
 
 from app.services.position_claim import Claim
+
+# R1: BROKER_WRITES_ENABLED fails closed in the application. The existing suite was written against fake brokers that
+# accept writes, so it runs with the guard ON; every R1 test sets or clears it explicitly (monkeypatch) to prove the
+# off and malformed cases. This is a test-process default, not an application default, and is not autouse.
+os.environ.setdefault("BROKER_WRITES_ENABLED", "true")
 
 
 @pytest.fixture
