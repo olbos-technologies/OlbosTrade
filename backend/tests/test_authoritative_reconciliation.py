@@ -38,7 +38,7 @@ def order(symbol="AAA", action="SELL", otype="STP", qty=100.0, remaining=None, s
            "action": action, "order_type": otype, "quantity": qty, "remaining": qty if remaining is None else remaining,
            "limit_price": None, "stop_price": 9.0, "status": status, "tif": "GTC", "oca_group": None, "oca_type": None,
            "transmit": True, "conditions_count": 0, "good_after_time": None, "good_till_date": None, "outside_rth": False,
-           "hidden": False, "algo_strategy": None, "trail_stop_price": None, "trailing_percent": None}
+           "hidden": False, "why_held": "", "algo_strategy": None, "trail_stop_price": None, "trailing_percent": None}
     if sec in ("OPT", "FOP"):
         row.update(expiry="20270115", strike=100.0, right="C")
     row.update(kw)
@@ -97,8 +97,26 @@ def test_every_non_done_status_is_resting_exposure(status):
 
 def test_a_confirmed_stop_on_the_same_contract_protects_long_and_short():
     assert unprotected([pos(qty=100)], [order(action="SELL", otype="STP")]) == []
-    assert unprotected([pos(qty=-50)], [order(action="BUY", otype="STP LMT", qty=50)]) == []
-    assert unprotected([pos(qty=100)], [order(action="SELL", otype="TRAIL", stop_price=1.5)]) == []
+    assert unprotected([pos(qty=-50)], [order(action="BUY", otype="STP", qty=50)]) == []
+
+
+@pytest.mark.parametrize("change", [
+    {"order_type": "STP LMT"}, {"order_type": "TRAIL"}, {"order_type": "TRAIL LIMIT"},
+    {"why_held": "locate"}, {"why_held": None}, {"trailing_percent": 1.0}, {"trail_stop_price": 12.0},
+])
+def test_unverified_protection_remains_visible_but_never_covers(change):
+    v = ar.assess(snap([pos()], [order(**change)]), ACCT)
+    assert v.authoritative and v.resting_orders == 1
+    assert v.unprotected_positions[0]["covered_quantity"] == 0
+    assert v.fingerprint != ar.assess(snap([pos()], [order()]), ACCT).fingerprint
+
+
+def test_adapter_preserves_hold_reason():
+    trade = ib_trade()
+    trade.orderStatus.whyHeld = "locate"
+    result = read(FakeIB(positions=[ib_position()], trades=[trade]))
+    assert result["orders"][0]["why_held"] == "locate"
+    assert ar.assess(result, ACCT).unprotected_positions
 
 
 def test_codex_reproduction_two_option_contracts_and_one_inactive_stop_is_never_clean():
@@ -456,7 +474,7 @@ def ib_position(symbol="AAA", qty=10, sec="STK", account=ACCT, con_id=7, **kw):
 def ib_trade(symbol="AAA", status="Submitted", otype="STP", action="SELL", con_id=7, **kw):
     return _O(order=_O(orderId=3, permId=33, parentId=0, account=ACCT, action=action, orderType=otype, totalQuantity=10.0,
                        lmtPrice=1.7976931348623157e308, auxPrice=9.5, tif="GTC", ocaGroup="", ocaType=0, transmit=True, conditions=[]),
-              contract=ib_contract(symbol, "STK", con_id), orderStatus=_O(status=status, remaining=10.0))
+              contract=ib_contract(symbol, "STK", con_id), orderStatus=_O(status=status, remaining=10.0, whyHeld=""))
 
 
 _UNSET = object()
@@ -653,10 +671,9 @@ def test_a_timeout_quarantines_the_kind_so_a_late_reply_cannot_be_taken_for_a_fr
     assert legacy is not None
 
 
-def test_the_quarantine_ends(monkeypatch):
+def test_quarantine_requires_new_session(monkeypatch):
     import app.broker.ibkr_client as mod
     monkeypatch.setattr(mod, "OPEN_ORDERS_TIMEOUT_SECONDS", 0.02)
-    monkeypatch.setattr(mod, "LATE_REPLY_QUARANTINE_SECONDS", 0.05)
 
     class Once(FakeIB):
         first = True
@@ -670,7 +687,8 @@ def test_the_quarantine_ends(monkeypatch):
     async def go():
         c = client(Once())
         await c.read_account_snapshot()
-        await asyncio.sleep(0.08)
+        assert (await c.read_account_snapshot())["positions_source"] == "failed:ConnectionError"
+        c.ib.client._startTime += 1
         return await c.read_account_snapshot()
     assert asyncio.run(go())["positions_source"] == "refreshed"
 
@@ -844,3 +862,16 @@ def test_a_pinned_value_that_is_not_a_paper_account_is_refused(monkeypatch, oper
     from app.core.config import settings
     monkeypatch.setattr(settings, "reconciliation_expected_account", "U1234567")
     assert _app().post(URL, json={}, headers=operator_key).status_code == 422
+
+
+def test_cancelled_read_cannot_be_reused_on_same_session():
+    async def go():
+        c = client(FakeIB())
+        async def interrupted():
+            raise asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            await c._ib_read("openOrders", interrupted)
+        with pytest.raises(ConnectionError):
+            await c._ib_read("openOrders", c.ib.reqAllOpenOrdersAsync, authoritative=True)
+        assert c.ib.calls == []
+    asyncio.run(go())
