@@ -48,6 +48,7 @@ import ibkr_egress
 import ibkr_namespace_policy
 import ibkr_ops46_inventory
 import ibkr_private_path
+from ibkr_private_candidate import validate_private_networks
 
 APPLY_ENABLED = False          # reviewed change + the owner's separate approval required to flip; asserted by tests
 ACTIVATION_FILE = "/etc/olbos/firewall-activation"
@@ -147,8 +148,8 @@ def build_texts(records, expected, actual, interface):
     return host, ns
 
 
-def plan_digest(host: str, ns: str, expected: dict, records, holder_pid: str, holder_netns: str) -> str:
-    blob = json.dumps({"host": host, "ns": ns, "expected": expected, "records": records, "holder_pid": holder_pid, "holder_netns": holder_netns},
+def plan_digest(host: str, ns: str, expected: dict, records, holder_pid: str, holder_netns: str, network_evidence=None) -> str:
+    blob = json.dumps({"host": host, "ns": ns, "expected": expected, "records": records, "holder_pid": holder_pid, "holder_netns": holder_netns, "network_evidence": network_evidence},
                       sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(("firewall-apply|" + blob).encode()).hexdigest()
 
@@ -198,6 +199,43 @@ def collect_actual(read, network_id, backend_id, holder_id):
     if len(iface) != 1 or not re.fullmatch(r"[a-zA-Z0-9_]{1,15}", str(iface[0])) or iface[0] == "lo":
         raise ValueError("holder interface not identified")
     return {"backend": live["diag"], "gateway": live["gateway"]}, str(pid), iface[0]
+
+
+def collect_network_evidence(read, actual, holder_id, pid):
+    """Read both dedicated network records and the holder's egress attachment twice.
+    No caller-supplied network labels or extra interface permissions are trusted."""
+    def inspect(args):
+        data = _json(read(gate.DOCKER + args))
+        if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+            raise ValueError("network evidence unreadable")
+        return data[0]
+
+    def once():
+        holder = inspect(["inspect", "--type", "container", holder_id])
+        if (holder.get("Id") != holder_id or holder["State"]["Running"] is not True
+                or str(holder["State"]["Pid"]) != pid or holder["HostConfig"]["RestartPolicy"]["Name"] != "no"):
+            raise ValueError("holder state drift")
+        attached = holder["NetworkSettings"]["Networks"]
+        if set(attached) != {ibkr_egress.BROKER, ibkr_egress.EGRESS}:
+            raise ValueError("unexpected holder attachments")
+        remote = attached[ibkr_egress.EGRESS]
+        broker = attached[ibkr_egress.BROKER]
+        if broker["NetworkID"] != actual["gateway"]["network"]:
+            raise ValueError("broker attachment drift")
+        if not _FULL.fullmatch(remote["NetworkID"]):
+            raise ValueError("invalid egress network identity")
+        nets = [inspect(["network", "inspect", nid]) for nid in (broker["NetworkID"], remote["NetworkID"])]
+        facts = validate_private_networks(actual["backend"], actual["gateway"], nets)
+        if (facts["egress_id"] != remote["NetworkID"] or facts["egress_endpoint"] != remote["EndpointID"]
+                or facts["egress_mac"] != remote["MacAddress"]
+                or facts["egress_address"].split("/")[0] != remote["IPAddress"]):
+            raise ValueError("egress attachment disagreement")
+        return facts
+
+    first = once()
+    if once() != first:
+        raise ValueError("dedicated network evidence changed")
+    return first
 
 
 # ── applying ─────────────────────────────────────────────────────────────────
@@ -306,11 +344,12 @@ def apply(read=run, *, records, expected, network_id, backend_id, holder_id, exe
 
         def plan():
             actual, pid, iface = collect_actual(read, network_id, backend_id, holder_id)
+            evidence = collect_network_evidence(read, actual, holder_id, pid)
             host, ns = build_texts(records, expected, actual, iface)
             netns = gs._netns(readlink, pid)
             if netns is None:
                 raise ValueError("holder namespace unreadable")
-            return host, ns, pid, plan_digest(host, ns, expected, records, pid, netns)
+            return host, ns, pid, plan_digest(host, ns, expected, records, pid, netns, evidence)
 
         host, ns, holder_pid, digest = plan()
         out.say(f"plan digest {digest[:12]}: live inventory equals the reviewed one; rules render and validate")
@@ -419,3 +458,4 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

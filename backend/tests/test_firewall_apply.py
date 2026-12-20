@@ -22,6 +22,7 @@ import gateway_startup_gate as gate  # noqa: E402
 UID = os.getuid()
 NOW = 1_800_000_000
 NET, BACKEND, HOLDER = "a" * 64, "b" * 64, "c" * 64
+EGRESS_ID = "e" * 64
 HOLDER_PID = "4242"
 HOLDER_NS = "net:[4026531840]"
 RECORDS = [{"hostname": "cdc1.ibllc.com", "ipv4": "8.17.22.31"}]
@@ -46,19 +47,25 @@ class System:
         self.apply_count = 0
         self.fail_restore = False
         ep = endpoints()
-        self.net = dict(Id=NET, Driver="bridge", Scope="local", Internal=True, EnableIPv6=False,
-                        Options={"com.docker.network.bridge.name": "olbosibkr0"}, Containers={})
+        self.net = dict(Name=fa.ibkr_egress.BROKER, Id=NET, Driver="bridge", Scope="local", Internal=True, EnableIPv6=False,
+                        Options={"com.docker.network.bridge.name": "olbosibkr0", "com.docker.network.bridge.enable_icc": "false"},
+                        IPAM={"Config":[{"Subnet":"10.45.0.0/24"}]}, Containers={})
+        remote = dict(EndpointID="7"*64, MacAddress="02:00:00:00:01:03", IPv4Address="10.46.0.3/24")
+        self.egress = dict(Name=fa.ibkr_egress.EGRESS, Id=EGRESS_ID, Driver="bridge", Scope="local", Internal=False, EnableIPv6=False,
+                           Options={"com.docker.network.bridge.name":"olbosibkr1","com.docker.network.bridge.enable_icc":"false"},
+                           IPAM={"Config":[{"Subnet":"10.46.0.0/24"}]}, Containers={HOLDER:remote})
         self.cs, self.host_links, self.peers = {}, [], {}
         for n, (role, cid) in enumerate((("backend", BACKEND), ("gateway", HOLDER))):
             e = ep[role]
             self.net["Containers"][cid] = dict(EndpointID=e["endpoint"], MacAddress=e["mac"], IPv4Address=e["ip"] + "/24")
             pid = int(HOLDER_PID) if role == "gateway" else 4000
             self.cs[cid] = dict(Id=cid, State=dict(Running=True, Pid=pid), HostConfig=dict(RestartPolicy=dict(Name="no")),
-                                NetworkSettings=dict(Networks={"broker": dict(NetworkID=NET, EndpointID=e["endpoint"], MacAddress=e["mac"],
+                                NetworkSettings=dict(Networks={fa.ibkr_egress.BROKER: dict(NetworkID=NET, EndpointID=e["endpoint"], MacAddress=e["mac"],
                                                                               IPAddress=e["ip"])}))
             self.host_links.append(dict(ifindex=20 + n, link_index=30 + n, master="olbosibkr0", ifname=e["veth"], linkinfo=dict(info_kind="veth")))
             self.peers[pid] = [dict(ifindex=30 + n, link_index=20 + n, ifname="eth1", address=e["mac"],
                                     addr_info=[dict(family="inet", local=e["ip"])])]
+        self.cs[HOLDER]["NetworkSettings"]["Networks"][fa.ibkr_egress.EGRESS] = dict(NetworkID=EGRESS_ID, EndpointID=remote["EndpointID"], MacAddress=remote["MacAddress"], IPAddress="10.46.0.3")
 
     # -- the fake kernel
     @staticmethod
@@ -95,7 +102,7 @@ class System:
                 return out(json.dumps(self.peers[int(argv[2])]))
             return out(json.dumps(self.host_links))
         if a[3] == "network":
-            return out(json.dumps([self.net]))
+            return out(json.dumps([self.net if a[-1] == NET else self.egress]))
         return out(json.dumps([self.cs[a[-1]]]))
 
     def nft(self, where, a):
@@ -153,7 +160,7 @@ def env(tmp_path, monkeypatch):
 def plan_digest(system):
     actual, pid, iface = fa.collect_actual(system, NET, BACKEND, HOLDER)
     host, ns = fa.build_texts(RECORDS, endpoints(), actual, iface)
-    return fa.plan_digest(host, ns, endpoints(), RECORDS, pid, HOLDER_NS)
+    return fa.plan_digest(host, ns, endpoints(), RECORDS, pid, HOLDER_NS, fa.collect_network_evidence(system, actual, HOLDER, pid))
 
 
 def run(env, *, execute=True, confirm=None, enabled=True, act=None, clock=lambda: NOW, expected=None, read=None, link=None, **kw):
@@ -465,3 +472,25 @@ def test_the_host_file_defines_each_table_exactly_once_so_a_replace_never_stacks
     assert host.count("table inet olbos_ibkr_guard {") == 1 and host.count("table bridge olbos_ibkr_l2 {") == 1
     assert host.count("delete table bridge olbos_ibkr_l2") == 1 and host.count("delete table inet olbos_ibkr_guard") == 1
     assert ns.count("table inet olbos_ibkr_namespace {") == 1 and "table bridge" not in ns
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda s: s.egress["Containers"].update({"d"*64: {}}),
+    lambda s: s.egress["IPAM"]["Config"][0].update(Subnet="10.45.0.0/24"),
+    lambda s: s.egress["Containers"][HOLDER].update(EndpointID="2"*64),
+    lambda s: s.egress["Options"].update({"com.docker.network.bridge.enable_icc":"true"}),
+    lambda s: s.cs[HOLDER]["NetworkSettings"]["Networks"].update(extra={}),
+    lambda s: s.cs[HOLDER]["NetworkSettings"]["Networks"][fa.ibkr_egress.EGRESS].update(IPAddress="10.46.0.5"),
+])
+def test_real_apply_plan_refuses_bad_egress_evidence_before_loading(env, mutate):
+    mutate(env.system)
+    o = run(env)
+    assert o.status == "refused" and _no_load(env)
+
+
+def test_egress_identity_change_invalidates_existing_activation(env):
+    ep = env.system.egress["Containers"][HOLDER]
+    ep["EndpointID"] = "8"*64
+    env.system.cs[HOLDER]["NetworkSettings"]["Networks"][fa.ibkr_egress.EGRESS]["EndpointID"] = ep["EndpointID"]
+    o = run(env)
+    assert o.status == "refused" and "activation does not bind" in text(o) and _no_load(env)
