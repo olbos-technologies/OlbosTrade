@@ -502,11 +502,11 @@ reviewed change plus the owner's separate approval. Each tool prints fixed label
 |---|---|
 | R1 write guard, reconciliation routes, kill-switch behaviour with writes off | merged, tested |
 | Authoritative reconciliation, protective-stop attestation (with ambiguous-OCA refusals) | merged, tested; attestation is a person's statement, never observation |
-| G4 audit, startup gate, start tool, firewall apply tool, management exception, cutover gate | merged, **disabled**, CI-tested against fakes and a throwaway namespace; **never run on a host** |
-| Private path (L2 rules, compose overlay, holder isolation compose) | merged; host `br_netfilter` state **unverified** |
-| G2 primary destination record (`cdc1.ibllc.com` to `8.17.22.31`, TCP 4000/4001) | recorded; **the first offline capture asked for other names** (`G2_ALLOWLIST_OPTIONS.md`): decision open, seeded experiment available |
-| Order screen with a snapshot fingerprint (Codex PR #356), management inventory review (PR #357) | **not merged**; the cutover gate cannot pass without the screen's fingerprint |
-| Management-peer inventory collector (`management_inventory.py`) | read-only collector built; **never run on the host**; the exception stays disabled until the owner reviews its output |
+| G4 audit, startup gate, start tool, firewall apply tool, management exception, cutover gate | merged, activation **disabled**, CI-tested against fakes and a throwaway namespace; owner ran read-only host audit, which refused; no live apply/start verified |
+| Private path (L2 rules, compose overlay, holder isolation compose) | merged; owner read-only evidence at `f1cd7a00` showed `br_netfilter` absent at that instant; actual bridge traffic and subsequent module state **unverified** |
+| G2 primary destination record (`cdc1.ibllc.com` to `8.17.22.31`, TCP 4000/4001) | recorded; paired offline capture supports seeded primary selection only (`G2_ALLOWLIST_OPTIONS.md`); seed tool merged (#370), live login **unproven** |
+| Order screen with a snapshot fingerprint (Codex PR #356), management inventory review (PR #357) | both merged; final live snapshot evidence still required |
+| Management-peer inventory collector (`management_inventory.py`) | owner ran read-only collector at `f1cd7a00`: four review candidates, zero mandatory refusals from the collector; **startup audit still failed**; exception remains disabled pending exact-identity review and live runtime proof |
 | Unlocked gateway command (the compose files ship the unconditional startup lock) | **not written**; needs its own reviewed change and the owner's approval |
 | Cross-session order visibility and perm-id continuity | **unproven** until two Contabo-session reads equal the Hetzner read |
 | Final rehearsal | **not done** |
@@ -524,9 +524,11 @@ peer's exact identity (full container id, name, image id, risk labels, configura
 exception until re-reviewed; **never click Redeploy on the Contabo production application or any Coolify resource during the window.**
 
 **C3 — Networks and containers (owner, by reviewed commands).** Create the dedicated broker and egress bridges as in `IBKR_EGRESS.md` (internal broker,
-no IPv6, `enable_icc=false`, reviewed subnets with no overlap on this shared host), then **create, never start**, the holder and gateway
-from `docker-compose.coolify.ibkr-isolated.yml` with the reviewed `PRIVATE_GATEWAY_IP`, and attach the backend with
-`docker-compose.coolify.prod-private.yml` (`PRIVATE_BACKEND_IP`, `PRIVATE_PATH_APPROVED` stays `no` until C8). The password secret file must be a
+no IPv6, `enable_icc=false`, reviewed subnets with no overlap on this shared host), then prepare the new external Gateway settings volume as described in C5 **before creating the Gateway**.
+Create the holder and Gateway from `docker-compose.coolify.ibkr-isolated.yml` with the reviewed `PRIVATE_GATEWAY_IP`. The holder is an inert unprivileged
+sleep container, not the Gateway; it must be running and healthy for namespace policy installation. Its holder-only start requires a separate
+reviewed procedure and approval; **never start the Gateway here**. Keep the backend stopped while preparing its private interface and firewall.
+A reviewed sequence must resolve live endpoint identity checks before any backend start; no speculative container start is authorized. The password secret file must be a
 single-link file, root-owned, mode 0400/0600, in a root-owned directory, and its content is entered by the owner only (never in chat).
 
 **C4 — Firewall (dry run first).** `python3 deploy/contabo/firewall_apply.py --destinations deploy/contabo/ibkr-destinations.primary.json
@@ -537,9 +539,11 @@ success; `rolled_back` and `rollback_unverified` are stops (the latter means tre
 fingerprints are reviewed and recorded by the owner into `/etc/olbos/gateway-policy.fingerprint`; the tool never writes it.
 
 **C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
-`cdc1`; see `G2_ALLOWLIST_OPTIONS.md`); seed the NEW Gateway settings volume with `gateway_settings_seed.py` (dry run first, then `--execute --confirm`),
-and decide the remaining names with the rehearsal's real paper-Gateway test. Re-verify `8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours
-of any use.
+`cdc1`; see `G2_ALLOWLIST_OPTIONS.md`), not live login sufficiency. Seed the NEW external Gateway settings volume before Gateway creation in C3,
+using the reviewed `gateway_settings_seed.py` procedure (dry run first, then separately approved `--execute --confirm <volume name>`, require `seeded_verified`).
+Do not copy the Hetzner volume or overwrite existing settings. Require reviewed read-only verification of the exact seed before each authorized start;
+this verification is not yet a tool and re-running the seed on an existing volume is refused. Record volume and image identity, and re-verify
+`8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours of any use. Other destinations stay denied. If login fails, stop.
 
 **C6 — Gateway start (owner at the keyboard, 2FA ready).** Run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed
 check other than its own unconditional last one. Then the start tool's dry run: `python3 deploy/contabo/gateway_start.py` (prints
@@ -549,13 +553,17 @@ activation file bound to the verified state does `--execute --confirm <first 12 
 stops; `containment_unverified` means treat the container as possibly running and check by hand. The owner approves the 2FA in the IBKR app;
 the first login is the only moment two sessions could collide, so Hetzner's gateway is already stopped (Part A) and Rollback A applies if it fails.
 
-**C7 — Read-only validation on the Contabo session.** With the gateway up and the backend still at `PRIVATE_PATH_APPROVED=no`/writes off: take two
+**C7 — Private backend attachment (blocked pending reviewed operational sequence).** The authoritative reconciliation route requires a running
+backend with private broker connectivity. The private overlay refuses startup with `PRIVATE_PATH_APPROVED=no`. Before C8 a separately approved
+read-only attachment must have verified endpoint identities and host/namespace policies, `PRIVATE_PATH_APPROVED=yes`, `EXECUTION_ENABLED=false`,
+`BROKER_WRITES_ENABLED=false`, and the manual-start marker present. The overlay runs database migrations at startup; therefore it must not start before
+Part B restore checks. Verify Manual mode and zero broker writes. **Do not start the backend or change approval flags just to satisfy this document**;
+reviewed wiring and the live rehearsal sequence remain a release blocker.
+
+**C8 — Read-only validation on the Contabo session.** Only after C7 and the separately approved Gateway start: take two
 authoritative reconciliation reads through the Contabo session (route `POST /api/risk/reconciliation/authoritative`), compare with S0, and have the
 owner inspect each cover order in TWS or the portal for the two properties the read cannot show (attestation). **The Hetzner read and both Contabo
-reads must have one fingerprint**; any difference is a stop. Run the order screen (once PR #356 carries the fingerprint) on the same snapshot.
-
-**C8 — Backend attachment.** Set `PRIVATE_PATH_APPROVED=yes` for the backend only, `EXECUTION_ENABLED=false`, `BROKER_WRITES_ENABLED=false`, marker present;
-the backend refuses to start otherwise. Verify Manual mode, zero broker writes and a clean reconciliation before anything else.
+reads must have one fingerprint**; any difference is a stop. Run the merged order screen (PR #356) on the same snapshot.
 
 **C9 — Cutover readiness gate.** Assemble the evidence file described in `CUTOVER_GATE.md` and run `python3 deploy/contabo/cutover_gate.py --evidence
 evidence.json`. It must print every check PASS, `cutover_authorized=false`, and an `evidence_digest` the owner's separate, short-lived approval
@@ -668,7 +676,7 @@ execution instances.
 | Firewall plan digest, applied result and the fingerprints the owner recorded (C4) | |
 | Destination decision (G2/G3 options) and the re-verification time of `8.17.22.31` (C5) | |
 | Start gate output, start-tool result (`started_verified`) and the first session evidence (C6) | |
-| Hetzner and two Contabo-session reconciliation fingerprints (one value), order screen and attestation (C7) | |
+| Hetzner and two Contabo-session reconciliation fingerprints (one value), order screen and attestation (C8) | |
 | `cutover_gate.py` output with its `evidence_digest` (C9) | |
 | Rollback A timing and `FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK` (if drilled) | |
 | Owner's cutover approval (separate from trading activation) | |
