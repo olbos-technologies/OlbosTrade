@@ -257,6 +257,9 @@ async def get_reconciliation_history(limit: int = 20):
 
 class AuthoritativeReconciliationRequest(BaseModel):
     expected_account: str | None = None
+    # Optional operator attestation of the stop properties the broker read cannot show (see
+    # services/protective_stop_attestation.py). Judged against THIS request's fresh snapshot; never stored.
+    attestation: dict | None = None
 
 
 @router.post("/reconciliation/authoritative", dependencies=[Depends(require_api_key_configured), Depends(rate_limit)])
@@ -281,8 +284,11 @@ async def authoritative_reconciliation(body: AuthoritativeReconciliationRequest)
     expected = pinned or body.expected_account
     if not is_paper_account(expected):
         raise HTTPException(status_code=422, detail={"error_code": "expected_account_must_be_a_paper_account"})
+    from app.services import protective_stop_attestation as psa
     verdict, snap = await take_and_assess(get_broker(), expected)
     out = verdict.as_dict()
+    out["checklist"] = psa.checklist(snap, verdict, expected)
+    out["protection"] = psa.verify(snap, verdict, expected, body.attestation, datetime.now(timezone.utc))
     if verdict.authoritative and snap is not None:
         out["positions_detail"] = [
             {"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"])}

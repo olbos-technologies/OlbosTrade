@@ -25,8 +25,54 @@ Review `deploy/contabo/g4_host_netfacts.py` (about 150 lines, three fixed comman
 
 It also reports whether the two dedicated networks exist with the expected driver, internal flag, IPv6 off, bridge names, `enable_icc=false` and member counts, and whether the two `olbos_ibkr_*` nft tables are installed. Absent networks/tables are expected until the owner creates them; they are reported as such, not treated as errors.
 
+## Management-peer inventory (read-only; evidence for the owner's review)
+
+On the shared Contabo VPS the audit refuses Coolify's management containers (a Docker-socket mount, system paths, privilege). The owner has
+accepted that plane as trusted infrastructure, but only by exact identity. To see exactly what would be accepted, as root on the **Contabo**
+host (never on Hetzner), from a clone of `main`:
+
+```bash
+python3 deploy/contabo/management_inventory.py
+```
+
+It runs only the gate's read-only `docker ps` / `docker inspect` commands under the gate's lock, reads twice and refuses if the host changed
+between the reads, and prints each peer's name, 12-character id, risk labels and a configuration digest prefix. `REVIEW` rows are what the
+exception could represent; `REFUSED` rows (the gateway or a look-alike, a peer with no risk label, an unrepresentable identity) can never be
+accepted as management; unreadable peers keep the audit refusing. Exit 0 means every peer that reaches the host can be reviewed.
+
+`--write /root/olbos-review/management-proposal.json` saves a **proposal** (`proposal_only: true`, no decision sentence, no expiry, no role),
+created exclusively with mode 0600 in a root-owned directory closed to others. It refuses to write the approval file, to overwrite, to follow
+a link, or to write at all while anything is refused or unreadable. `management_exception.load` can never read a proposal as an approval:
+turning reviewed rows into `/etc/olbos/management-exception.json` (decision sentence, expiry within 14 days, `role`) is the owner's own act.
+A redeploy or image update of any reviewed peer changes its identity, so the inventory is re-run and the approval re-reviewed. The tool does
+not judge that the peers are trustworthy and enables nothing; `MANAGEMENT_EXCEPTION_ENABLED` stays False.
+
+## Reviewed cron files (an `@reboot` job the owner has read)
+
+The audit refuses any `@reboot` line, by keyword. On the existing Contabo VPS `/etc/cron.d/staticroute` is one (a network route job). The
+owner reads the whole file, then lists it in the same approval file as the management peers (`/etc/olbos/management-exception.json`, root-owned,
+0400/0600, expiring within 14 days) under an optional `cron_files` key:
+
+```json
+"cron_files": [{"path": "/etc/cron.d/staticroute", "sha256": "<output of: sha256sum /etc/cron.d/staticroute>"}]
+```
+
+It is accepted only while the file is a regular file (not a link), root-owned, not group/other-writable, under 64 KiB, at that exact path and
+with exactly those bytes, and its live lines never mention `gateway` or `ibkr`. Any change, a missing file, or an approved row with no file
+refuses again. The accepted files are part of the digest the owner's activation binds. This is part of the same exception, which ships
+disabled (`MANAGEMENT_EXCEPTION_ENABLED` is False); nothing changes until a reviewed change enables it and the owner approves.
+
 ## Still not covered by this evidence
 
 - **A real reboot** with the marker present: no reboot is performed here. It needs a separate owner approval and a disposable or planned window.
 - The `gate` subcommand: it always ends REFUSED until the isolation design (Gateway sharing the holder's namespace) is wired in; it is not run for evidence yet.
 - Anything about Hetzner, IBKR login, or trading.
+
+## Recorded result on the existing Contabo VPS (owner-run, 2026-12-20, `main` at `4fe9192b`)
+
+Owner-pasted output, not verified independently. Nothing was changed or started.
+
+- `audit`: FAILED. Docker socket or host root (2 containers: the Coolify proxy and sentinel), a dangerous host path (1; a read-only bind under `/root` of another application), host PID (1; `coolify-sentinel`), an `@reboot` line in `/etc/cron.d/staticroute` (a network route job, not a container start, but the audit's keyword check refuses any `@reboot`), and `atq` not installed (the check treated "not installed" as failure).
+- `g4_host_netfacts`: `NOT_SHOWN_TO_BLOCK` (no `br_netfilter`, no `/proc/sys/net/bridge`); the dedicated networks and both nft tables are absent, as expected. Must be re-read after the networks exist, because creating bridges can change it.
+- `management_inventory`: 22 reviewable peers, 20 of them labelled only `host_system_mount` although most have no bind mount at all (the classifier read a named volume in `HostConfig.Binds` as a host path), and the Coolify main container, which holds root SSH keys under `/data/coolify/ssh`, was not listed because that path was not recognised as a key directory. Both classifier mistakes and the `atq` check are corrected in the change that adds this section; the inventory and the audit must be re-run after it merges.
+- Old rehearsal containers exist on this host (`olbos_final_441fefb_*`, `olbos_rehearsal_bhrt2pnr-*`, `olbos-rehearsal-202612150827` running, `olbos-restore-test`). They are not management peers; whether they hold restored data, and removing them, is the owner's decision.
