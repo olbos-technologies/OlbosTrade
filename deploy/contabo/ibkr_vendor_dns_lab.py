@@ -111,7 +111,8 @@ def decode_record(line):
     else:
         raise ValueError("unterminated DNS question")
     name = ".".join(labels)
-    if not name or len(name) > 253 or offset + 4 > len(data):
+    if (not name or len(name) > 253 or offset + 4 != len(data)
+            or data[2] & 0xf8 or data[6:12] != bytes(6) or data[-2:] != b"\x00\x01"):
         raise ValueError("malformed DNS name")
     return proto, name
 
