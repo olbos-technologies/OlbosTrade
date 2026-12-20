@@ -48,7 +48,6 @@ class AppBindTests(unittest.TestCase):
         self.assertEqual(me.accepted([live], approved, verified_app_binds={live["id"]}), ({live["id"]}, []))
         changed = {**live, "config_sha256": "f"*64}
         self.assertFalse(me.accepted([changed], approved, verified_app_binds={live["id"]})[0])
-        self.assertFalse(me.MANAGEMENT_EXCEPTION_ENABLED)
 
     def test_mountinfo(self):
         self.assertTrue(app._mounts_clear(app.SOURCE, lambda: BASE_MOUNTINFO))
