@@ -1,0 +1,63 @@
+"""Strict, offline screening of observed order layouts for migration.
+
+This intentionally supports only flat accounts without resting orders or
+positions with exactly one active, plain GTC stop of exact remaining size
+per contract. No bracket or linked group is accepted. A refusal is a reason
+to stop, not to change an order. A pass is NOT evidence of continuous
+protection, snapshot provenance, operator attestation, session continuity,
+or authority to start a gateway or cut over.
+"""
+from decimal import Decimal
+from typing import Any
+
+from app.services import authoritative_reconciliation as ar
+
+
+def screen(snapshot: Any, expected_account: str) -> dict:
+    """Return fixed reason labels and aggregate counts, never account/order IDs."""
+    result = {"observation_passed": False, "cutover_authorized": False,
+              "positions": 0, "resting_orders": 0, "reasons": []}
+    try:
+        verdict = ar.assess(snapshot, expected_account)
+        if not verdict.authoritative:
+            return {**result, "reasons": ["snapshot_not_authoritative"]}
+        held = {(p["account"], p["con_id"]): p for p in snapshot["positions"]
+                if Decimal(str(p["quantity"])) != 0}
+        orders = [o for o in snapshot["orders"] if ar._is_resting(o)]
+        result.update(positions=len(held), resting_orders=len(orders))
+        reasons = set()
+        if verdict.unprotected_positions:
+            reasons.add("observed_cover_insufficient")
+        ids = {o["order_id"] for o in orders if o["order_id"] is not None}
+        by_contract = {key: [] for key in held}
+        for order in orders:
+            key = (order["account"], order["con_id"])
+            position = held.get(key)
+            if position is None:
+                reasons.add("orphan_resting_order")
+                continue
+            by_contract[key].append(order)
+            if any(order.get(f) != position.get(f) for f in
+                   ("symbol", "sec_type", "expiry", "strike", "right")):
+                reasons.add("contract_metadata_mismatch")
+            qty = Decimal(str(position["quantity"]))
+            if order["action"] != ("SELL" if qty > 0 else "BUY"):
+                reasons.add("exposure_increasing_order")
+            if order.get("parent_id") is not None or order.get("oca_group"):
+                reasons.add("linked_order_not_supported")
+            if not ar._is_int(order.get("perm_id"), 1):
+                reasons.add("stable_perm_id_missing")
+            if order.get("tif") != "GTC":
+                reasons.add("non_gtc_order")
+            if order.get("transmit") is not True:
+                reasons.add("transmission_not_confirmed")
+            # A True transmit value may be only the decoder default.
+            if not ar._counts_as_protection(order, ids):
+                reasons.add("order_not_observed_active_plain_stop")
+            if Decimal(str(order["remaining"])) != abs(qty):
+                reasons.add("stop_remaining_not_exact_position_size")
+        if any(len(group) != 1 for group in by_contract.values()):
+            reasons.add("not_exactly_one_order_per_position")
+        return {**result, "observation_passed": not reasons, "reasons": sorted(reasons)}
+    except Exception:  # doubt is always refusal; no raw payload in output
+        return {**result, "reasons": ["screen_internal_error"]}
