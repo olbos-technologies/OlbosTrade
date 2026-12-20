@@ -65,25 +65,54 @@ enabled in code since 2026-12-20 on the owner's approval; it changes nothing unt
 ## Drafting the approval file (owner-run; the owner approved these exact items on 2026-12-20)
 
 The owner approved four containers by exact identity (`coolify-proxy`, `coolify`, `coolify-sentinel`, and `mcfinancial-app-1` as the reviewed read-only
-application bind) and `/etc/cron.d/staticroute` by exact content, subject to revalidation of its SHA-256, with a seven-day expiry. `management_approval_draft.py`
-turns the inventory proposal into the approval document; it never writes the approval path, never installs, and never enables anything:
+application bind) and `/etc/cron.d/staticroute` by exact content, subject to revalidation of its SHA-256, with a seven-day expiry.
+`management_approval_draft.py` turns the inventory proposal into the approval document. It never writes the approval path, never installs, and never enables anything.
+The proposal's own digest only shows the file is consistent; its AUTHENTICITY is the digest you record independently, so the drafting takes two runs.
+
+Run 1 shows the proposal and its digest (read-only). Compare the rows with the inventory you reviewed, and record the digest where you keep evidence (for example a comment on the PR):
 
 ```bash
 set -euo pipefail
-cd /root/olbos-g4-evidence2 && git pull --ff-only -q || true
-install -d -m 0700 -o root -g root /root/olbos-review
-cat /etc/cron.d/staticroute
-sha256sum /etc/cron.d/staticroute
-python3 deploy/contabo/management_approval_draft.py --proposal /root/olbos-management-proposal-dac3616a.json \
-  --expect-cron-sha256 <the hash printed above, only if you accept the file> --days 7 --out /root/olbos-review/management-exception.draft.json
-cat /root/olbos-review/management-exception.draft.json
+COMMIT="<the reviewed main commit you were given, 40 hex characters>"
+WORK="$(mktemp -d /root/olbos-approval.XXXXXX)"
+git clone -q https://github.com/olbos-technologies/OlbosTrade "$WORK/repo"
+git -C "$WORK/repo" checkout -q --detach "$COMMIT"
+test "$(git -C "$WORK/repo" rev-parse HEAD)" = "$COMMIT"
+python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal /root/olbos-management-proposal-dac3616a.json --show
+echo "WORK=$WORK"
 ```
 
-If the proposal is older than any redeploy of a listed container, re-run `management_inventory.py --write <new path>` first: a changed container has a new identity and the old
-proposal would be refused by the audit. The helper refuses a proposal whose peers are not exactly the four names, a changed or unexpected cron hash, a file that mentions the gateway or ibkr,
-and an expiry outside 1 to 14 days; it re-loads the written draft through the function the audit uses. Installing it is your own act, after reading it:
-`install -o root -g root -m 0400 /root/olbos-review/management-exception.draft.json /etc/olbos/management-exception.json`. Until a separate reviewed change enables the exception in code,
-the file changes nothing.
+Run 2 drafts the file. Read the cron file yourself and recompute its hash first; pass the proposal digest you recorded and the cron hash you accept:
+
+```bash
+set -euo pipefail
+WORK="<the WORK directory printed by run 1>"
+PROPOSAL_DIGEST="<the proposal digest you recorded, 64 hex characters>"
+CRON_SHA="<the sha256 of /etc/cron.d/staticroute you accept, 64 hex characters>"
+cat /etc/cron.d/staticroute
+sha256sum /etc/cron.d/staticroute
+install -d -m 0700 -o root -g root /root/olbos-review
+python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal /root/olbos-management-proposal-dac3616a.json \
+  --expect-proposal-digest "$PROPOSAL_DIGEST" --expect-cron-sha256 "$CRON_SHA" --days 7 --out "/root/olbos-review/management-exception.$(date -u +%Y%m%dT%H%M%SZ).draft.json"
+```
+
+If any listed container was redeployed since the proposal was written, the helper cannot detect it (it reads the file, not Docker); run `management_inventory.py --write <new path>` again
+first, because a changed container has a new identity and the audit would refuse the old file. The helper refuses a proposal that is not recent (72 hours by default), whose
+peers are not exactly the four names, with malformed rows or repeated keys, a digest that is not the one you recorded, a cron hash that is not the one you reported, a file
+that mentions the gateway or ibkr, and an expiry outside 1 to 14 days; it re-loads the written draft through the audit's own loader and requires every field of every row and the
+cron path and hash to be identical. Read the draft, then install it without ever overwriting an existing approval:
+
+```bash
+set -euo pipefail
+DRAFT="<the draft path printed above>"
+DEST=/etc/olbos/management-exception.json
+test -f "$DRAFT" && test ! -L "$DRAFT"
+if [ -e "$DEST" ] || [ -L "$DEST" ]; then echo "refused: $DEST already exists; remove or replace it by an explicit decision, never here" >&2; exit 1; fi
+install -o root -g root -m 0400 "$DRAFT" "$DEST"
+ls -l "$DEST"
+```
+
+The exception is enabled in code; the audit accepts only the exact rows in a valid, unexpired file. Nothing here starts a container or approves a start.
 
 ## Still not covered by this evidence
 
