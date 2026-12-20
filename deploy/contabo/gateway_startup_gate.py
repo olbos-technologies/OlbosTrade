@@ -9,7 +9,9 @@ it" must be demonstrated, not assumed, so this module has two subcommands and ne
          (identified by NAME, by IMAGE, or by being named in a Coolify label) with a restart policy other than exactly `no`, no
          Coolify-owned gateway, no enabled ops46/ibkr/gateway systemd unit, no gateway/ibkr cron or timer (the invoking user's
          crontab, /etc/crontab, /etc/cron.*, /var/spool/cron), no queued `at` job, no gateway/docker-start content in rc.local, init.d,
-         profile.d or the systemd system/user trees (including *.wants links), no lingering systemd user, no second Docker context. Any command that fails, times out or prints something unexpected is a
+         profile.d or the systemd system/user trees (including *.wants links), no lingering systemd user, no second Docker context, no peer container that mounts the Docker socket, the host root or a system path (symlinks resolved) or could escape to the
+         host (privileged, host pid/user namespace, escape capability), and no Docker API listener beyond the default local socket
+         (daemon.json, docker unit and drop-ins). Peer problems are counted by fixed reason code, never by container id. Any command that fails, times out or prints something unexpected is a
          FAIL. The audit is NOT an all-clear: it prints the checks it cannot perform (renamed wrapper scripts, other deployment
          mechanisms, Coolify's own scheduler, anything not matching the keywords) as MANUAL lines.
 
@@ -82,39 +84,131 @@ VOLUME_FORMAT = "[{{json .Driver}},{{json .Options}},{{json .Mountpoint}}]"
 VOLUME_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}")
 
 
-def _verified_mounts(runner, mounts, *, strict):
-    """Accept only plain local volumes on the two isolated containers.
-    Audit peers for socket access including aliases and parent directories.
-    """
+_PEER_DANGEROUS_ROOTS = ("/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/usr", "/bin", "/sbin", "/lib", "/var/lib/docker")
+_ESCAPE_CAPS = frozenset({"ALL", "SYS_ADMIN", "SYS_PTRACE", "SYS_MODULE", "SYS_RAWIO", "DAC_READ_SEARCH", "SYS_BOOT", "BPF", "MKNOD"})
+
+
+def _bind_reason(source: str) -> str | None:
+    """Why a PEER container's bind source could give it the host or the Docker API (None when it looks ordinary). The source is
+    resolved through symlinks; one that cannot be resolved is itself a problem."""
+    try:
+        resolved = os.path.realpath(source, strict=True)
+        is_socket = statmod.S_ISSOCK(os.stat(resolved).st_mode)
+    except (OSError, ValueError):
+        return "unresolvable_bind"
+    if resolved in ("/", "/var", "/run", "/var/run") or resolved.endswith("/docker.sock") or is_socket:
+        return "docker_socket_or_host_root"
+    if any(resolved == r or resolved.startswith(r + "/") for r in _PEER_DANGEROUS_ROOTS):
+        return "dangerous_host_path"
+    return None
+
+
+def _check_mounts(runner, mounts, *, strict):
+    """(verified mounts or None, reason code or None). Accept only plain local volumes on the two isolated containers (strict: no
+    host binds at all); for peers (not strict) ordinary binds are accepted unless they could give the host or the Docker API."""
     if not isinstance(mounts, list):
-        return None
+        return None, "mounts_unreadable"
     verified = []
     for m in mounts:
-        if not isinstance(m, dict) or not isinstance(m.get("Destination"), str) or "docker.sock" in m["Destination"]:
-            return None
+        if not isinstance(m, dict) or not isinstance(m.get("Destination"), str):
+            return None, "mounts_unreadable"
+        if "docker.sock" in m["Destination"]:
+            return None, "docker_socket_or_host_root"
         source = m.get("Source")
         if m.get("Type") == "volume":
             name = m.get("Name")
             if not isinstance(name, str) or not VOLUME_NAME.fullmatch(name):
-                return None
+                return None, "opaque_volume"
             meta = _json(runner(DOCKER + ["volume", "inspect", "-f", VOLUME_FORMAT, name]))
             if (not isinstance(meta, list) or len(meta) != 3 or meta[0] != "local" or meta[1] not in (None, {})
                     or not isinstance(source, str) or not source.startswith("/") or meta[2] != source):
-                return None
+                return None, "opaque_volume"
             verified.append({"mount": m, "volume": meta})
-        elif m.get("Type") == "bind" and not strict and isinstance(source, str) and source.startswith("/"):
-            try:
-                resolved = os.path.realpath(source, strict=True)
-                if resolved in ("/", "/var", "/run", "/var/run") or resolved.endswith("/docker.sock") or statmod.S_ISSOCK(os.stat(resolved).st_mode):
-                    return None
-            except (OSError, ValueError):
-                return None
+        elif m.get("Type") == "bind":
+            if strict:
+                return None, "bind_forbidden"
+            if not (isinstance(source, str) and source.startswith("/")):
+                return None, "unresolvable_bind"
+            reason = _bind_reason(source)
+            if reason:
+                return None, reason
             verified.append(m)
         elif m.get("Type") == "tmpfs":
             verified.append(m)
         else:
-            return None
-    return verified
+            return None, "unsupported_mount_type"
+    return verified, None
+
+
+def _verified_mounts(runner, mounts, *, strict):
+    return _check_mounts(runner, mounts, strict=strict)[0]
+
+
+def _escape_reason(host_config) -> str | None:
+    """Why a PEER container could escape to the host (and so start the gateway without any socket): privileged, host pid or user
+    namespace, or a capability that grants host access."""
+    if not isinstance(host_config, dict):
+        return "hostconfig_unreadable"
+    if host_config.get("Privileged") is not False:
+        return "privileged"
+    if host_config.get("PidMode") == "host":
+        return "host_pid"
+    if host_config.get("UsernsMode") == "host":
+        return "host_userns"
+    caps = host_config.get("CapAdd") or []
+    if not isinstance(caps, list) or any(str(c).upper().removeprefix("CAP_") in _ESCAPE_CAPS for c in caps):
+        return "escape_capability"
+    return None
+
+
+DOCKER_DAEMON_JSON = "/etc/docker/daemon.json"
+DOCKER_UNIT_PATHS = ("/lib/systemd/system/docker.service", "/usr/lib/systemd/system/docker.service", "/etc/systemd/system/docker.service",
+                     "/etc/systemd/system/docker.service.d", "/etc/systemd/system/docker.socket.d", "/lib/systemd/system/docker.socket")
+_API_EXPOSURE = re.compile(r"(?:-H|--host)[= ]+\S*(?:tcp://|0\.0\.0\.0|:2375|:2376)|ListenStream=(?!/(?:var/)?run/docker\.sock)\S+", re.I)
+
+
+def _docker_api_exposure(daemon_json: str, unit_paths) -> tuple[list[str], bool]:
+    """(reasons the Docker API may be reachable beyond the default local socket, whether anything existing was unreadable)."""
+    reasons, unreadable = [], False
+    try:
+        raw = Path(daemon_json).read_text() if Path(daemon_json).exists() else ""
+    except OSError:
+        raw, unreadable = "", True
+    if raw.strip():
+        try:
+            cfg = json.loads(raw)
+            hosts = cfg.get("hosts") if isinstance(cfg, dict) else None
+            if not isinstance(cfg, dict):
+                reasons.append("daemon.json is not an object")
+            elif hosts is not None and (not isinstance(hosts, list) or any(
+                    not isinstance(h, str) or h not in ("fd://", "unix:///var/run/docker.sock") for h in hosts)):
+                reasons.append("daemon.json hosts adds a listener")
+        except ValueError:
+            reasons.append("daemon.json is not valid JSON")
+    for target in unit_paths:
+        found, bad = _scan_for(Path(target), _API_EXPOSURE)
+        unreadable = unreadable or bad
+        if found:
+            reasons.append("a docker unit or drop-in adds an API listener")
+    return reasons, unreadable
+
+
+def _scan_for(path: Path, pattern):
+    found, unreadable = [], False
+    try:
+        if not path.exists():
+            return found, unreadable
+        entries = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
+    except OSError:
+        return found, True
+    for entry in entries:
+        try:
+            text = "\n".join(ln for ln in entry.read_text(errors="replace").splitlines() if not ln.lstrip().startswith("#"))
+            if pattern.search(text):
+                found.append(entry.name)
+        except OSError:
+            unreadable = True
+    return found, unreadable
 
 
 def allowed(argv: list) -> bool:
@@ -211,7 +305,8 @@ def _trusted_dir(path: str, owner_uid: int, lstat=os.lstat) -> bool:
 
 
 def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab",
-          boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR, context_dirs=DOCKER_CONTEXT_DIRS) -> Result:
+          boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR, context_dirs=DOCKER_CONTEXT_DIRS,
+          docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS) -> Result:
     res = Result()
     res.check("manual-start marker is a regular file (not a symlink), root-owned, not group/other writable",
               _trusted_file(marker, owner_uid, lstat))
@@ -220,19 +315,30 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
     rows = _containers(runner)
     res.check("docker container list readable", rows is not None)
     gatewayish = []
-    mounts_ok = True
+    mount_reasons: dict = {}
+    escape_reasons: dict = {}
     for cid, name in rows or []:
         image = _inspect(runner, "{{.Config.Image}}", cid)
         labels = _json(_inspect(runner, "{{json .Config.Labels}}", cid))
         mounts = _json(_inspect(runner, "{{json .Mounts}}", cid))
-        if _verified_mounts(runner, mounts, strict=False) is None:
-            mounts_ok = False
+        _, reason = _check_mounts(runner, mounts, strict=False)
+        if reason:
+            mount_reasons[reason] = mount_reasons.get(reason, 0) + 1
+        escape = _escape_reason(_json(_inspect(runner, "{{json .HostConfig}}", cid)))
+        if escape:
+            escape_reasons[escape] = escape_reasons.get(escape, 0) + 1
         by_image = _ok(image) and GATEWAY_WORDS.search(image.stdout) is not None
         by_label = isinstance(labels, dict) and any(GATEWAY_WORDS.search(f"{k}={v}") for k, v in labels.items())
         if GATEWAY_WORDS.search(name) or by_image or by_label:
             gatewayish.append((cid, labels))
         res.check("container image and labels readable", _ok(image) and isinstance(labels, dict)) if not (_ok(image) and isinstance(labels, dict)) else None
-    res.check("all container mounts readable without Docker socket access or opaque volume options", mounts_ok)
+    detail = lambda d: ", ".join(f"{k}={v}" for k, v in sorted(d.items()))
+    res.check("no container mounts the Docker socket, the host root, a system path or an opaque volume (a container that can reach the host can start the gateway)",
+              not mount_reasons, detail(mount_reasons))
+    res.check("no container can escape to the host (privileged, host pid or user namespace, escape capability)", not escape_reasons, detail(escape_reasons))
+    api_reasons, api_unreadable = _docker_api_exposure(docker_daemon_json, docker_unit_paths)
+    res.check("the Docker API is not exposed beyond the default local socket (daemon.json, docker unit and drop-ins)",
+              not api_reasons and not api_unreadable, "; ".join(api_reasons) + ("; unreadable" if api_unreadable else ""))
     res.check("gateway-like containers (by name, image or label) found; none is also fine", True, f"{len(gatewayish)}")
     for index, (cid, labels) in enumerate(gatewayish, 1):
         policy = _json(_inspect(runner, "{{json .HostConfig.RestartPolicy}}", cid))
@@ -418,10 +524,11 @@ def _isolation_problems(host_config, mounts) -> list[str]:
 
 def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_approval=START_APPROVAL, compose=COMPOSE, lstat=os.lstat,
          owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab", boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR,
-         context_dirs=DOCKER_CONTEXT_DIRS) -> Result:
+         context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS) -> Result:
     res = Result()
     res.pinned = {}                                   # identities and digests this run verified, for drift detection
-    audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs)
+    audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs,
+                      docker_daemon_json, docker_unit_paths)
     res.check("startup-bypass audit passes", not audit_res.failed, f"{sum(1 for l in audit_res.lines if l.startswith('[FAIL]'))} failing")
     rows = _containers(runner) or []
     approved = _approved(_read_text(approved_policy, owner_uid, lstat))

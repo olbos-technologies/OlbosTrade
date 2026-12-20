@@ -72,6 +72,7 @@ class World:
             (CID_HOLD, "{{json .Mounts}}"): "[]",
             (CID_HOLD, "{{.Config.Image}}"): "alpine:3.20", (CID_HOLD, "{{.Id}}"): HOLD_FULL, (CID_HOLD, "{{.State.Pid}}"): "4242",
             (CID_OTHER, "{{.Config.Image}}"): "caddy:2", (CID_OTHER, "{{json .Config.Labels}}"): "{}",
+            (CID_OTHER, "{{json .Mounts}}"): "[]", (CID_OTHER, "{{json .HostConfig}}"): json.dumps({"Privileged": False, "PidMode": "", "CapAdd": None}),
             (CID_HOLD, "{{json .HostConfig.RestartPolicy}}"): json.dumps({"Name": "no", "MaximumRetryCount": 0}),
             (CID_HOLD, "{{json .Config.Labels}}"): json.dumps({}), (CID_HOLD, "{{.State.Running}} {{.State.Health.Status}}"): "true healthy",
         }
@@ -129,7 +130,8 @@ def files(tmp_path, world, *, approved=True, approval=True):
     os.chmod(appr, 0o644)
     return {"marker": str(marker), "approved_policy": str(pol if approved else d / "nopolicy"),
             "start_approval": str(appr if approval else d / "noapproval"), "cron_dirs": (), "crontab_file": str(d / "no-crontab"),
-            "boot_paths": (), "linger_dir": str(d / "no-linger"), "context_dirs": ()}
+            "boot_paths": (), "linger_dir": str(d / "no-linger"), "context_dirs": (),
+            "docker_daemon_json": str(d / "no-daemon.json"), "docker_unit_paths": ()}
 
 
 def labels(res):
@@ -139,7 +141,8 @@ def labels(res):
 def run_audit(w, marker, **kw):
     return g.audit(w, marker, owner_uid=UID, cron_dirs=kw.get("cron_dirs", ()), crontab_file=kw.get("crontab_file", str(pathlib.Path(marker).parent / "none")),
                    boot_paths=kw.get("boot_paths", ()), linger_dir=kw.get("linger_dir", str(pathlib.Path(marker).parent / "no-linger")),
-                   context_dirs=kw.get("context_dirs", ()))
+                   context_dirs=kw.get("context_dirs", ()), docker_daemon_json=kw.get("docker_daemon_json", str(pathlib.Path(marker).parent / "no-daemon.json")),
+                   docker_unit_paths=kw.get("docker_unit_paths", ()))
 
 
 def run_gate(w, f):
@@ -698,6 +701,139 @@ def test_lingering_users_and_extra_docker_contexts_fail(tmp_path):
     (ctx / "abc123").write_text("{}")
     res = run_audit(w, marker, linger_dir=str(linger), context_dirs=(str(ctx),))
     assert not labels(res)["no lingering systemd user (user units could start at boot)"] and not labels(res)["no second Docker context"]
+
+
+PEER_MOUNTS = "no container mounts the Docker socket, the host root, a system path or an opaque volume (a container that can reach the host can start the gateway)"
+PEER_ESCAPE = "no container can escape to the host (privileged, host pid or user namespace, escape capability)"
+API_LABEL = "the Docker API is not exposed beyond the default local socket (daemon.json, docker unit and drop-ins)"
+
+
+def _peer(w, mounts=None, hostcfg=None):
+    if mounts is not None:
+        w.inspect[(CID_OTHER, "{{json .Mounts}}")] = json.dumps(mounts)
+    if hostcfg is not None:
+        w.inspect[(CID_OTHER, "{{json .HostConfig}}")] = json.dumps(hostcfg)
+
+
+def _detail(res, label):
+    line = next(ln for ln in res.lines if label in ln)
+    return line.split(" (", 1)[1].rstrip(")") if " (" in line.split(label, 1)[1] else ""
+
+
+@pytest.mark.parametrize("path", ["/proc", "/sys", "/dev", "/etc", "/usr", "/var/run", "/"])
+def test_a_peer_bind_of_a_host_takeover_path_is_a_failure_with_a_fixed_reason(tmp_path, path):
+    w = World(tmp_path)
+    _peer(w, [{"Type": "bind", "Source": path, "Destination": "/z"}])
+    res = run_audit(w, files(tmp_path, w)["marker"])
+    assert not labels(res)[PEER_MOUNTS] and ("docker_socket_or_host_root=1" in _detail(res, PEER_MOUNTS) or "dangerous_host_path=1" in _detail(res, PEER_MOUNTS)
+                                              or "unresolvable_bind=1" in _detail(res, PEER_MOUNTS)), (path, res.lines)
+
+
+def test_a_symlink_to_a_system_path_a_missing_path_and_a_non_absolute_source_all_fail_but_an_ordinary_directory_passes(tmp_path):
+    ordinary = tmp_path / "data"
+    ordinary.mkdir()
+    link = tmp_path / "toproc"
+    link.symlink_to("/proc")
+    for source, ok in [(str(ordinary), True), (str(link), False), (str(tmp_path / "missing"), False), ("relative/dir", False)]:
+        w = World(tmp_path)
+        _peer(w, [{"Type": "bind", "Source": source, "Destination": "/z"}])
+        assert labels(run_audit(w, files(tmp_path, w)["marker"]))[PEER_MOUNTS] is ok, source
+
+
+def test_a_peer_docker_socket_mount_names_its_reason_and_never_an_id(tmp_path):
+    w = World(tmp_path)
+    _peer(w, [{"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock"}])
+    res = run_audit(w, files(tmp_path, w)["marker"])
+    assert "docker_socket_or_host_root=1" in _detail(res, PEER_MOUNTS)
+    assert CID_OTHER not in "\n".join(res.lines)
+
+
+def test_peer_problem_counts_aggregate_by_reason(tmp_path):
+    w = World(tmp_path)
+    w.containers = {CID_OTHER: "a-peer", "d" * 12: "b-peer", "e" * 12: "c-peer"}
+    for cid in ("d" * 12, "e" * 12):
+        for k in ("{{.Config.Image}}", "{{json .Config.Labels}}", "{{json .Mounts}}", "{{json .HostConfig}}"):
+            w.inspect[(cid, k)] = w.inspect[(CID_OTHER, k)]
+    w.inspect[(CID_OTHER, "{{json .Mounts}}")] = json.dumps([{"Type": "bind", "Source": "/proc", "Destination": "/p"}])
+    w.inspect[("d" * 12, "{{json .Mounts}}")] = json.dumps([{"Type": "bind", "Source": "/proc", "Destination": "/p"}])
+    w.inspect[("e" * 12, "{{json .Mounts}}")] = json.dumps([{"Type": "volume", "Name": "nope", "Source": "/x", "Destination": "/v"}])
+    detail = _detail(run_audit(w, files(tmp_path, w)["marker"]), PEER_MOUNTS)
+    assert "opaque_volume=1" in detail and ("dangerous_host_path=2" in detail or "unresolvable_bind=2" in detail or "docker_socket_or_host_root=2" in detail)
+
+
+@pytest.mark.parametrize("name,hostcfg,reason", [
+    ("privileged", {"Privileged": True, "PidMode": "", "CapAdd": None}, "privileged"),
+    ("privileged unreadable value", {"Privileged": None, "PidMode": "", "CapAdd": None}, "privileged"),
+    ("host pid", {"Privileged": False, "PidMode": "host", "CapAdd": None}, "host_pid"),
+    ("host userns", {"Privileged": False, "PidMode": "", "UsernsMode": "host", "CapAdd": None}, "host_userns"),
+    ("SYS_ADMIN", {"Privileged": False, "PidMode": "", "CapAdd": ["SYS_ADMIN"]}, "escape_capability"),
+    ("CAP_SYS_PTRACE spelling", {"Privileged": False, "PidMode": "", "CapAdd": ["CAP_SYS_PTRACE"]}, "escape_capability"),
+    ("ALL", {"Privileged": False, "PidMode": "", "CapAdd": ["ALL"]}, "escape_capability"),
+    ("DAC_READ_SEARCH", {"Privileged": False, "PidMode": "", "CapAdd": ["dac_read_search"]}, "escape_capability"),
+    ("capadd not a list", {"Privileged": False, "PidMode": "", "CapAdd": "SYS_ADMIN"}, "escape_capability"),
+    ("hostconfig unreadable", None, "hostconfig_unreadable"),
+], ids=lambda x: x if isinstance(x, str) and " " in x or isinstance(x, str) and x.isupper() else "")
+def test_a_peer_that_could_escape_to_the_host_fails_with_a_reason(tmp_path, name, hostcfg, reason):
+    w = World(tmp_path)
+    if hostcfg is None:
+        del w.inspect[(CID_OTHER, "{{json .HostConfig}}")]
+    else:
+        _peer(w, hostcfg=hostcfg)
+    res = run_audit(w, files(tmp_path, w)["marker"])
+    assert not labels(res)[PEER_ESCAPE] and f"{reason}=1" in _detail(res, PEER_ESCAPE), (name, res.lines)
+
+
+def test_ordinary_peer_privileges_pass(tmp_path):
+    w = World(tmp_path)
+    _peer(w, hostcfg={"Privileged": False, "PidMode": "", "UsernsMode": "", "CapAdd": ["NET_BIND_SERVICE", "CHOWN"]})
+    assert labels(run_audit(w, files(tmp_path, w)["marker"]))[PEER_ESCAPE] is True
+
+
+def test_docker_api_exposure_in_daemon_json_units_and_dropins_fails(tmp_path):
+    w = World(tmp_path)
+    marker = files(tmp_path, w)["marker"]
+    cfg = tmp_path / "daemon.json"
+    for text, ok in [('{"hosts": ["fd://"]}', True), ('{"hosts": ["unix:///var/run/docker.sock"]}', True), ("{}", True), ("", True),
+                     ('{"hosts": ["fd://", "tcp://0.0.0.0:2375"]}', False), ('{"hosts": ["unix:///tmp/other.sock"]}', False),
+                     ('{"hosts": "tcp://x"}', False), ("not json", False), ("[1]", False), ('{"hosts": [5]}', False)]:
+        cfg.write_text(text)
+        assert labels(run_audit(w, marker, docker_daemon_json=str(cfg)))[API_LABEL] is ok, text
+    units = tmp_path / "units"
+    (units / "docker.service.d").mkdir(parents=True)
+    unit = units / "docker.service"
+    for text, ok in [("ExecStart=/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock\n", True),
+                     ("ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375\n", False), ("ExecStart=/usr/bin/dockerd --host=tcp://127.0.0.1:2376\n", False),
+                     ("ExecStart=/usr/bin/dockerd -H unix:///var/run/docker.sock -H 0.0.0.0\n", False), ("# ExecStart=/usr/bin/dockerd -H tcp://0.0.0.0:2375\n", True)]:
+        unit.write_text(text)
+        assert labels(run_audit(w, marker, docker_unit_paths=(str(unit),)))[API_LABEL] is ok, text
+    unit.write_text("ExecStart=/usr/bin/dockerd -H fd://\n")
+    (units / "docker.service.d" / "override.conf").write_text("[Service]\nExecStart=\nExecStart=/usr/bin/dockerd -H tcp://0.0.0.0:2375\n")
+    assert labels(run_audit(w, marker, docker_unit_paths=(str(unit), str(units / "docker.service.d"))))[API_LABEL] is False
+    sock = tmp_path / "docker.socket"
+    for text, ok in [("[Socket]\nListenStream=/run/docker.sock\n", True), ("[Socket]\nListenStream=/var/run/docker.sock\n", True),
+                     ("[Socket]\nListenStream=0.0.0.0:2375\n", False), ("[Socket]\nListenStream=/tmp/extra.sock\n", False)]:
+        sock.write_text(text)
+        assert labels(run_audit(w, marker, docker_unit_paths=(str(sock),)))[API_LABEL] is ok, text
+
+
+def test_an_unreadable_docker_config_file_fails(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root can read everything")
+    w = World(tmp_path)
+    cfg = tmp_path / "daemon.json"
+    cfg.write_text("{}")
+    os.chmod(cfg, 0)
+    assert labels(run_audit(w, files(tmp_path, w)["marker"], docker_daemon_json=str(cfg)))[API_LABEL] is False
+
+
+def test_the_strict_gateway_and_holder_policy_is_unchanged_binds_are_never_allowed(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    ordinary = tmp_path / "data"
+    ordinary.mkdir()
+    w.inspect[(CID_GW, "{{json .Mounts}}")] = json.dumps(MOUNTS + [{"Type": "bind", "Source": str(ordinary), "Destination": "/z"}])
+    res = run_gate(w, f)
+    assert not labels(res)["gateway effective configuration readable"] and not labels(res)[SECOND]
 
 
 # ── isolated runtime: the real script with fake system programs ─────────────
