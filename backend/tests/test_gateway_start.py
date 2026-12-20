@@ -68,7 +68,7 @@ class Actor:
 
 
 def run(tmp_path, w, f, act, *, execute=True, confirm=GW_FULL[:12], enabled=True, activation=None, clock=lambda: NOW, readlink=None, **kw):
-    return gs.start(w, act, execute=execute, confirm=confirm, clock=clock, owner_uid=UID, enabled=enabled,
+    return gs.start(w, act, execute=execute, confirm=confirm, clock=clock, owner_uid=UID, enabled=enabled, sleep=lambda s: None,
                     activation_file=activation or str(tmp_path / "activation"), readlink=readlink or make_readlink(), **f, **kw)
 
 
@@ -315,12 +315,136 @@ def test_a_failed_start_that_left_the_container_created_is_confirmed_and_reporte
     assert out.status == "start_failed" and act.calls == [["start", GW_FULL]] and not out.started
 
 
-def test_a_start_timeout_that_actually_started_the_container_is_contained_not_trusted(tmp_path):
+def test_a_start_timeout_that_actually_started_the_container_is_never_cleared(tmp_path):
     w, f = world(tmp_path)
     act = Actor(w, rc=124, after_start="running")              # the command "timed out" but the container is running
     out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
-    assert out.status == "contained" and not out.started
-    assert act.calls == [["start", GW_FULL], ["stop", GW_FULL]] and "docker reported a failed start" in text(out)
+    assert out.status == "containment_unverified" and not out.started
+    assert act.calls == [["start", GW_FULL], ["stop", GW_FULL]] and "outcome is ambiguous" in text(out) and "re-audit" in text(out)
+
+
+@pytest.mark.parametrize("state_after", ["created", "running", "exited"])
+def test_an_ambiguous_start_is_containment_unverified_whatever_one_observation_shows(tmp_path, state_after):
+    # a daemon may still complete an in-flight start: no single read (not even `created`, or a confirmed stop) clears it
+    w, f = world(tmp_path)
+    act = Actor(w, rc=124, after_start=None, on_start=lambda: w.inspect.__setitem__((CID_GW, "{{.State.Status}}"), state_after))
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "containment_unverified" and not out.started and ["stop", GW_FULL] in act.calls
+
+
+def test_a_start_that_raises_is_ambiguous_and_never_cleared_even_when_the_stop_is_confirmed(tmp_path):
+    w, f = world(tmp_path)
+
+    class Raising(Actor):
+        def __call__(self, argv):
+            if argv[3] == "start":
+                self.calls.append(argv[3:])
+                raise TimeoutError("ambiguous")
+            return super().__call__(argv)
+    act = Raising(w)
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "containment_unverified" and "A stop was attempted" in text(out)
+
+
+def test_a_delayed_completion_of_a_definite_failure_is_caught_by_the_second_read(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, rc=1, after_start=None)                     # daemon error, `created` on the first read...
+    reads = {"n": 0}
+    real = w.__call__
+
+    def late(argv):
+        if argv[:4] == g.DOCKER + ["inspect"] and argv[5] == "{{.State.Status}}" and argv[-1] == GW_FULL:
+            reads["n"] += 1
+            if reads["n"] == 2:                                # ...but it is running when read again after the settle delay
+                w.inspect[(CID_GW, "{{.State.Status}}")] = "running"
+                w.inspect[(CID_GW, "{{.State.Pid}}")] = "5555"
+        return real(argv)
+    out = gs.start(late, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, enabled=True, sleep=lambda s: None,
+                   activation_file=write_activation(tmp_path, w, f), readlink=make_readlink(), **f)
+    assert reads["n"] >= 2 and out.status == "contained" and not out.started and ["stop", GW_FULL] in act.calls
+
+
+def test_a_definite_failure_is_start_failed_only_after_two_matching_reads(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, rc=1, after_start=None)
+    slept = []
+    out = gs.start(w, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, enabled=True, sleep=slept.append,
+                   activation_file=write_activation(tmp_path, w, f), readlink=make_readlink(), **f)
+    assert out.status == "start_failed" and slept == [gs.SETTLE_SECONDS] and act.calls == [["start", GW_FULL]]
+
+
+def _third_pass(monkeypatch, mutate):
+    """Run `mutate(res, world_state)` on the verification pass that follows the start (the third gate_stable call)."""
+    real, calls = g.gate_stable, {"n": 0}
+
+    def wrapper(*a, **k):
+        res = real(*a, **k)
+        calls["n"] += 1
+        if calls["n"] == 3:
+            mutate(res)
+        return res
+    monkeypatch.setattr(gs.gate, "gate_stable", wrapper)
+    return calls
+
+
+def test_a_transient_failure_the_gate_preserved_after_the_start_is_drift_and_is_contained(tmp_path, monkeypatch):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    _third_pass(monkeypatch, lambda res: res.check("first pass failed: installed host policy fingerprint equals the approved one", False))
+    act = Actor(w)
+    out = run(tmp_path, w, f, act, activation=path)
+    assert out.status == "contained" and act.calls == [["start", GW_FULL], ["stop", GW_FULL]]
+
+
+def test_only_the_expected_created_and_start_labels_and_their_first_pass_variants_are_tolerated(tmp_path, monkeypatch):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+
+    def expected(res):
+        for label in ("gateway container is 'created' (never started)", g.START_LABEL):
+            res.check("first pass failed: " + label, False)
+            res.check(label, False)
+    _third_pass(monkeypatch, expected)
+    act = Actor(w)
+    assert run(tmp_path, w, f, act, activation=path).status == "started_verified"
+
+
+def test_the_process_exiting_during_the_after_pass_is_not_success(tmp_path, monkeypatch):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+
+    def die(res):
+        w.inspect[(CID_GW, "{{.State.Status}}")] = "exited"
+        w.inspect[(CID_GW, "{{.State.Pid}}")] = "0"
+    _third_pass(monkeypatch, die)
+    act = Actor(w)
+    out = run(tmp_path, w, f, act, activation=path)
+    assert out.status == "exited_after_start" and not out.started and act.calls == [["start", GW_FULL]]
+
+
+def test_a_pid_change_during_the_after_pass_is_contained(tmp_path, monkeypatch):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    _third_pass(monkeypatch, lambda res: w.inspect.__setitem__((CID_GW, "{{.State.Pid}}"), "6666"))
+    act = Actor(w)
+    out = run(tmp_path, w, f, act, activation=path, readlink=make_readlink(**{"/proc/6666/ns/net": HOLDER_NS}))
+    assert out.status == "contained" and "process id changed" in text(out) and act.calls == [["start", GW_FULL], ["stop", GW_FULL]]
+
+
+def test_the_namespace_is_read_again_after_the_last_pass_not_before(tmp_path, monkeypatch):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    state = {"phase": "before"}
+    base = make_readlink()
+
+    def late_readlink(p):
+        if p == "/proc/5555/ns/net" and state["phase"] == "after":
+            return OTHER_NS                                     # the process moved namespaces during the after-pass
+        return base(p)
+    _third_pass(monkeypatch, lambda res: state.__setitem__("phase", "after"))
+    act = Actor(w)
+    out = run(tmp_path, w, f, act, activation=path, readlink=late_readlink)
+    assert out.status == "contained" and "kernel network namespace" in text(out)
 
 
 def test_an_unreadable_state_after_the_start_is_contained(tmp_path):

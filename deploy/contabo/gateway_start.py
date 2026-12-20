@@ -23,12 +23,13 @@ A start happens only when ALL of these hold, checked in this order and again imm
 4. the operator passes ``--execute`` and ``--confirm`` with the first twelve characters of the verified gateway id.
 
 The action is exactly ``docker start <verified 64-hex gateway id>``. A zero or non-zero return of that command is NOT trusted: the
-container's actual state is read back by id. Success is only ``started_verified``: the container is running, its process is in the SAME
+container's actual state is read back by id. Success is only ``started_verified``, judged AFTER the last verification pass: the container is running, its process is in the SAME
 kernel network namespace as the verified holder's process (``/proc/<pid>/ns/net`` identity, not the HostConfig intent), and the holder
 and both ids are unchanged. Every other outcome is a non-zero exit with its own status: ``refused`` (nothing started), ``start_failed``
-(confirmed not running), ``exited_after_start`` (confirmed stopped, for example the locked command), ``contained`` (drift found, the
-same container stopped and CONFIRMED not running) and ``containment_unverified`` (a stop failed, timed out or could not be confirmed:
-treat the container as possibly running). Stopping is the only containment: nothing here cancels orders, and protective stops live at
+(a definite refusal by the daemon, confirmed not running on two reads), ``exited_after_start`` (confirmed stopped, for example the locked command), ``contained`` (drift found, the
+same container stopped and CONFIRMED not running) and ``containment_unverified`` (a stop failed or could not be confirmed, OR the start
+command's outcome was ambiguous (timeout or exception): a daemon may still complete an in-flight start, so no observation clears it; treat
+the container as possibly running and re-audit by hand before anything else is started). Stopping is the only containment: nothing here cancels orders, and protective stops live at
 the broker, not in this container. Unexpected errors (a failing read or action) are contained the same way and never escape as a
 crash after an action was attempted.
 """
@@ -47,6 +48,7 @@ import gateway_startup_gate as gate
 START_ENABLED = False          # reviewed change + owner activation approval (D4) required to flip; asserted by tests
 ACTIVATION_FILE = "/etc/olbos/gateway-activation"
 MAX_VALIDITY_SECONDS = 3600
+SETTLE_SECONDS = 2.0
 _FULL = re.compile(r"[0-9a-f]{64}")
 _HEX = re.compile(r"[0-9a-f]{64}")
 PINNED_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
@@ -159,7 +161,7 @@ def _stop_confirmed(read, act, cid):
 
 
 def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time, owner_uid=0, lstat=os.lstat,
-          activation_file=ACTIVATION_FILE, enabled=None, readlink=os.readlink, **gate_kw) -> Outcome:
+          activation_file=ACTIVATION_FILE, enabled=None, readlink=os.readlink, sleep=time.sleep, **gate_kw) -> Outcome:
     """Verify, and (only when every condition holds) start the one verified gateway container. A failing read or action is contained,
     never an escaping exception after an action was attempted."""
     out = Outcome()
@@ -207,30 +209,53 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
         if not authorised(pinned2, "immediately before the start"):
             return out
         attempted = True
-        result = act(gate.DOCKER + ["start", cid])
-        ok = result is not None and result.returncode == 0
-        # The start command's return is not proof either way (a timeout can still leave the container running): read the state back.
+        ambiguous, ok = False, False
+        try:
+            result = act(gate.DOCKER + ["start", cid])
+            rc = None if result is None else result.returncode
+            ok = rc == 0
+            ambiguous = rc in (None, 124)                          # our wrapper's timeout code, or no result at all
+        except Exception:                                          # noqa: BLE001 - an exception from the action is an ambiguous outcome
+            ambiguous = True
+        # The start command's return is not proof either way (a timeout can still leave the container running, and a daemon can
+        # complete an in-flight start later): read the state back.
         status, gpid = _state(read, cid)
+        if ambiguous:
+            return _contain(out, read, act, cid, "the start command's outcome is ambiguous (timeout or exception): a daemon may still "
+                            "complete it", unverified=True)
         if status != "running":
-            if not ok and status in ("created", None) and status is not None:
-                out.status = "start_failed"
-                out.say("START FAILED: docker did not start the verified container, and it is confirmed not running")
-                return out
+            if not ok and status == "created":
+                sleep(SETTLE_SECONDS)
+                again, _ = _state(read, cid)
+                if again == "created":
+                    out.status = "start_failed"
+                    out.say("START FAILED: the daemon refused the start and the container is confirmed not running (two reads)")
+                    return out
+                return _contain(out, read, act, cid, "the container's state changed after a failed start")
             if status in ("exited", "dead"):
                 out.status = "exited_after_start"
                 out.say(f"the container started and is no longer running (state: {status}); nothing is running")
                 return out
-            # unreadable or unexpected state, or a failed start whose state cannot be confirmed: contain
             return _contain(out, read, act, cid, "the container's state after the start could not be confirmed")
-        gateway_ns = _netns(readlink, gpid or "")
-        after_bad, after = _verified_after(read, gate_kw, owner_uid, lstat, readlink)
-        drift = [k for k in PINNED_KEYS if after.get(k) != pinned[k]]
         if not ok:
             return _contain(out, read, act, cid, "docker reported a failed start but the container is running")
-        if gateway_ns is None or gateway_ns != pinned["holder_netns"]:
-            return _contain(out, read, act, cid, "the running container is not in the holder's kernel network namespace")
+        # Final judgement is made AFTER the last (possibly slow) verification pass, on freshly read state.
+        after_bad, after = _verified_after(read, gate_kw, owner_uid, lstat, readlink)
+        drift = [k for k in PINNED_KEYS if after.get(k) != pinned[k]]
         if after_bad or drift:
             return _contain(out, read, act, cid, "the verified state changed after the start")
+        final_status, final_pid = _state(read, cid)
+        if final_status in ("exited", "dead"):
+            out.status = "exited_after_start"
+            out.say(f"the container stopped during verification (state: {final_status}); nothing is running")
+            return out
+        if final_status != "running":
+            return _contain(out, read, act, cid, "the container's final state could not be confirmed")
+        if final_pid != gpid:
+            return _contain(out, read, act, cid, "the container's process id changed during verification")
+        gateway_ns = _netns(readlink, final_pid or "")
+        if gateway_ns is None or gateway_ns != pinned["holder_netns"] or _netns(readlink, pinned["holder_pid"]) != pinned["holder_netns"]:
+            return _contain(out, read, act, cid, "the running container is not in the holder's kernel network namespace")
         out.status = "started_verified"
         out.say("started the verified gateway container: running, in the holder's kernel network namespace, identities unchanged")
         return out
@@ -241,24 +266,30 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
         return out
 
 
+EXPECTED_AFTER_START = frozenset({"gateway container is 'created' (never started)", gate.START_LABEL})
+EXPECTED_AFTER_START = EXPECTED_AFTER_START | {"first pass failed: " + x for x in EXPECTED_AFTER_START}
+
+
 def _verified_after(read, gate_kw, owner_uid, lstat, readlink):
-    """Re-verification after the start. The gateway is no longer `created`, which is the one expected difference."""
+    """Re-verification after the start. The gateway is no longer `created`, which (with the gate's own last check) is the ONLY
+    expected difference; every other failure, including a transient one the gate preserved as a `first pass failed` label, is drift."""
     res = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
-    expected = {"gateway container is 'created' (never started)", gate.START_LABEL}
-    bad = [k for k, ok in res.results.items() if not ok and k not in expected and not k.startswith("first pass failed")]
+    bad = [k for k, ok in res.results.items() if not ok and k not in EXPECTED_AFTER_START]
     pinned = dict(res.pinned)
     pinned["holder_netns"] = _netns(readlink, str(pinned.get("holder_pid") or ""))
     return bad, pinned
 
 
-def _contain(out, read, act, cid, why):
-    if _stop_confirmed(read, act, cid):
+def _contain(out, read, act, cid, why, unverified=False):
+    confirmed = _stop_confirmed(read, act, cid)
+    if confirmed and not unverified:
         out.status = "contained"
         out.say(f"CONTAINED: {why}; the same container was stopped and is confirmed not running")
     else:
         out.status = "containment_unverified"
-        out.say(f"CONTAINMENT UNVERIFIED: {why}; the stop failed or could not be confirmed. Treat the gateway container as possibly RUNNING and "
-                "check it by hand (docker ps). Nothing here cancels orders; protective stops are at the broker.")
+        extra = " A stop was attempted and the container reads as not running, but that does not clear an in-flight start." if confirmed else ""
+        out.say(f"CONTAINMENT UNVERIFIED: {why}.{extra} Treat the gateway container as possibly RUNNING, check it by hand (docker ps), and "
+                "re-audit before anything else is started. Nothing here cancels orders; protective stops are at the broker.")
     return out
 
 
