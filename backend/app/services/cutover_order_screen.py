@@ -16,11 +16,14 @@ from app.services import authoritative_reconciliation as ar
 def screen(snapshot: Any, expected_account: str) -> dict:
     """Return fixed reason labels and aggregate counts, never account/order IDs."""
     result = {"observation_passed": False, "cutover_authorized": False,
-              "positions": 0, "resting_orders": 0, "reasons": []}
+              "positions": 0, "resting_orders": 0, "fingerprint": None, "reasons": []}
     try:
         verdict = ar.assess(snapshot, expected_account)
         if not verdict.authoritative:
             return {**result, "reasons": ["snapshot_not_authoritative"]}
+        if not verdict.fingerprint:
+            return {**result, "reasons": ["snapshot_fingerprint_missing"]}
+        result["fingerprint"] = verdict.fingerprint
         held = {(p["account"], p["con_id"]): p for p in snapshot["positions"]
                 if Decimal(str(p["quantity"])) != 0}
         orders = [o for o in snapshot["orders"] if ar._is_resting(o)]
@@ -54,6 +57,8 @@ def screen(snapshot: Any, expected_account: str) -> dict:
             # A True transmit value may be only the decoder default.
             if not ar._counts_as_protection(order, ids):
                 reasons.add("order_not_observed_active_plain_stop")
+            if Decimal(str(order["quantity"])) != Decimal(str(order["remaining"])):
+                reasons.add("stop_partially_filled")
             if Decimal(str(order["remaining"])) != abs(qty):
                 reasons.add("stop_remaining_not_exact_position_size")
         if any(len(group) != 1 for group in by_contract.values()):
@@ -61,3 +66,18 @@ def screen(snapshot: Any, expected_account: str) -> dict:
         return {**result, "observation_passed": not reasons, "reasons": sorted(reasons)}
     except Exception:  # doubt is always refusal; no raw payload in output
         return {**result, "reasons": ["screen_internal_error"]}
+
+
+def screen_pair(first: Any, second: Any, expected_account: str) -> dict:
+    """Check two caller-supplied reads; caller must establish independent freshness/provenance."""
+    a = screen(first, expected_account)
+    b = screen(second, expected_account)
+    reasons = set(a["reasons"]) | set(b["reasons"])
+    if first is second:
+        reasons.add("same_snapshot_object")
+    if not a["observation_passed"] or not b["observation_passed"]:
+        reasons.add("paired_screen_refused")
+    if not a["fingerprint"] or a["fingerprint"] != b["fingerprint"]:
+        reasons.add("snapshot_fingerprint_mismatch")
+    return {**a, "observation_passed": not reasons, "cutover_authorized": False,
+            "fingerprint": a["fingerprint"] if not reasons else None, "reasons": sorted(reasons)}
