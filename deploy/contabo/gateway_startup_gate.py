@@ -337,7 +337,7 @@ def _dangerous_source(src: str) -> bool:
     """A HOST path (never a named volume) that is the filesystem root, the Docker socket or a system directory or anything under one."""
     if not src.startswith("/"):
         return False
-    norm = os.path.normpath(src)
+    norm = os.path.normpath("/" + src.lstrip("/"))
     return norm == "/" or any(norm == r or norm.startswith(r + "/") for r in _DANGEROUS_ROOTS)
 
 
@@ -362,7 +362,10 @@ def _isolation_problems(host_config, mounts) -> list[str]:
         problems.append("ipc namespace is shared with another container or the host")
     if host_config.get("UsernsMode") not in ("", None):
         problems.append("user namespace mode set")
-    if not any("no-new-privileges" in str(o) and "false" not in str(o) for o in (host_config.get("SecurityOpt") or [])):
+    options = host_config.get("SecurityOpt")
+    if (not isinstance(options, list) or not all(isinstance(o, str) for o in options)
+            or [o for o in options if o.startswith("no-new-privileges")] not in
+            (["no-new-privileges"], ["no-new-privileges:true"], ["no-new-privileges=true"])):
         problems.append("no-new-privileges is not set")
     if host_config.get("Devices"):
         problems.append("devices are attached")
@@ -400,7 +403,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         policy = _json(_inspect(runner, "{{json .HostConfig.RestartPolicy}}", holder[0]))
         res.check("namespace holder restart policy is exactly 'no'", isinstance(policy, dict) and policy.get("Name") == "no")
         ident, pid = _inspect(runner, "{{.Id}}", holder[0]), _inspect(runner, "{{.State.Pid}}", holder[0])
-        holder_id = ident.stdout.strip() if _ok(ident) and _FULL_ID.match(ident.stdout.strip()) else None
+        holder_id = ident.stdout.strip() if _ok(ident) and _FULL_ID.fullmatch(ident.stdout.strip()) and ident.stdout.strip().startswith(holder[0]) else None
         holder_pid = pid.stdout.strip() if _ok(pid) else None
         res.check("holder identity and process id readable", holder_id is not None and re.fullmatch(r"[1-9][0-9]{1,6}", holder_pid or "") is not None)
         res.pinned.update(holder_id=holder_id, holder_pid=holder_pid)
@@ -450,7 +453,11 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         res.check("gateway effective configuration readable", gateway_cfg is not None)
         problems = _isolation_problems(hc, mt) if gateway_cfg else ["configuration unreadable"]
         res.check("gateway effective configuration cannot defeat the isolation", not problems, "; ".join(problems))
-        res.pinned.update(gateway_id=g)
+        ident = _inspect(runner, "{{.Id}}", g)
+        full_id = ident.stdout.strip() if _ok(ident) else ""
+        verified = bool(_FULL_ID.fullmatch(full_id) and full_id.startswith(g))
+        res.check("full gateway identity matches the selected container", verified)
+        res.pinned.update(gateway_id=full_id if verified else None)
     approval = _read_text(start_approval, owner_uid, lstat)
     digest = pin.split("@", 1)[1] if pin else None
     expected = (approval_value(approved["host"], approved["namespace"], digest, cmd_digest, gateway_cfg, holder_cfg)
@@ -468,7 +475,11 @@ def gate_stable(runner=run, **kw) -> Result:
     """Run the gate twice and refuse if any verified identity or digest differs between the runs (check/start drift): a later start
     tool must do this immediately before acting, on the ids this returns, never on names."""
     first, second = gate(runner, **kw), gate(runner, **kw)
-    stable = first.pinned == second.pinned and all(v for v in first.pinned.values())
+    # Never discard transient failures just because the repeated read succeeded.
+    for label, passed in first.results.items():
+        if not passed and second.results.get(label) is not False:
+            second.check("first pass failed: " + label, False)
+    stable = bool(first.pinned) and first.pinned == second.pinned and all(first.pinned.values())
     second.check("identities and digests are identical across two consecutive runs", stable)
     return second
 
