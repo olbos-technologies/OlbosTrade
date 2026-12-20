@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy/contabo"))
-from ibkr_vendor_dns_lab import DUMMY, check_container, decode_record, main, require_runner
+import ibkr_vendor_dns_lab as lab
+from ibkr_vendor_dns_lab import DUMMY, check_container, decode_record, main, observed_names, report, require_runner, vendor_window
 
 
 class VendorDnsLabTests(unittest.TestCase):
@@ -16,17 +17,26 @@ class VendorDnsLabTests(unittest.TestCase):
         env = dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
                    GITHUB_RUN_ATTEMPT="1", OPS4_DNS_CAPTURE_APPROVAL="D1-CONTROLS-ONLY")
-        require_runner(env, 0)
-        with self.assertRaises(RuntimeError):
-            require_runner({**env, "OPS4_DNS_CAPTURE_APPROVAL": "D1-OFFLINE-ONCE"}, 0)
-        with patch("ibkr_vendor_dns_lab.os.environ", {**env, "OPS4_DNS_CAPTURE_APPROVAL": "D1-OFFLINE-ONCE"}), \
-                patch("ibkr_vendor_dns_lab.os.geteuid", return_value=0), \
-                patch("ibkr_vendor_dns_lab.subprocess.run") as run, \
-                patch("ibkr_vendor_dns_lab.subprocess.Popen") as popen:
-            with self.assertRaises(RuntimeError):
-                main()
-            run.assert_not_called()
-            popen.assert_not_called()
+        self.assertEqual(require_runner(env, 0), "controls")
+        once = {**env, "OPS4_DNS_CAPTURE_APPROVAL": "D1-OFFLINE-ONCE"}
+        self.assertEqual(require_runner(once, 0), "vendor")
+        for bad in ("", "D1-OFFLINE", "d1-offline-once", "D1-OFFLINE-ONCE ", "yes"):
+            with self.subTest(approval=bad), self.assertRaises(RuntimeError):
+                require_runner({**env, "OPS4_DNS_CAPTURE_APPROVAL": bad}, 0)
+        # The vendor approval does not relax any runner condition, and nothing
+        # touches Docker when the gate refuses.
+        for key in once:
+            with self.subTest(vendor_key=key), self.assertRaises(RuntimeError):
+                require_runner({**once, key: "wrong"}, 0)
+            wrong = {k: v for k, v in once.items() if k != key}
+            with patch("ibkr_vendor_dns_lab.os.environ", wrong), \
+                    patch("ibkr_vendor_dns_lab.os.geteuid", return_value=0), \
+                    patch("ibkr_vendor_dns_lab.subprocess.run") as run, \
+                    patch("ibkr_vendor_dns_lab.subprocess.Popen") as popen:
+                with self.assertRaises(RuntimeError):
+                    main()
+                run.assert_not_called()
+                popen.assert_not_called()
         for key in env:
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 require_runner({**env, key: "wrong"}, 0)
@@ -87,19 +97,94 @@ class VendorDnsLabTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode_record(line)
 
-    def test_controls_have_no_vendor_launch_and_sink_drops_privilege(self):
+    def test_controls_workflow_cannot_start_vendor_and_sink_drops_privilege(self):
         script = (ROOT / "deploy/contabo/ibkr_vendor_dns_lab.py").read_text()
         workflow = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
-        self.assertNotIn("D1-OFFLINE-ONCE", script)
         self.assertNotIn("D1-OFFLINE-ONCE", workflow)
-        self.assertNotIn("/home/ibgateway/scripts/run.sh", script)
         self.assertEqual(script.count("subprocess.Popen("), 1)  # local DNS sink only
+        self.assertEqual(script.count('"exec", "--detach"'), 1)  # the one vendor start
+        # The vendor command is launched only from vendor_window, which main
+        # calls only on the "vendor" branch.
+        main_src = script[script.index("def main"):]
+        self.assertNotIn("VENDOR_CMD", main_src)
+        self.assertEqual(main_src.count("vendor_window("), 1)
+        self.assertIn('if mode == "controls":', main_src)
         self.assertIn('"--reuid=65534"', script)
         self.assertIn('"--bounding-set=-all"', script)
         self.assertIn("default: D1-CONTROLS-ONLY", workflow)
         self.assertIn("environment: ops4-offline-controls", workflow)
         self.assertNotIn("ops4-offline-capture", workflow)
         self.assertIn("inputs.approval == 'D1-CONTROLS-ONLY'", workflow)
+
+    def test_vendor_window_runs_once_attests_each_poll_and_summarises(self):
+        import tempfile
+        capture = Path(tempfile.mkdtemp()) / "c.log"
+        def rec(proto, name):
+            wire = struct.pack("!HHHHHH", 1, 256, 1, 0, 0, 0)
+            wire += b"".join(bytes([len(x)]) + x.encode() for x in name.split(".")) + b"\0\x00\x01\x00\x01"
+            return proto + " " + wire.hex()
+        capture.write_text("\n".join([rec("UDP", lab.CONTROL), rec("UDP", "Cdc1.ibllc.com"),
+                                      rec("TCP", "api.ibkr.com"), "junk"]) + "\n")
+        calls, attests = [], []
+        def docker(*a, **k):
+            calls.append(a)
+            class R: stdout = "PID USER COMMAND\n1 root sleep\n"
+            return R()
+        now = [0.0]
+        def clock(): return now[0]
+        def sleep(n): now[0] += n
+        class Sink:
+            def poll(self): return None
+        result = vendor_window(docker, "c" * 64, capture, lambda: attests.append(1), Sink(), sleep, clock)
+        self.assertEqual(calls[0], ("exec", "--detach", "c" * 64, lab.VENDOR_CMD))
+        self.assertEqual(sum(1 for c in calls if c[0] == "exec"), 1)
+        self.assertEqual(len(attests), lab.WINDOW_SECONDS // lab.POLL_SECONDS)
+        self.assertEqual(result["names"], ["api.ibkr.com", "cdc1.ibllc.com"])
+        self.assertEqual((result["queries"], result["malformed"]), (4, 1))
+        self.assertEqual(result["protocols"], ["TCP", "UDP"])
+        self.assertEqual(observed_names("")[0], [])
+
+    def test_vendor_window_aborts_on_drift_dead_sink_or_oversize_log(self):
+        import tempfile
+        capture = Path(tempfile.mkdtemp()) / "c.log"
+        capture.touch()
+        docker = lambda *a, **k: None
+        class Dead:
+            def poll(self): return 1
+        class Live:
+            def poll(self): return None
+        def drift(): raise RuntimeError("unexpected interface")
+        def ticker():
+            counter = iter(range(0, 10_000))
+            return lambda: next(counter) * 100.0  # window ends after 2 polls
+        with self.assertRaises(RuntimeError):
+            vendor_window(docker, "c", capture, drift, Live(), lambda n: None, ticker())
+        with self.assertRaises(RuntimeError):
+            vendor_window(docker, "c", capture, lambda: None, Dead(), lambda n: None, ticker())
+        capture.write_bytes(b"x" * (lab.MAX_CAPTURE_BYTES + 1))
+        ticks = iter(range(0, 1000, 1))
+        with self.assertRaises(RuntimeError):
+            vendor_window(docker, "c", capture, lambda: None, Live(), lambda n: None, lambda: next(ticks))
+
+    def test_report_writes_then_fails_closed_when_nothing_observed(self):
+        import json, os, tempfile
+        out = Path(tempfile.mkdtemp()) / "o.json"
+        with patch.dict(os.environ, {"OPS4_CAPTURE_OUTPUT": str(out)}):
+            with self.assertRaises(RuntimeError):
+                report({"names": []})
+            self.assertEqual(json.loads(out.read_text())["names"], [])
+            report({"names": ["a.example"]})
+
+    def test_vendor_workflow_is_separately_gated(self):
+        wf = (ROOT / ".github/workflows/ibkr-offline-dns-capture.yml").read_text()
+        for needle in ("workflow_dispatch:", "environment: ops4-offline-capture",
+                       "github.ref == 'refs/heads/main'", "github.run_attempt == 1",
+                       "inputs.approval == 'D1-OFFLINE-ONCE'", "persist-credentials: false",
+                       "contents: read", "sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf"):
+            self.assertIn(needle, wf)
+        for banned in ("pull_request", "push:", "schedule:", "secrets.", "ops4-offline-controls"):
+            self.assertNotIn(banned, wf)
+        self.assertEqual(wf.count("python3 deploy/contabo/ibkr_vendor_dns_lab.py"), 1)
 
     def test_no_automatic_vendor_run_or_production_unlock(self):
         workflow = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
