@@ -247,6 +247,70 @@ def _contract_fields(c) -> dict:
     }
 
 
+async def _wire_orders(wrapper, request):
+    """Capture pre-cache callback values inside the coordinator lock.
+
+    Wrapper.openOrder partially updates existing Trade objects. The returned
+    list is only a count check. Never borrow order fields or status from it.
+    """
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    orders, statuses = {}, {}
+    invalid = ended = False
+    methods = ("openOrder", "orderStatus", "openOrderEnd")
+    original = {name: getattr(wrapper, name) for name in methods}
+    local = {name: vars(wrapper)[name] for name in methods if name in vars(wrapper)}
+
+    def observe(name):
+        def receive(*args, **kwargs):
+            nonlocal invalid, ended
+            try:
+                if ended or kwargs:
+                    invalid = True
+                elif name == "openOrderEnd":
+                    ended = True
+                elif name == "openOrder":
+                    oid, contract, order, state = args
+                    key = (order.clientId, oid, order.permId)
+                    if key in orders or order.orderId != oid:
+                        invalid = True
+                    orders[key] = deepcopy((contract, order, state.status))
+                else:
+                    oid, status, _, remaining, _, perm, parent, _, client, held, *_ = args
+                    key = (client, oid, perm)
+                    current = (status, remaining, held, parent)
+                    if key not in orders or statuses.setdefault(key, current) != current:
+                        invalid = True
+            except Exception:
+                invalid = True
+            return original[name](*args, **kwargs)
+        return receive
+
+    try:
+        for name in methods:
+            setattr(wrapper, name, observe(name))
+        reply = await request()
+    finally:
+        for name in methods:
+            if name in local:
+                setattr(wrapper, name, local[name])
+            else:
+                vars(wrapper).pop(name, None)
+    if not isinstance(reply, list):
+        raise TypeError("missing order response")
+    if invalid or not ended or len(reply) != len(orders) or orders.keys() != statuses.keys():
+        raise ValueError("incomplete order callback sequence")
+    rows = []
+    for key, (contract, order, initial) in orders.items():
+        status, remaining, held, parent = statuses[key]
+        if initial != status or order.parentId != parent:
+            raise ValueError("inconsistent order callback sequence")
+        rows.append(SimpleNamespace(contract=contract, order=order, orderStatus=SimpleNamespace(
+            status=status, remaining=remaining, whyHeld=held)))
+    return rows
+
+
 class IBKRClient(BrokerInterface):
     """
     IBKR broker implementation using ib_insync.
@@ -1595,7 +1659,7 @@ class IBKRClient(BrokerInterface):
         except Exception as exc:
             out["positions_source"] = f"failed:{type(exc).__name__}"
         try:
-            raw_trades = await self._ib_read("openOrders", self.ib.reqAllOpenOrdersAsync, authoritative=True)
+            raw_trades = await self._ib_read("openOrders", lambda: _wire_orders(self.ib.wrapper, self.ib.reqAllOpenOrdersAsync), authoritative=True)
             if not isinstance(raw_trades, list):
                 raise TypeError("no_response")
             for t in raw_trades:
