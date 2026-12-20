@@ -257,6 +257,13 @@ def check_startup() -> None:
     * Writes enabled while the manual-start marker is visible is a startup failure. The marker never substitutes for the
       owner's activation: it can only veto.
     """
+    if not _wire_guard_installed:
+        try:
+            import ib_insync  # noqa: F401
+        except ImportError:
+            pass                                          # no IB object can exist without the library
+        else:
+            raise WriteGuardStartupError("the IB wire guard is not installed although ib_insync is importable; refusing to start")
     marker_dir = os.environ.get(ENV_MARKER_DIR, "").strip()
     marker_present = False
     if marker_dir:

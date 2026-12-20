@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, func, and_, case
 from starlette.requests import HTTPConnection
 
+from app.broker.write_guard import KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE, writes_enabled
 from app.api.deps import require_api_key, require_api_key_configured
 from app.api.scope_deps import scope_or_401
 from app.services.trade_scope import owned_by
@@ -322,6 +323,21 @@ async def get_kill_switch_status():
     return kill_switch_service.status
 
 
+def _already_engaged_body() -> dict:
+    """The early return for a switch that is already engaged. With broker writes off it carries the same explicit warning as the
+    first engage, because it too flattened and cancelled nothing."""
+    body = {"status": "already_engaged", "detail": kill_switch_service.status}
+    if not writes_enabled():
+        body.update({
+            "cancel_and_flatten": KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE,
+            "broker_writes_enabled": False,
+            "message": ("The kill switch is already engaged: new entries are halted. Broker cancellation and position flattening "
+                        "are UNAVAILABLE on this deployment because broker writes are disabled; no order was cancelled and no "
+                        "position was flattened."),
+        })
+    return body
+
+
 def _entry_halt_only(result: dict) -> dict:
     """R1: broker writes are disabled, so the entry halt is set and persisted but cancel and flatten are unavailable. Say
     so explicitly; never the 'All orders cancelled and positions flattened' success message."""
@@ -345,10 +361,7 @@ async def trigger_kill_switch(
     Requires X-Api-Key header matching SECRET_KEY.
     """
     if kill_switch_service.is_engaged:
-        return {
-            "status": "already_engaged",
-            "detail": kill_switch_service.status,
-        }
+        return _already_engaged_body()
 
     result = await kill_switch_service.engage(reason=reason)
 
@@ -385,7 +398,7 @@ async def engage_kill_switch_ui(reason: str = "manual_ui"):
     Same effect: cancel all orders, flatten positions, pause the scheduler.
     """
     if kill_switch_service.is_engaged:
-        return {"status": "already_engaged", "detail": kill_switch_service.status}
+        return _already_engaged_body()
 
     result = await kill_switch_service.engage(reason=reason)
     if not result.get("broker_writes_enabled", True) and not result.get("errors"):

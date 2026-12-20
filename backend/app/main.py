@@ -2895,7 +2895,9 @@ async def _poll_fills_for_scope(scoped) -> None:
         # has since closed rows.
         # R1: this canceller writes to the broker and consults neither the execution mode, the kill switch nor
         # EXECUTION_ENABLED. With broker writes off the closed symbols are simply left alone (reconciliation above has
-        # already recorded them); they are retried on a later pass once writes are enabled.
+        # already recorded them). `closed_symbols` is rebuilt every pass from transitions seen in that pass, so this path
+        # does NOT retry them later: any order left resting for such a symbol is only found by the state-triggered orphan
+        # sweep (_sweep_orphaned_orders, also gated), so activation must verify the book with a reconciliation first.
         from app.broker.write_guard import skip_if_writes_off as _skip_if_writes_off
         if closed_symbols and _skip_if_writes_off("reconcile_closed_symbol_canceller"):
             closed_symbols = set()

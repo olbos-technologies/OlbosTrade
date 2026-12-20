@@ -357,6 +357,19 @@ class KillSwitch:
         rec["unresolved_orders"] = len(results["unresolved_orders"])
         rec["flat"] = not residual and not results["unresolved_orders"]
 
+        if not writes_enabled():
+            # R1: nothing was cancelled, so an empty `unresolved_orders` says NOTHING about the order book. Positions alone
+            # never establish flat: read the book (read-only) and validate it. Unknown stays unknown.
+            rec["orders_verified"], rec["resting_orders"] = await self._read_resting_orders()
+            if rec["orders_verified"] is not True:
+                rec["flat"] = None
+                rec["reason"] = "resting_orders_unverified"
+                logger.critical("Kill switch: broker writes are disabled and the order book could NOT be verified — flat is UNKNOWN, "
+                                "resting orders may still be live")
+                return
+            if rec["resting_orders"]:
+                rec["flat"] = False
+
         if rec["flat"]:
             logger.info("Kill switch: reconciled — account is flat")
         else:
@@ -365,6 +378,24 @@ class KillSwitch:
                 "%d unresolved order(s) remain: %s",
                 len(residual), len(results["unresolved_orders"]), residual,
             )
+
+    async def _read_resting_orders(self) -> tuple[Optional[bool], Optional[int]]:
+        """Read-only. Returns (verified, count): verified is True only for a freshly read, well-formed book; anything else
+        (no such read on this broker, a failed read, a cached or malformed answer) is (False, None). Never mutates."""
+        reader = getattr(self._broker, "get_open_orders", None)
+        if reader is None:
+            return False, None
+        try:
+            book = await reader(refresh=True)
+        except Exception as exc:
+            logger.error("Kill switch: could not read the order book: %s", type(exc).__name__)
+            return False, None
+        if not isinstance(book, dict) or book.get("source") != "refreshed" or not isinstance(book.get("orders"), list):
+            return False, None
+        if not all(isinstance(o, dict) for o in book["orders"]):
+            return False, None
+        terminal = {"Cancelled", "ApiCancelled", "Filled", "Inactive"}
+        return True, sum(1 for o in book["orders"] if o.get("status") not in terminal)
 
     async def _flatten_position(
         self, order: SpreadOrder, symbol: str, results: dict

@@ -239,6 +239,120 @@ def test_the_trade_desk_kill_switch_route_reports_it_too(monkeypatch):
     assert broker.writes == []
 
 
+# ── kill switch: unattempted cancellation must never read as "flat" ─────────
+
+class BookBroker(RecordingBroker):
+    def __init__(self, positions=(), book=None, book_error=None):
+        super().__init__()
+        self._positions, self._book, self._book_error = list(positions), book, book_error
+
+    async def get_positions(self):
+        return list(self._positions)
+
+    async def get_open_orders(self, refresh=False):
+        self.reads.append("get_open_orders")
+        if self._book_error:
+            raise self._book_error
+        return self._book
+
+
+def _reconciliation(monkeypatch, broker, enabled=False, twice=False):
+    if not enabled:
+        _off(monkeypatch)
+    ks = KillSwitch()
+    ks.configure(broker, MagicMock())
+    result, _ = _engage(ks)
+    if twice:
+        result, _ = _engage(ks)
+    return result["reconciliation"], result
+
+
+RESTING = {"order_id": 9, "symbol": "ORPH", "status": "Submitted"}
+
+
+@pytest.mark.parametrize("twice", [False, True], ids=["first engage", "re-engage"])
+def test_no_positions_but_a_resting_order_is_not_flat(monkeypatch, twice):
+    b = BookBroker(book={"source": "refreshed", "orders": [RESTING]})
+    rec, result = _reconciliation(monkeypatch, b, twice=twice)
+    assert rec["flat"] is False and rec["resting_orders"] == 1 and rec["orders_verified"] is True
+    assert result["cancel_and_flatten"] == UNAVAILABLE and b.writes == []
+
+
+@pytest.mark.parametrize("book,error", [
+    (None, RuntimeError("read failed")),
+    ({"source": "cache", "orders": []}, None),                        # a cache answer proves nothing
+    ({"source": "cache_after_refresh_failed", "orders": []}, None),
+    ({"source": "refreshed", "orders": "x"}, None),
+    ({"source": "refreshed", "orders": [1]}, None),
+    ("nonsense", None), ({}, None),
+], ids=["read failed", "cache", "refresh failed", "orders not a list", "malformed row", "not a dict", "empty dict"])
+@pytest.mark.parametrize("twice", [False, True], ids=["first engage", "re-engage"])
+def test_an_unverifiable_book_leaves_flat_unknown_never_true(monkeypatch, book, error, twice):
+    b = BookBroker(book=book, book_error=error)
+    rec, _ = _reconciliation(monkeypatch, b, twice=twice)
+    assert rec["flat"] is None and rec["orders_verified"] is False and rec["reason"] == "resting_orders_unverified"
+    assert b.writes == []
+
+
+def test_a_broker_with_no_order_book_read_is_unknown_not_flat(monkeypatch):
+    class NoBook:
+        writes: list = []
+
+        async def get_positions(self):
+            return []
+    b = NoBook()
+    rec, _ = _reconciliation(monkeypatch, b)
+    assert rec["flat"] is None and rec["orders_verified"] is False
+
+
+def test_a_confirmed_empty_book_and_no_positions_is_flat(monkeypatch):
+    b = BookBroker(book={"source": "refreshed", "orders": []})
+    rec, _ = _reconciliation(monkeypatch, b)
+    assert rec["flat"] is True and rec["orders_verified"] is True and rec["resting_orders"] == 0
+    b2 = BookBroker(book={"source": "refreshed", "orders": [{"status": "Cancelled"}, {"status": "Filled"}]})
+    assert _reconciliation(monkeypatch, b2)[0]["flat"] is True        # terminal orders are not resting
+
+
+def test_positions_still_make_it_not_flat_even_with_a_clean_book(monkeypatch):
+    b = BookBroker(positions=[MagicMock(symbol="X", quantity=5)], book={"source": "refreshed", "orders": []})
+    rec, _ = _reconciliation(monkeypatch, b)
+    assert rec["flat"] is False and rec["residual_positions"][0]["symbol"] == "X"
+
+
+def test_with_writes_on_the_reconciliation_does_not_read_the_order_book(monkeypatch):
+    b = BookBroker(book={"source": "refreshed", "orders": [RESTING]})
+    rec, _ = _reconciliation(monkeypatch, b, enabled=True)
+    assert "get_open_orders" not in b.reads and "orders_verified" not in rec
+
+
+def test_the_already_engaged_shortcut_routes_keep_the_explicit_warning(monkeypatch):
+    from app.api.routes import risk
+    _off(monkeypatch)
+    ks = KillSwitch()
+    ks.configure(RecordingBroker(), MagicMock())
+    _engage(ks)
+    with patch.object(risk, "kill_switch_service", ks):
+        for route in (risk.engage_kill_switch_ui, risk.trigger_kill_switch):
+            body = asyncio.run(route())
+            assert body["status"] == "already_engaged"
+            assert body["cancel_and_flatten"] == UNAVAILABLE and body["broker_writes_enabled"] is False
+            assert "UNAVAILABLE" in body["message"] and "no order was cancelled" in body["message"]
+    monkeypatch.setenv(wg.ENV_FLAG, "true")
+    with patch.object(risk, "kill_switch_service", ks):
+        assert "cancel_and_flatten" not in asyncio.run(risk.engage_kill_switch_ui())      # enabled path unchanged
+
+
+def test_the_trade_desk_reengage_reports_already_engaged_with_the_warning(monkeypatch):
+    import app.api.routes.trade_desk as td
+    _off(monkeypatch)
+    ks = KillSwitch()
+    ks.configure(BookBroker(book={"source": "refreshed", "orders": [RESTING]}), MagicMock())
+    _engage(ks)
+    with patch.object(td, "kill_switch_service", ks), patch("app.services.kill_switch.AsyncSessionLocal"):
+        body = asyncio.run(td.set_kill_switch(td.KillSwitchRequest(engaged=True)))
+    assert body["already_engaged"] is True and body["cancel_and_flatten"] == UNAVAILABLE and body["broker_writes_enabled"] is False
+
+
 # ── T4: every human route that can write ────────────────────────────────────
 
 WRITE_ROUTES = [
