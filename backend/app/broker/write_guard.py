@@ -116,22 +116,44 @@ def ib_global_cancel(ib: Any) -> Any:
     return ib.reqGlobalCancel()
 
 
-# Outgoing TWS/Gateway API message ids that create, modify or cancel orders or change account configuration:
+# Outgoing TWS/Gateway API message ids (ib_insync 0.9.86 ``Client``; pinned by tests/test_broker_write_guard.py).
+#
+# MUTATING — create, modify or cancel orders, or change account configuration:
 #   3 placeOrder (also modification), 4 cancelOrder, 15 reqAutoOpenOrders (binds TWS-entered orders to this client),
 #   19 replaceFA, 21 exerciseOptions, 58 reqGlobalCancel.
-# An unparsable non-empty message is treated as a write: unknown means refuse.
 _IB_MUTATING_MSG_IDS = frozenset({3, 4, 15, 19, 21, 58})
+
+# READ ALLOWLIST. While writes are OFF only these message ids may reach the Gateway; every other id — mutating, unreviewed,
+# unknown, or unparsable — is refused. (With writes ON nothing here applies and Hetzner's behaviour is exactly as before.)
+#   handshake:             71 startApi
+#   market data & reference: 1/2 reqMktData/cancel, 9 reqContractDetails, 10/11 depth, 20/25 historical data/cancel,
+#                          22/23/24 scanner, 49 reqCurrentTime, 50/51 real-time bars, 52/53 fundamental data,
+#                          54-57 implied volatility/option price calculations, 59 reqMarketDataType, 78-91 reference data,
+#                          96 historical ticks, 97/98 tick-by-tick
+#   account, positions, orders (READS only): 5 reqOpenOrders, 6 reqAccountUpdates, 7 reqExecutions, 8 reqIds,
+#                          16 reqAllOpenOrders, 17 reqManagedAccts, 61-64 positions/account summary, 74-77 multi-account,
+#                          92-95 PnL, 99 reqCompletedOrders
+# Deliberately NOT allowlisted although not order-mutating: 12/13 news bulletins, 14 setServerLogLevel, 18 requestFA,
+# 65/66/72/73 verify/auth, 67-70 display groups, 100-103 WSH, 104 reqUserInfo — configuration, UI state, authentication or
+# unused by this application; adding one is a reviewed change.
+_IB_READ_MSG_IDS = frozenset(
+    {71, 1, 2, 9, 10, 11, 20, 22, 23, 24, 25, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 96, 97, 98}
+    | set(range(78, 92))
+    | {5, 6, 7, 8, 16, 17, 61, 62, 63, 64, 74, 75, 76, 77, 92, 93, 94, 95, 99}
+)
+assert _IB_READ_MSG_IDS.isdisjoint(_IB_MUTATING_MSG_IDS)
 _wire_guard_installed = False
 
 
-def _ib_message_is_write(msg: str) -> bool:
+def _ib_message_is_allowlisted_read(msg: str) -> bool:
     if not msg:
-        return False                                    # a queue flush, nothing new is sent
+        return True                                     # a queue flush: nothing new is sent
     head = msg.split("\0", 1)[0]
-    try:
-        return int(head) in _IB_MUTATING_MSG_IDS
-    except ValueError:
-        return True
+    # Canonical ASCII digits only. int() would also accept " 71", "+71", "071" and non-ASCII digits, which the Gateway would
+    # not understand as the same message; none of them is ever sent legitimately, so none is trusted.
+    if not (head.isascii() and head.isdigit()) or str(int(head)) != head:
+        return False
+    return int(head) in _IB_READ_MSG_IDS
 
 
 def install_wire_guard() -> bool:
@@ -148,8 +170,9 @@ def install_wire_guard() -> bool:
     original = Client.sendMsg
 
     def guarded_sendMsg(self, msg):                       # noqa: N802 - ib_insync's name
-        if _ib_message_is_write(msg):
-            require_writes(f"IB wire message {msg.split(chr(0), 1)[0]}")
+        # Writes ON: everything passes (require_writes returns). Writes OFF: only the reviewed read allowlist passes.
+        if not _ib_message_is_allowlisted_read(msg):
+            require_writes(f"IB wire message {msg.split(chr(0), 1)[0][:12]!r}")
         return original(self, msg)
 
     guarded_sendMsg._olbos_wire_guard = True
