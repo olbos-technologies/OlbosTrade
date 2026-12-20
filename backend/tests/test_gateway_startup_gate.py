@@ -575,3 +575,24 @@ def test_isolated_runtime_the_script_refuses_to_run_as_a_non_root_user(tmp_path)
         pytest.skip("this check needs a non-root user")
     res = subprocess.run([sys.executable, str(SCRIPT), "audit"], capture_output=True, text=True, timeout=60)
     assert res.returncode == 2 and "run as root" in res.stderr
+
+
+@pytest.mark.parametrize("field,label", [
+    ("HostConfig.CapAdd", "gateway has no added capabilities"),
+    ("HostConfig.PortBindings", "gateway publishes no ports"),
+    ("Config.Entrypoint", "entrypoint and command readable"),
+    ("Config.Cmd", "entrypoint and command readable"),
+])
+@pytest.mark.parametrize("bad", [None, "{malformed", ""])
+def test_missing_inspection_is_distinct_from_valid_json_null(tmp_path, field, label, bad):
+    w = World(tmp_path)
+    key = (CID_GW, "{{json ." + field + "}}")
+    if bad is None:
+        del w.inspect[key]
+    else:
+        w.inspect[key] = bad
+    result = run_gate(w, files(tmp_path, w))
+    assert result.failed and result.results[label] is False
+    if field.startswith("Config."):
+        assert not result.results["root-owned start approval binds the policies, image digest and command"]
+    assert sum(call[-2:] == list(reversed(key)) for call in w.calls) == 1
