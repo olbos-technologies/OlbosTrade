@@ -255,6 +255,35 @@ async def get_reconciliation_history(limit: int = 20):
     }
 
 
+@router.get("/reconciliation/authoritative", dependencies=[Depends(require_api_key), Depends(rate_limit)])
+async def authoritative_reconciliation(expected_account: str):
+    """Strictly read-only, whole-account snapshot judged by ``services.authoritative_reconciliation``.
+
+    Needs NO broker write permission and sends only allowlisted read messages, so it is the check to run on a deployment
+    whose broker writes are disabled. `authoritative: false` (with reasons) means the answer is UNKNOWN, never flat. The
+    caller names the paper account it expects; a session on any other account is non-authoritative. The response carries
+    symbols and quantities for the operator, so it sits behind the API key.
+    """
+    from app.broker.broker_factory import get_broker
+    from app.services.authoritative_reconciliation import is_paper_account, take_and_assess
+
+    if not is_paper_account(expected_account):
+        raise HTTPException(status_code=422, detail={"error_code": "expected_account_must_be_a_paper_account"})
+    verdict, snap = await take_and_assess(get_broker(), expected_account)
+    body = verdict.as_dict()
+    if verdict.authoritative and snap is not None:
+        body["positions_detail"] = [
+            {"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"])}
+            for p in snap["positions"] if float(p["quantity"]) != 0.0
+        ]
+        body["orders_detail"] = [
+            {"symbol": o["symbol"], "sec_type": o["sec_type"], "action": o["action"], "order_type": o["order_type"],
+             "remaining": float(o["remaining"]), "status": o["status"]}
+            for o in snap["orders"] if o["status"] in ("PreSubmitted", "Submitted", "PendingSubmit", "PendingCancel", "ApiPending", "Inactive")
+        ]
+    return body
+
+
 @router.post("/reconciliation/run", dependencies=[Depends(require_api_key), Depends(rate_limit)])
 async def run_reconciliation(conn: HTTPConnection):
     """
