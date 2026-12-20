@@ -31,6 +31,17 @@ Read with `deploy/contabo/CUTOVER_PLAN_2026-12-19.md`, `deploy/contabo/MIGRATION
    exits non-zero on any doubt. Never paste a block into an interactive shell, and never treat an empty filtered
    listing as success without the script confirming the command that produced it succeeded.
 
+**Protective-stop attestation limits (record before relying on it).** `protection.status = attested_protected` from
+`POST /api/risk/reconciliation/authoritative` is a point-in-time statement resting on a person's inspection of the two properties the
+broker read cannot show (transmitted, no activation window). It is **not** a cutover go, and neither is CI. It does not hold through a
+restart, a DAY order's expiry, or a market closure; a fingerprint match cannot detect later changes to those two properties, so inspect
+afresh at each handover step; `attested_by` is typed text, not authentication. **OCA partial fills:** IBKR documents that an OCA group can
+cancel its other orders even when one member is only partially filled, so a full-size type-1 group does not guarantee a surviving stop. The
+tool does not refuse unrelated opening-side or orphan orders (see `cutover_observations`); the final gate must independently refuse
+outstanding exposure-increasing or orphan orders and any ambiguous multi-order OCA group unless continuous protection through the
+handover is shown, and **no cancellation or modification is authorised to achieve that**. Cross-session order visibility and perm-id
+continuity are unproven and block, as do the owner's separate approvals.
+
 **Stop conditions** (any one: stop, do not continue, tell Claude): a position without a resting stop; a difference
 between any two snapshots; a working entry order, an in-flight entry or a claim in `submitted`/`unknown`; any non-zero
 exit status; an unexpected API caller, container, published port or automation; a restore or manifest check that
