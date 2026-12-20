@@ -18,6 +18,11 @@ remaining quantity). Inactive, PendingCancel, pending-submit and unknown orders 
 reroute a stop — a good-after time, any good-till date, a non-GTC/DAY time in force, a hidden or algorithmic order — is
 UNCERTAIN protection and is not counted, as is a scheduled activation or stop time, a stop that mutates when triggered, a price offset and an allocation group. An OCA group that spans more than one contract is not credited to any of them.
 
+PROTECTION IS NEVER "VERIFIED". Cover that is observed (an active, plain, unrestricted stop of sufficient quantity) is reported as
+`cover_observed_unverified`, not as protection: the library cannot show whether a stop has a scheduled activation window or is
+transmitted (`UNOBSERVABLE_ORDER_FIELDS`), so `full_protection_verified` is always False and `protection_limits` says why.
+`unprotected_positions` lists positions whose OBSERVED cover is insufficient.
+
 LIMITS. The two requests are sequential, not atomic. Two snapshots with equal fingerprints prove an unchanged account as
 observed, not that nothing happened between them. A True ``flat`` means "this snapshot, at this time".
 
@@ -46,6 +51,19 @@ _MAX_QTY = 1e12
 _MAX_PRICE = 1e9
 
 
+#: Order fields this application CANNOT observe on real traffic. ib_insync 0.9.86's decoder does not read `activeStartTime`,
+#: `activeStopTime` or `transmit` from an incoming openOrder message (they exist only in its sending path), so on wire data they
+#: always hold dataclass defaults. A stop can therefore never be shown to be free of a scheduled activation window or an
+#: untransmitted state, and no verdict may call any stop verified protection. tests/test_authoritative_reconciliation.py pins the
+#: decoder source so that an ib_insync upgrade which starts decoding them forces a review of this list.
+UNOBSERVABLE_ORDER_FIELDS = ("active_start_time", "active_stop_time", "transmit")
+PROTECTION_LIMITS = (
+    "scheduled_activation_window_not_observable",
+    "transmission_state_not_observable",
+    "point_in_time_only",
+)
+
+
 @dataclass
 class Verdict:
     authoritative: bool
@@ -53,7 +71,8 @@ class Verdict:
     reasons: list[str] = field(default_factory=list)          # why it is NOT authoritative (stable codes)
     positions: int = 0
     resting_orders: int = 0
-    unprotected_positions: list[dict] = field(default_factory=list)
+    unprotected_positions: list[dict] = field(default_factory=list)       # observed cover is insufficient
+    cover_observed_unverified: list[dict] = field(default_factory=list)   # observed cover is sufficient, but NOT verified (see limits)
     orphan_orders: list[dict] = field(default_factory=list)   # resting orders on a contract with no position
     ignored_protective_orders: int = 0                        # stop-type orders that exist but are NOT counted as protection
     fingerprint: Optional[str] = None
@@ -63,7 +82,9 @@ class Verdict:
         return {
             "authoritative": self.authoritative, "flat": self.flat, "reasons": list(self.reasons),
             "positions": self.positions, "resting_orders": self.resting_orders,
-            "unprotected_positions": list(self.unprotected_positions), "orphan_orders": list(self.orphan_orders),
+            "unprotected_positions": list(self.unprotected_positions), "cover_observed_unverified": list(self.cover_observed_unverified),
+            "full_protection_verified": False, "protection_limits": list(PROTECTION_LIMITS),
+            "unobservable_order_fields": list(UNOBSERVABLE_ORDER_FIELDS), "orphan_orders": list(self.orphan_orders),
             "ignored_protective_orders": self.ignored_protective_orders,
             "fingerprint": self.fingerprint, "account_suffix": self.account_suffix,
             "scope": "whole_account_supported_security_types_fresh_sequential_read_this_snapshot_only",
@@ -254,7 +275,8 @@ def _unrestricted(order: dict) -> bool:
 def _counts_as_protection(order: dict, resting_order_ids: set) -> bool:
     if order["status"] not in ACTIVE_STATUSES or order["order_type"] not in STOP_ORDER_TYPES:
         return False
-    if order["transmit"] is not True or order["conditions_count"] != 0 or not _stop_valid(order) or not _unrestricted(order):
+    # `transmit` is deliberately not a criterion: ib_insync never decodes it from the wire, so it is always the default True.
+    if order["conditions_count"] != 0 or not _stop_valid(order) or not _unrestricted(order):
         return False
     parent = order.get("parent_id")
     return not (parent is not None and parent in resting_order_ids)     # a child waits for its parent to fill
@@ -325,19 +347,19 @@ def assess(snap: Any, expected_account: str) -> Verdict:
         positions = [r for r in snap["positions"] if float(r["quantity"]) != 0.0]
         resting = [r for r in snap["orders"] if _is_resting(r)]
         resting_order_ids = {r["order_id"] for r in resting if r.get("order_id") is not None}
-        unprotected, ignored_total = [], 0
+        unprotected, observed, ignored_total = [], [], 0
         for p in positions:
             covered, ignored = _cover(p, resting, resting_order_ids)
             ignored_total += ignored
-            if covered + 1e-9 < abs(float(p["quantity"])):
-                unprotected.append({"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"]),
-                                    "covered_quantity": covered, "uncounted_stop_orders": ignored})
+            row = {"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"]),
+                   "covered_quantity": covered, "uncounted_stop_orders": ignored}
+            (unprotected if covered + 1e-9 < abs(float(p["quantity"])) else observed).append(row)
         held = {(p["account"], p["con_id"]) for p in positions}
         orphans = [{"symbol": o["symbol"], "sec_type": o["sec_type"], "action": o["action"], "order_type": o["order_type"],
                     "remaining": float(o["remaining"]), "status": o["status"]}
                    for o in resting if (o["account"], o["con_id"]) not in held]
         return Verdict(authoritative=True, flat=not positions and not resting, positions=len(positions), resting_orders=len(resting),
-                       unprotected_positions=unprotected, orphan_orders=orphans, ignored_protective_orders=ignored_total,
+                       unprotected_positions=unprotected, cover_observed_unverified=observed, orphan_orders=orphans, ignored_protective_orders=ignored_total,
                        fingerprint=fingerprint(snap, expected_account), account_suffix=suffix)
     except Exception as exc:                                    # noqa: BLE001 - defence in depth: doubt is never flat
         return Verdict(authoritative=False, flat=None, reasons=[f"internal_error:{type(exc).__name__}"], account_suffix=suffix)

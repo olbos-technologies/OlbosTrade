@@ -127,6 +127,44 @@ def test_a_stop_with_a_scheduled_window_a_mutation_a_trigger_method_or_an_alloca
     assert v.fingerprint != ar.assess(snap([pos()], [order()]), ACCT).fingerprint
 
 
+def test_the_transmit_flag_is_not_a_protection_criterion_because_the_wire_never_carries_it():
+    assert unprotected([pos()], [order(transmit=False)]) == [] and unprotected([pos()], [order(transmit=True)]) == []
+
+
+def test_the_decoder_pin_ib_insync_does_not_decode_the_three_unobservable_fields_from_an_incoming_order():
+    """If this fails, ib_insync started decoding one of them: review UNOBSERVABLE_ORDER_FIELDS and the adapter before changing it."""
+    import importlib.metadata as md
+    import inspect
+    import ib_insync.decoder as dec
+    assert md.version("ib_insync") == "0.9.86"
+    src = inspect.getsource(dec.Decoder.openOrder)
+    for name in ("activeStartTime", "activeStopTime", "transmit"):
+        assert f"o.{name}" not in src, name
+    for name in ("tif", "goodAfterTime", "goodTillDate", "hidden", "adjustedOrderType", "triggerMethod", "faGroup", "ocaGroup"):
+        assert f"o.{name}" in src, name                      # the fields the protection rules DO rely on really are decoded
+    import ib_insync.client as cl
+    send = inspect.getsource(cl.Client.placeOrder)
+    assert "activeStartTime" in send and "activeStopTime" in send    # they exist only in the sending path
+
+
+def test_no_verdict_ever_claims_verified_protection_and_observed_cover_is_reported_separately():
+    v = ar.assess(snap([pos(qty=100), pos("BBB", 50, con_id=2)], [order(qty=100)]), ACCT)
+    assert [c["symbol"] for c in v.cover_observed_unverified] == ["AAA"] and [u["symbol"] for u in v.unprotected_positions] == ["BBB"]
+    d = v.as_dict()
+    assert d["full_protection_verified"] is False
+    assert set(d["unobservable_order_fields"]) == {"active_start_time", "active_stop_time", "transmit"} == set(ar.UNOBSERVABLE_ORDER_FIELDS)
+    assert {"scheduled_activation_window_not_observable", "transmission_state_not_observable", "point_in_time_only"} <= set(d["protection_limits"])
+    assert ar.assess(snap(), ACCT).as_dict()["full_protection_verified"] is False                 # even an empty, flat account
+    assert ar.assess(snap(connected=False), ACCT).as_dict()["full_protection_verified"] is False   # and a non-authoritative one
+
+
+def test_a_stop_carrying_a_scheduled_window_that_the_wire_cannot_show_is_only_ever_observed_cover():
+    """With ib_insync's decoder the window fields arrive as defaults: the stop looks plain. The verdict must not call that protection."""
+    v = _assess_real()                                                                           # real Order object, default fields
+    assert v.authoritative and v.unprotected_positions == [] and len(v.cover_observed_unverified) == 1
+    assert v.as_dict()["full_protection_verified"] is False
+
+
 def test_a_default_trigger_method_none_or_zero_still_covers():
     assert unprotected([pos()], [order(trigger_method=0)]) == [] and unprotected([pos()], [order(trigger_method=None)]) == []
 
@@ -216,7 +254,7 @@ def test_opposite_side_limit_and_partial_stops():
 
 @pytest.mark.parametrize("name,kw", [
     ("inactive", {"status": "Inactive"}), ("pending cancel", {"status": "PendingCancel"}), ("pending submit", {"status": "PendingSubmit"}),
-    ("api pending", {"status": "ApiPending"}), ("cancelled", {"status": "Cancelled"}), ("not transmitted", {"transmit": False}),
+    ("api pending", {"status": "ApiPending"}), ("cancelled", {"status": "Cancelled"}),
     ("conditional", {"conditions_count": 1}), ("no trigger price", {"stop_price": None}), ("zero trigger", {"stop_price": 0.0}),
 ], ids=lambda x: x if isinstance(x, str) else "")
 def test_unconfirmed_or_unexecutable_stops_never_count_and_are_reported(name, kw):
@@ -987,3 +1025,11 @@ def test_reused_ib_trade_cannot_hide_wire_restrictions_or_status(case):
         assert verdict.authoritative and verdict.unprotected_positions
         if case == "scheduled":
             assert snapshot["orders"][0]["active_start_time"] == "20300101 09:30:00"
+
+
+def test_the_route_carries_the_protection_limits_and_never_a_verified_claim(monkeypatch, operator_key):
+    broker = RouteBroker(snap([pos()], [order()]))
+    with patch("app.broker.broker_factory.get_broker", return_value=broker):
+        body = _app().post(URL, json={"expected_account": ACCT}, headers=operator_key).json()
+    assert body["full_protection_verified"] is False and body["cover_observed_unverified"][0]["symbol"] == "AAA"
+    assert "scheduled_activation_window_not_observable" in body["protection_limits"] and body["unprotected_positions"] == []
