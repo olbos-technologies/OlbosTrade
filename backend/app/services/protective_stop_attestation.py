@@ -32,6 +32,15 @@ resting order on the contract is considered, whatever its type or status. These 
 ambiguous layout is never attested, and a normal bracket is therefore refused until its exclusivity is positively established
 (simplify to one stop, or use an explicit type-1 OCA group); the operator may not rely on a label.
 
+OCA PARTIAL FILLS. IBKR documents that an OCA group may cancel its other orders even when one member is only partially filled, so a
+full-size type-1 group does not guarantee a surviving stop after a partial fill. This tool does not claim it does.
+
+SCOPE. It does NOT refuse on unrelated opening-side or orphan resting orders (for example an independent 500-share BUY next to a
+100-share protective stop) and it never authorises cancelling or modifying anything; it only reports their counts as
+``cutover_observations``. The final cutover gate must independently refuse outstanding exposure-increasing or orphan orders and
+ambiguous multi-order OCA groups unless continuous protection through the handover is demonstrated. ``attested_protected`` is
+not a cutover go, and neither is CI.
+
 WHAT AN ATTESTATION IS NOT. The fingerprint binds everything the broker read can SEE; it cannot detect a later change to the
 unobservable properties (an activation window added, an order held), so a fingerprint match proves nothing about them: a fresh
 operator inspection is required at each handover and each cutover step, and an old attestation must never be reused. ``attested_by``
@@ -84,7 +93,9 @@ def cover_orders(snap: dict, expected_account: str) -> list[dict]:
 
 EPS = 1e-9
 LIMITS = ("point_in_time_only", "fingerprint_cannot_detect_changes_to_unobservable_fields", "attested_by_is_not_authenticated",
-          "fresh_operator_inspection_required_at_each_handover", "day_orders_expire_at_session_end_if_present")
+          "fresh_operator_inspection_required_at_each_handover", "day_orders_expire_at_session_end_if_present",
+          "oca_partial_fill_can_cancel_remaining_members_including_the_stop",
+          "unrelated_opening_and_orphan_orders_are_reported_not_refused", "attested_protected_is_not_a_cutover_go")
 UNRESOLVED_BLOCKERS = ("cross_session_order_visibility_and_perm_id_continuity_unverified", "separate_owner_approval_required")
 
 
@@ -138,6 +149,21 @@ def exit_analysis(snap: dict) -> list[dict]:
     return sorted(result, key=lambda r: r["con_id"])
 
 
+def cutover_observations(snap: dict) -> dict:
+    """Counts the final cutover gate must examine and this tool deliberately does NOT refuse on: resting orders that are not a
+    closing-side order on a held contract (exposure-increasing or orphan orders) and multi-order OCA groups. Counts only: a zero is
+    not clearance, and nothing here authorises cancelling or changing any order."""
+    resting = [r for r in snap["orders"] if ar._is_resting(r)]
+    held = {(p["account"], p["con_id"]): ("SELL" if float(p["quantity"]) > 0 else "BUY") for p in snap["positions"] if float(p["quantity"]) != 0.0}
+    other = [o for o in resting if held.get((o["account"], o["con_id"])) != o["action"]]
+    groups: dict = {}
+    for o in resting:
+        if o.get("oca_group"):
+            groups[o["oca_group"]] = groups.get(o["oca_group"], 0) + 1
+    return {"resting_orders_not_closing_a_held_position": len(other),
+            "multi_order_oca_groups": sum(1 for n in groups.values() if n > 1), "not_a_cutover_go": True}
+
+
 def checklist(snap: Any, verdict: ar.Verdict, expected_account: str) -> dict:
     """What a person must look at. Empty (with a reason) unless the snapshot is authoritative."""
     if not verdict.authoritative:
@@ -151,7 +177,7 @@ def checklist(snap: Any, verdict: ar.Verdict, expected_account: str) -> dict:
     except Exception:                                           # noqa: BLE001
         return {"available": False, "reason": "internal_error", "orders": []}
     return {"available": True, "fingerprint": verdict.fingerprint, "orders": orders, "positions": exits,
-            "limits": list(LIMITS), "open_blockers": list(UNRESOLVED_BLOCKERS),
+            "limits": list(LIMITS), "open_blockers": list(UNRESOLVED_BLOCKERS), "cutover_observations": cutover_observations(snap),
             "confirm_each": ["transmitted", "no_active_time_window"],
             "attestation_shape": {"fingerprint": "<this fingerprint>", "attested_at": "YYYY-MM-DDTHH:MM:SSZ (UTC)",
                                   "attested_by": "<who looked, 1-64 characters>",
@@ -237,6 +263,7 @@ def verify(snap: Any, verdict: ar.Verdict, expected_account: str, attestation: A
             return {**base, "reasons": sorted(set(reasons))}
         return {**base, "status": "attested_protected", "reasons": [], "attested_by": parsed["by"],
                 "attested_at": attestation["attested_at"], "fingerprint": verdict.fingerprint,
-                "limits": ["person_attested_not_observed", *LIMITS], "open_blockers": list(UNRESOLVED_BLOCKERS)}
+                "limits": ["person_attested_not_observed", *LIMITS], "open_blockers": list(UNRESOLVED_BLOCKERS),
+                "cutover_observations": cutover_observations(snap)}
     except Exception as exc:                                    # noqa: BLE001 - doubt is never protection
         return {**base, "reasons": [f"internal_error:{type(exc).__name__}"]}

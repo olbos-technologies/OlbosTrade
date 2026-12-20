@@ -431,3 +431,42 @@ def test_the_documentation_names_what_a_fingerprint_match_cannot_show():
     for phrase in ("cannot detect a later change to the", "unobservable properties", "fresh\noperator inspection is required at each handover",
                    "not authenticated", "cross-session", "do not rely on this for production"):
         assert phrase in doc or phrase.replace("\n", " ") in doc.replace("\n", " "), phrase
+
+
+# ── review round 3 on #353: cutover limitations are recorded, not cleared ────────────────────────────────────────────────
+
+def test_partial_fill_and_scope_limits_are_in_every_checklist_and_positive_result():
+    s, v = covered()
+    for limits in (psa.checklist(s, v, ACCT)["limits"], verify(s, v, att(v))["limits"]):
+        for name in ("oca_partial_fill_can_cancel_remaining_members_including_the_stop",
+                     "unrelated_opening_and_orphan_orders_are_reported_not_refused", "attested_protected_is_not_a_cutover_go"):
+            assert name in limits
+    for phrase in ("OCA PARTIAL FILLS", "even when one member is only partially filled", "not a cutover go", "never authorises cancelling or modifying"):
+        assert phrase in " ".join(psa.__doc__.split()) or phrase in psa.__doc__, phrase
+
+
+def test_an_independent_opening_order_is_reported_but_does_not_refuse_the_attestation():
+    # the existing behaviour is deliberate (the cutover gate, not this tool, must refuse it); it must at least be visible
+    s = snap([pos()], [order(perm_id=11), order(perm_id=12, order_id=2, action="BUY", qty=500.0, otype="LMT", stop_price=None, limit_price=8.0),
+                       order("ORPH", con_id=9, perm_id=31, order_id=3)])
+    v = ar.assess(s, ACCT)
+    out = verify(s, v, att(v))
+    assert out["status"] == "attested_protected"
+    assert out["cutover_observations"] == {"resting_orders_not_closing_a_held_position": 2, "multi_order_oca_groups": 0, "not_a_cutover_go": True}
+    assert psa.checklist(s, v, ACCT)["cutover_observations"]["resting_orders_not_closing_a_held_position"] == 2
+
+
+def test_multi_order_oca_groups_are_counted_in_the_observations():
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1),
+                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g", oca_type=1)])
+    assert psa.cutover_observations(s)["multi_order_oca_groups"] == 1
+    assert psa.cutover_observations(snap([pos()], [order(perm_id=11)])) == {
+        "resting_orders_not_closing_a_held_position": 0, "multi_order_oca_groups": 0, "not_a_cutover_go": True}
+
+
+def test_the_operator_sheet_records_the_partial_fill_limit_and_that_no_order_may_be_changed_to_achieve_a_gate():
+    sheet = (pathlib.Path(__file__).resolve().parents[2] / "deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md").read_text()
+    flat = " ".join(sheet.split())
+    for phrase in ("OCA partial fills", "even when one member is only partially filled", "not** a cutover go", "cutover_observations",
+                   "no cancellation or modification is authorised", "Cross-session order visibility", "owner's separate approvals"):
+        assert phrase in flat, phrase
