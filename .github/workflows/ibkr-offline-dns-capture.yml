@@ -13,6 +13,23 @@ on:
         default: D1-OFFLINE-ONCE
         options:
           - D1-OFFLINE-ONCE
+      seed_peer:
+        description: "Option A experiment: seed the remembered server (cdc1, usr) into a NEW settings file before the vendor starts"
+        required: true
+        type: choice
+        default: none
+        options:
+          - none
+          - seeded
+      seed_section:
+        description: "Section of jts.ini the Hetzner file shows Peer/Region under (only used when seeded)"
+        required: true
+        type: choice
+        default: Communication
+        options:
+          - Communication
+          - Logon
+          - IBGateway
 permissions:
   contents: read
 jobs:
@@ -31,7 +48,9 @@ jobs:
         env:
           OPS4_DNS_CAPTURE_APPROVAL: ${{ inputs.approval }}
           OPS4_CAPTURE_OUTPUT: ${{ runner.temp }}/g3-dns-names.json
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ATTEMPT,GITHUB_RUN_ID,GITHUB_SHA,OPS4_DNS_CAPTURE_APPROVAL,OPS4_CAPTURE_OUTPUT python3 deploy/contabo/ibkr_vendor_dns_lab.py
+          OPS4_SEED_PEER: ${{ inputs.seed_peer }}
+          OPS4_SEED_SECTION: ${{ inputs.seed_section }}
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ID,GITHUB_SHA,GITHUB_RUN_ATTEMPT,OPS4_DNS_CAPTURE_APPROVAL,OPS4_CAPTURE_OUTPUT,OPS4_SEED_PEER,OPS4_SEED_SECTION python3 deploy/contabo/ibkr_vendor_dns_lab.py
       - name: Publish observed names
         if: always()
         run: |

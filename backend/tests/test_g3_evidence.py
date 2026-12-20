@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "contabo"))
-from ibkr_g3_evidence import review_capture
-from ibkr_vendor_dns_lab import IMAGE, VENDOR_APPROVAL, VENDOR_CMD, WINDOW_SECONDS, decode_record
+from ibkr_g3_evidence import review_capture, review_primary_capture
+from ibkr_vendor_dns_lab import IMAGE, VENDOR_APPROVAL, VENDOR_CMD, WINDOW_SECONDS, decode_record, seed_summary
 
 PRIMARY = "cdc1.ibllc.com"
 SHA = "a" * 40
@@ -17,6 +17,7 @@ class TestEvidence(unittest.TestCase):
         self.report = dict(names=[PRIMARY], protocols=["UDP"], queries=4, malformed=0,
                            qtypes={PRIMARY: ["A", "AAAA"]}, window_seconds=WINDOW_SECONDS,
                            vendor_cmd=VENDOR_CMD, processes=["PID USER COMMAND"],
+                           seed=seed_summary("none", None), jts_peer_region_after=[],
                            provenance=dict(image=IMAGE, run_id=RUN, sha=SHA,
                                            approval=VENDOR_APPROVAL, attempt="1", ref="refs/heads/main"))
         self.records = [dict(hostname=PRIMARY, ipv4="8.17.22.31", g2_verified=True,
@@ -36,6 +37,7 @@ class TestEvidence(unittest.TestCase):
         self.report["qtypes"]["unknown.invalid"] = ["A"]
         self.report["queries"] += 1
         self.assertEqual(self.review()["unreviewed_names"], ["unknown.invalid"])
+        self.assertEqual(self.review()["candidate_hosts"], [])
         self.report["qtypes"][PRIMARY].append("TYPE99")
         self.report["queries"] += 1
         self.assertEqual(self.review()["candidate_hosts"], [])
@@ -82,3 +84,23 @@ class TestEvidence(unittest.TestCase):
         for bad in (wire+"00", wire[:-4]+"0002", wire.replace("00000100","00008100",1)):
             with self.assertRaises(ValueError):
                 decode_record(bad)
+
+    def test_seed_run_and_readback_bound(self):
+        self.report["seed"] = seed_summary("seeded", "Logon")
+        self.report["jts_peer_region_after"] = ["Peer=cdc1.ibllc.com:4001", "Region=usr"]
+        with self.assertRaises(ValueError):
+            self.review()
+        self.assertEqual(self.review(seed_peer="seeded", seed_section="Logon")["result"], "candidate_only")
+        with self.assertRaises(ValueError):
+            self.review(seed_peer="seeded", seed_section="Communication")
+        self.report["jts_peer_region_after"] = ["secret=value"]
+        with self.assertRaises(ValueError):
+            self.review(seed_peer="seeded", seed_section="Logon")
+
+    def test_reviewed_primary_file_binding(self):
+        primary = [{"hostname": PRIMARY, "ipv4": "8.17.22.31"}]
+        kwargs = dict(run_id=RUN, sha=SHA, conclusion="success")
+        self.assertEqual(review_primary_capture(self.report, primary, self.records, **kwargs)["result"], "candidate_only")
+        for wrong in ([], [{"hostname": PRIMARY, "ipv4": "8.17.22.32"}], primary * 2):
+            with self.assertRaises(ValueError):
+                review_primary_capture(self.report, wrong, self.records, **kwargs)

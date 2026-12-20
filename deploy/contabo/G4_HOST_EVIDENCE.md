@@ -25,6 +25,28 @@ Review `deploy/contabo/g4_host_netfacts.py` (about 150 lines, three fixed comman
 
 It also reports whether the two dedicated networks exist with the expected driver, internal flag, IPv6 off, bridge names, `enable_icc=false` and member counts, and whether the two `olbos_ibkr_*` nft tables are installed. Absent networks/tables are expected until the owner creates them; they are reported as such, not treated as errors.
 
+## Management-peer inventory (read-only; evidence for the owner's review)
+
+On the shared Contabo VPS the audit refuses Coolify's management containers (a Docker-socket mount, system paths, privilege). The owner has
+accepted that plane as trusted infrastructure, but only by exact identity. To see exactly what would be accepted, as root on the **Contabo**
+host (never on Hetzner), from a clone of `main`:
+
+```bash
+python3 deploy/contabo/management_inventory.py
+```
+
+It runs only the gate's read-only `docker ps` / `docker inspect` commands under the gate's lock, reads twice and refuses if the host changed
+between the reads, and prints each peer's name, 12-character id, risk labels and a configuration digest prefix. `REVIEW` rows are what the
+exception could represent; `REFUSED` rows (the gateway or a look-alike, a peer with no risk label, an unrepresentable identity) can never be
+accepted as management; unreadable peers keep the audit refusing. Exit 0 means every peer that reaches the host can be reviewed.
+
+`--write /root/olbos-review/management-proposal.json` saves a **proposal** (`proposal_only: true`, no decision sentence, no expiry, no role),
+created exclusively with mode 0600 in a root-owned directory closed to others. It refuses to write the approval file, to overwrite, to follow
+a link, or to write at all while anything is refused or unreadable. `management_exception.load` can never read a proposal as an approval:
+turning reviewed rows into `/etc/olbos/management-exception.json` (decision sentence, expiry within 14 days, `role`) is the owner's own act.
+A redeploy or image update of any reviewed peer changes its identity, so the inventory is re-run and the approval re-reviewed. The tool does
+not judge that the peers are trustworthy and enables nothing; `MANAGEMENT_EXCEPTION_ENABLED` stays False.
+
 ## Still not covered by this evidence
 
 - **A real reboot** with the marker present: no reboot is performed here. It needs a separate owner approval and a disposable or planned window.

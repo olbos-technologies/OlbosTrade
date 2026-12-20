@@ -35,6 +35,15 @@ CONTROL = "ops4-control.invalid"
 CONTROLS_APPROVAL = "D1-CONTROLS-ONLY"
 VENDOR_APPROVAL = "D1-OFFLINE-ONCE"
 VENDOR_CMD = "/home/ibgateway/scripts/run.sh"  # image Cmd; Entrypoint is null
+# Option A experiment (G2_ALLOWLIST_OPTIONS.md): optionally seed the remembered server, as the Hetzner gateway has it, into a fresh
+# settings file BEFORE the vendor starts, to learn whether the names it asks for change. The two values are constants here (never
+# inputs); only the section the owner's file shows them under is chosen, from a closed list. No secret is involved.
+SEED_PEER, SEED_REGION = "cdc1.ibllc.com:4001", "usr"
+SEED_SECTIONS = ("Communication", "Logon", "IBGateway")
+JTS_DIR, JTS_INI = "/home/ibgateway/Jts", "/home/ibgateway/Jts/jts.ini"
+SEED_SCRIPT = 'set -e; [ ! -e "$2" ]; mkdir -p "$1"; printf "[%s]\\nPeer=%s\\nRegion=%s\\n" "$3" "$4" "$5" > "$2"'
+READBACK_SCRIPT = 'grep -E "^(Peer|Region)=" "$1" 2>/dev/null || true'
+_JTS_LINE = re.compile(r"(Peer|Region)=[A-Za-z0-9._:-]{1,80}")
 WINDOW_SECONDS = 150
 POLL_SECONDS = 5
 MAX_CAPTURE_BYTES = 4 * 1024 * 1024
@@ -136,6 +145,33 @@ def observed_names(capture_text):
             "qtypes": {n: sorted(t) for n, t in sorted(qtypes.items())}}
 
 
+def seed_settings(env, mode):
+    """(seed mode, section) from the environment, validated. Seeding is only meaningful for the vendor run."""
+    seed = env.get("OPS4_SEED_PEER", "none") or "none"
+    section = env.get("OPS4_SEED_SECTION", "Communication") or "Communication"
+    if seed not in ("none", "seeded") or section not in SEED_SECTIONS or (seed == "seeded" and mode != "vendor"):
+        raise RuntimeError("unsupported seed settings")
+    return seed, section
+
+
+def seed_summary(seed, section):
+    seeded = seed == "seeded"
+    return {"mode": seed, "section": section if seeded else None, "peer": SEED_PEER if seeded else None, "region": SEED_REGION if seeded else None}
+
+
+def seed_jts(docker, cid, section):
+    """Write the two seed lines into a NEW settings file (never overwriting one) before the vendor process starts."""
+    if section not in SEED_SECTIONS:
+        raise RuntimeError("unsupported seed section")
+    docker("exec", cid, "sh", "-c", SEED_SCRIPT, "sh", JTS_DIR, JTS_INI, section, SEED_PEER, SEED_REGION)
+
+
+def jts_peer_region(docker, cid):
+    """Only the Peer/Region lines of the settings file as the vendor left it (the rest may hold anything and is never read out)."""
+    out = docker("exec", cid, "sh", "-c", READBACK_SCRIPT, "sh", JTS_INI, capture_output=True).stdout
+    return [ln if _JTS_LINE.fullmatch(ln) else "(unexpected line)" for ln in out.splitlines()[:10]]
+
+
 def vendor_window(docker, cid, capture, attest, sink, sleep=time.sleep, clock=time.monotonic):
     """Start the vendor command once, then watch for a fixed window.
 
@@ -153,7 +189,7 @@ def vendor_window(docker, cid, capture, attest, sink, sleep=time.sleep, clock=ti
             raise RuntimeError("capture log exceeded size cap")
     processes = docker("top", cid, "-eo", "pid,user,comm", capture_output=True).stdout
     return {**observed_names(capture.read_text()), "window_seconds": WINDOW_SECONDS, "vendor_cmd": VENDOR_CMD,
-            "processes": processes.splitlines()}
+            "processes": processes.splitlines(), "jts_peer_region_after": jts_peer_region(docker, cid)}
 
 
 def run(*args, **kwargs):
@@ -162,6 +198,7 @@ def run(*args, **kwargs):
 
 def main():
     mode = require_runner(os.environ, os.geteuid())
+    seed, section = seed_settings(os.environ, mode)
     result = None
     docker = ["docker", "--host", "unix:///var/run/docker.sock"]
     def d(*args, **kw):
@@ -243,7 +280,9 @@ def main():
             if mode == "controls":
                 print("CONTROLS ONLY: vendor entrypoint not invoked", flush=True)
             else:
-                result = {**vendor_window(d, cid, capture, attest, sink), **provenance(os.environ)}
+                if seed == "seeded":
+                    seed_jts(d, cid, section)
+                result = {**vendor_window(d, cid, capture, attest, sink), **provenance(os.environ), "seed": seed_summary(seed, section)}
                 if attest() != (prefix, identity):
                     raise RuntimeError("namespace changed during vendor window")
         finally:

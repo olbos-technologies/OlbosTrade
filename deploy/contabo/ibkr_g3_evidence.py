@@ -5,11 +5,11 @@ G2 records are operator-reviewed inputs, not proof of DNS ownership by this pars
 """
 import re
 
-from ibkr_vendor_dns_lab import IMAGE, VENDOR_APPROVAL, VENDOR_CMD, WINDOW_SECONDS, QTYPES, CONTROL
+from ibkr_vendor_dns_lab import IMAGE, VENDOR_APPROVAL, VENDOR_CMD, WINDOW_SECONDS, QTYPES, CONTROL, SEED_SECTIONS, seed_summary
 from ibkr_namespace_policy import static_hosts
 
 
-def review_capture(report, reviewed_records, *, run_id, sha, conclusion):
+def review_capture(report, reviewed_records, *, run_id, sha, conclusion, seed_peer="none", seed_section=None):
     """Validate the real vendor summary; the controls pass before this report is emitted."""
     if not isinstance(reviewed_records, list):
         raise ValueError("reviewed records must be a list")
@@ -25,6 +25,13 @@ def review_capture(report, reviewed_records, *, run_id, sha, conclusion):
     if report.get("provenance") != {"image": IMAGE, "run_id": run_id, "sha": sha,
                                    "approval": VENDOR_APPROVAL, "attempt": "1", "ref": "refs/heads/main"}:
         raise ValueError("capture provenance mismatch")
+    if seed_peer not in ("none", "seeded") or (seed_peer == "seeded" and seed_section not in SEED_SECTIONS) or (seed_peer == "none" and seed_section is not None):
+        raise ValueError("invalid independently checked seed inputs")
+    if report.get("seed") != seed_summary(seed_peer, seed_section):
+        raise ValueError("capture seed mismatch")
+    readback = report.get("jts_peer_region_after")
+    if not isinstance(readback, list) or len(readback) > 10 or any(not isinstance(line, str) or not re.fullmatch(r"(Peer|Region)=[A-Za-z0-9._:-]{1,80}|\(unexpected line\)", line) for line in readback):
+        raise ValueError("invalid settings readback")
     if report.get("vendor_cmd") != VENDOR_CMD or report.get("window_seconds") != WINDOW_SECONDS:
         raise ValueError("wrong vendor capture window")
     names, protocols, qtypes = (report.get(k) for k in ("names", "protocols", "qtypes"))
@@ -59,7 +66,25 @@ def review_capture(report, reviewed_records, *, run_id, sha, conclusion):
     unresolved = sorted(n for n in names if not set(qtypes[n]) <= {"A", "AAAA"}
                         or ("A" in qtypes[n] and n not in records)
                         or (n not in records))  # AAAA is informative; never grants IPv6
-    candidate = [records[n] for n in names if n not in unresolved and "A" in qtypes[n]]
+    # Do not produce a usable subset when the observed bootstrap path remains unresolved.
+    candidate = [] if unresolved else [records[n] for n in names if "A" in qtypes[n]]
     return {"result": "review_required" if unresolved or not candidate else "candidate_only",
             "candidate_hosts": static_hosts(candidate), "unreviewed_names": unresolved,
             "activation": False}
+
+
+def review_primary_capture(report, primary_records, reviewed_records, **run):
+    """Bind the actual reviewed primary-only file to independent G2 evidence.
+
+    Caller must obtain the file from the reviewed commit and verify the run
+    and evidence out of band. No DNS lookup or policy change occurs here.
+    """
+    if (not isinstance(primary_records, list) or len(primary_records) != 1
+            or not isinstance(primary_records[0], dict)
+            or set(primary_records[0]) != {"hostname", "ipv4"}
+            or primary_records[0]["hostname"] != "cdc1.ibllc.com"
+            or not isinstance(reviewed_records, list) or len(reviewed_records) != 1
+            or not isinstance(reviewed_records[0], dict)
+            or {k: reviewed_records[0].get(k) for k in ("hostname", "ipv4")} != primary_records[0]):
+        raise ValueError("primary record and independent G2 review must match")
+    return review_capture(report, reviewed_records, **run)

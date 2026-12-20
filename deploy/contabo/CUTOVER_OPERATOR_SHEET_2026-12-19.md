@@ -1,12 +1,18 @@
-# Cutover operator sheet — Hetzner half, database transfer, rollback (DRAFT v3)
+# Cutover operator sheet — Hetzner half, database transfer, Contabo gateway attachment, rollback (DRAFT v4)
 
 **Draft for the owner's review. It authorises nothing.** Do not run any step until the owner has
-given the separate cutover approval. Revised twice after Codex's independent reviews.
+given the separate cutover approval. Revised after Codex's independent reviews; v4 (2026-12-20) writes Part C from the merged
+designs and records the deployment target.
 
-Part C (Contabo gateway, backend attachment, DNS) is a **placeholder with a hard precondition**:
-**requirement R1** (`R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`) must be implemented, tested and
-independently reviewed **before any Contabo backend is given broker access**. Until then this sheet stops
-after Part B.
+**Deployment target (owner decision, 2026-12-20):** the **existing Contabo VPS** (`vmi3775898`), shared with Coolify and other applications. No
+other server is bought and the other applications are left untouched. The owner has accepted the existing Coolify management plane as
+trusted infrastructure; the incident noted earlier was, per the owner, the owner's own agent and VPN (the owner's statement; it has not been
+checked by this repository). Evidence gathered for any earlier or other host does not apply to this one.
+
+Part C (Contabo gateway, backend attachment, DNS) is now specified below, but **every tool it uses ships disabled** and several evidence
+items are still missing (see "Status of Part C"). **Requirement R1** (`R1_BROKER_MUTATION_SAFEGUARDS_2026-12-19.md`) is merged and tested, and it
+stays a hard precondition: it must hold **before any Contabo backend is given broker access** (broker writes off, marker present). Do not
+start Part C until the owner has given the separate cutover approval; this sheet authorises nothing.
 
 Read with `deploy/contabo/CUTOVER_PLAN_2026-12-19.md`, `deploy/contabo/MIGRATION_WORKPLAN_2026-12-19.md` and
 `deploy/contabo/FREEZE_SAFETY_VERIFICATION_2026-12-19.md`. The generic phases in
@@ -31,6 +37,17 @@ Read with `deploy/contabo/CUTOVER_PLAN_2026-12-19.md`, `deploy/contabo/MIGRATION
    exits non-zero on any doubt. Never paste a block into an interactive shell, and never treat an empty filtered
    listing as success without the script confirming the command that produced it succeeded.
 
+**Protective-stop attestation limits (record before relying on it).** `protection.status = attested_protected` from
+`POST /api/risk/reconciliation/authoritative` is a point-in-time statement resting on a person's inspection of the two properties the
+broker read cannot show (transmitted, no activation window). It is **not** a cutover go, and neither is CI. It does not hold through a
+restart, a DAY order's expiry, or a market closure; a fingerprint match cannot detect later changes to those two properties, so inspect
+afresh at each handover step; `attested_by` is typed text, not authentication. **OCA partial fills:** IBKR documents that an OCA group can
+cancel its other orders even when one member is only partially filled, so a full-size type-1 group does not guarantee a surviving stop. The
+tool does not refuse unrelated opening-side or orphan orders (see `cutover_observations`); the final gate must independently refuse
+outstanding exposure-increasing or orphan orders and any ambiguous multi-order OCA group unless continuous protection through the
+handover is shown, and **no cancellation or modification is authorised to achieve that**. Cross-session order visibility and perm-id
+continuity are unproven and block, as do the owner's separate approvals.
+
 **Stop conditions** (any one: stop, do not continue, tell Claude): a position without a resting stop; a difference
 between any two snapshots; a working entry order, an in-flight entry or a claim in `submitted`/`unknown`; any non-zero
 exit status; an unexpected API caller, container, published port or automation; a restore or manifest check that
@@ -42,11 +59,13 @@ Prompts: **H** = `root@Olbos` (Hetzner), **C** = `root@vmi3775898` (Contabo).
 ## Decisions that must be explicit before the owner approves the cutover
 
 Record each in the evidence pack; none is implied by this sheet.
-1. **Server trust.** Contabo's reply to the incident questions, or the owner's written acceptance of the residual risk
-   with its scope (the owner's log review sees only inside the operating system), or a fresh VPS.
+1. **Server trust.** Recorded 2026-12-20: the owner accepts the **existing** Contabo VPS and its Coolify management plane as trusted
+   infrastructure, and states the earlier incident was the owner's own agent and VPN. Both are the owner's statements, to be written into the
+   evidence pack with their scope (a container boundary does not protect against host root or Coolify; the exact-identity management
+   exception in Part C binds only the reviewed peers). The G4 audit still refuses every unreviewed peer.
 2. **Credentials on the Contabo host.** The host holds other applications' secrets and a plaintext Coolify `APP_KEY`.
    State which have been rotated and which are accepted as-is for now. This sheet rotates nothing.
-3. **R1 merged and reviewed** (P0) and Part C written from merged designs.
+3. **R1 merged and reviewed** (P0): merged and tested. Part C is written from the merged designs below.
 4. **Preflight (below) completed and clean.**
 
 ## The four broker-side snapshots (all mandatory)
@@ -470,14 +489,80 @@ Expected last line: `RESTORE VERIFIED …`. Anything else is a stop. **Do not st
 
 ---
 
-## Part C — Contabo gateway, backend attachment, validation, DNS (PLACEHOLDER)
+## Part C — Contabo gateway, backend attachment, validation, DNS
 
-**P0 precondition:** R1 is merged, tested (recording fake, every mutating method, every caller, raw-client and per-tenant bypasses) and
-independently reviewed before any Contabo backend can reach a broker. Then, from the reviewed, merged outputs of work-plan items 1–5:
-the manual-start script and its refusal conditions and `/etc/olbos/gateway-manual-start` (visible to the container as R1 requires);
-2FA by the owner, "Login has completed", the Java API listener and an established session; the read-only reconciliation compared with S0;
-backend start with `EXECUTION_ENABLED=false`, Manual mode verified and zero broker writes; private validation, then DNS
-(`trade.olbos.us`, Cloudflare-proxied; record the old records first). Until it exists, **stop after Part B.**
+Every item below is performed **only after the owner's separate cutover approval**, on **C** unless stated, using the repository's tools. The
+tools ship **disabled** (`START_ENABLED`, `APPLY_ENABLED`, `MANAGEMENT_EXCEPTION_ENABLED` are all False); each is enabled only by a
+reviewed change plus the owner's separate approval. Each tool prints fixed labels and never an account, order or container identifier.
+**Refusal means stop: nothing here authorises cancelling, modifying or creating an order, and protective stops are never touched.**
+
+### Status of Part C (what is and is not true on 2026-12-20)
+
+| Item | State |
+|---|---|
+| R1 write guard, reconciliation routes, kill-switch behaviour with writes off | merged, tested |
+| Authoritative reconciliation, protective-stop attestation (with ambiguous-OCA refusals) | merged, tested; attestation is a person's statement, never observation |
+| G4 audit, startup gate, start tool, firewall apply tool, management exception, cutover gate | merged, **disabled**, CI-tested against fakes and a throwaway namespace; **never run on a host** |
+| Private path (L2 rules, compose overlay, holder isolation compose) | merged; host `br_netfilter` state **unverified** |
+| G2 primary destination record (`cdc1.ibllc.com` to `8.17.22.31`, TCP 4000/4001) | recorded; **the first offline capture asked for other names** (`G2_ALLOWLIST_OPTIONS.md`): decision open, seeded experiment available |
+| Order screen with a snapshot fingerprint (Codex PR #356), management inventory review (PR #357) | **not merged**; the cutover gate cannot pass without the screen's fingerprint |
+| Management-peer inventory collector (`management_inventory.py`) | read-only collector built; **never run on the host**; the exception stays disabled until the owner reviews its output |
+| Unlocked gateway command (the compose files ship the unconditional startup lock) | **not written**; needs its own reviewed change and the owner's approval |
+| Cross-session order visibility and perm-id continuity | **unproven** until two Contabo-session reads equal the Hetzner read |
+| Final rehearsal | **not done** |
+
+### Steps
+
+**C1 — Host evidence (read-only; the day before).** Clone `main` to a throwaway directory and run `python3 deploy/contabo/gateway_startup_gate.py audit`
+and `python3 deploy/contabo/g4_host_netfacts.py` (steps in `G4_HOST_EVIDENCE.md`). Record the commit hash and both outputs. `audit` will refuse
+while Coolify's docker-socket peers exist: that is expected until the exception is enabled. If the facts verdict is `BLOCKED` (a
+`br_netfilter` that applies forward rules to bridged traffic), **stop**: the private path needs a design decision, not a host-wide sysctl change.
+
+**C2 — Management exception (only after the owner has run `python3 deploy/contabo/management_inventory.py` on Contabo and reviewed its output).** The owner reviews each management
+peer's exact identity (full container id, name, image id, risk labels, configuration digest) and writes `/etc/olbos/management-exception.json`
+(root-owned, 0400/0600, the exact decision sentence, expiring within 14 days). A redeploy, image update or change to a reviewed peer voids the
+exception until re-reviewed; **never click Redeploy on the Contabo production application or any Coolify resource during the window.**
+
+**C3 — Networks and containers (owner, by reviewed commands).** Create the dedicated broker and egress bridges as in `IBKR_EGRESS.md` (internal broker,
+no IPv6, `enable_icc=false`, reviewed subnets with no overlap on this shared host), then **create, never start**, the holder and gateway
+from `docker-compose.coolify.ibkr-isolated.yml` with the reviewed `PRIVATE_GATEWAY_IP`, and attach the backend with
+`docker-compose.coolify.prod-private.yml` (`PRIVATE_BACKEND_IP`, `PRIVATE_PATH_APPROVED` stays `no` until C8). The password secret file must be a
+single-link file, root-owned, mode 0400/0600, in a root-owned directory, and its content is entered by the owner only (never in chat).
+
+**C4 — Firewall (dry run first).** `python3 deploy/contabo/firewall_apply.py --destinations deploy/contabo/ibkr-destinations.primary.json
+--expected-inventory <reviewed inventory> --network-id ... --backend-id ... --holder-id ...` (full 64-hex ids) prints the plan digest and
+changes nothing. The owner reviews the digest, then (separately approved) the tool is enabled, a short-lived activation file bound to the
+digest is written, and `--execute --confirm <first 12 characters of the digest>` applies exactly three tables. Only `applied_verified` is
+success; `rolled_back` and `rollback_unverified` are stops (the latter means treat the firewall as unknown and re-audit by hand). The printed
+fingerprints are reviewed and recorded by the owner into `/etc/olbos/gateway-policy.fingerprint`; the tool never writes it.
+
+**C5 — Destination decision.** Do not apply any widening of the allowlist. Run the seeded-server capture experiment first and decide
+options A to D in `G2_ALLOWLIST_OPTIONS.md` with evidence. Re-verify `8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours
+of any use.
+
+**C6 — Gateway start (owner at the keyboard, 2FA ready).** Run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed
+check other than its own unconditional last one. Then the start tool's dry run: `python3 deploy/contabo/gateway_start.py` (prints
+what it verified, starts nothing). Only with the reviewed unlocked command in place, `START_ENABLED` flipped by a reviewed change, and the owner's
+activation file bound to the verified state does `--execute --confirm <first 12 characters of the gateway id>` start it. Success is only
+`started_verified` (running in the holder's kernel namespace). `contained`, `containment_unverified`, `start_failed` and `exited_after_start` are
+stops; `containment_unverified` means treat the container as possibly running and check by hand. The owner approves the 2FA in the IBKR app;
+the first login is the only moment two sessions could collide, so Hetzner's gateway is already stopped (Part A) and Rollback A applies if it fails.
+
+**C7 — Read-only validation on the Contabo session.** With the gateway up and the backend still at `PRIVATE_PATH_APPROVED=no`/writes off: take two
+authoritative reconciliation reads through the Contabo session (route `POST /api/risk/reconciliation/authoritative`), compare with S0, and have the
+owner inspect each cover order in TWS or the portal for the two properties the read cannot show (attestation). **The Hetzner read and both Contabo
+reads must have one fingerprint**; any difference is a stop. Run the order screen (once PR #356 carries the fingerprint) on the same snapshot.
+
+**C8 — Backend attachment.** Set `PRIVATE_PATH_APPROVED=yes` for the backend only, `EXECUTION_ENABLED=false`, `BROKER_WRITES_ENABLED=false`, marker present;
+the backend refuses to start otherwise. Verify Manual mode, zero broker writes and a clean reconciliation before anything else.
+
+**C9 — Cutover readiness gate.** Assemble the evidence file described in `CUTOVER_GATE.md` and run `python3 deploy/contabo/cutover_gate.py --evidence
+evidence.json`. It must print every check PASS, `cutover_authorized=false`, and an `evidence_digest` the owner's separate, short-lived approval
+file binds. A pass is a readiness report, never an approval.
+
+**C10 — DNS and trading activation.** Only after C9 and the owner's cutover approval: private validation, then DNS (`trade.olbos.us`,
+Cloudflare-proxied; record the old records first). **Trading activation is a further, separate owner approval** (`BROKER_WRITES_ENABLED` and the
+removal of the marker are not part of this sheet).
 
 ---
 
@@ -577,5 +662,12 @@ execution instances.
 | `VERIFIED …` and `RESTORE VERIFIED …` lines; row-count `diff` empty; latest mode `manual` | |
 | Contabo isolation check before session transfer | |
 | Part C evidence links (R1, G2, G3, G4, attachment, reconciliation) | |
+| Host evidence (`audit` and `g4_host_netfacts` outputs, commit hash) on the existing Contabo VPS | |
+| Management exception rows reviewed by the owner (C2) and the owner's recorded trust decision | |
+| Firewall plan digest, applied result and the fingerprints the owner recorded (C4) | |
+| Destination decision (G2/G3 options) and the re-verification time of `8.17.22.31` (C5) | |
+| Start gate output, start-tool result (`started_verified`) and the first session evidence (C6) | |
+| Hetzner and two Contabo-session reconciliation fingerprints (one value), order screen and attestation (C7) | |
+| `cutover_gate.py` output with its `evidence_digest` (C9) | |
 | Rollback A timing and `FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK` (if drilled) | |
 | Owner's cutover approval (separate from trading activation) | |

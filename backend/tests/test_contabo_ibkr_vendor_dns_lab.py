@@ -3,13 +3,14 @@ import copy
 import struct
 import sys
 import unittest
+import os
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy/contabo"))
 import ibkr_vendor_dns_lab as lab
-from ibkr_vendor_dns_lab import DUMMY, provenance, question_type, check_container, decode_record, main, observed_names, report, require_runner, vendor_window
+from ibkr_vendor_dns_lab import DUMMY, provenance, question_type, seed_jts, seed_settings, seed_summary, jts_peer_region, check_container, decode_record, main, observed_names, report, require_runner, vendor_window
 
 
 class VendorDnsLabTests(unittest.TestCase):
@@ -128,7 +129,7 @@ class VendorDnsLabTests(unittest.TestCase):
         calls, attests = [], []
         def docker(*a, **k):
             calls.append(a)
-            class R: stdout = "PID USER COMMAND\n1 root sleep\n"
+            class R: stdout = "Peer=cdc1.ibllc.com:4001\nRegion=usr\n" if a[:3] == ("exec", "c" * 64, "sh") else "PID USER COMMAND\n1 root sleep\n"
             return R()
         now = [0.0]
         def clock(): return now[0]
@@ -137,7 +138,8 @@ class VendorDnsLabTests(unittest.TestCase):
             def poll(self): return None
         result = vendor_window(docker, "c" * 64, capture, lambda: attests.append(1), Sink(), sleep, clock)
         self.assertEqual(calls[0], ("exec", "--detach", "c" * 64, lab.VENDOR_CMD))
-        self.assertEqual(sum(1 for c in calls if c[0] == "exec"), 1)
+        self.assertEqual(sum(1 for c in calls if c[:2] == ("exec", "--detach")), 1)
+        self.assertEqual(result["jts_peer_region_after"], ["Peer=cdc1.ibllc.com:4001", "Region=usr"])
         self.assertEqual(len(attests), lab.WINDOW_SECONDS // lab.POLL_SECONDS)
         self.assertEqual(result["names"], ["api.ibkr.com", "cdc1.ibllc.com"])
         self.assertEqual((result["queries"], result["malformed"]), (4, 1))
@@ -213,6 +215,68 @@ class VendorDnsLabTests(unittest.TestCase):
         script = (ROOT / "deploy/contabo/ibkr_vendor_dns_lab.py").read_text()
         self.assertIn('if attest() != (prefix, identity) or sink.poll() is not None:', script)
         self.assertIn('"--network=none"', script)
+
+    # ── Option A experiment: seeding the remembered server (G2_ALLOWLIST_OPTIONS.md) ──────────────────────────────────────
+
+    def test_seed_settings_are_validated_and_only_for_the_vendor_run(self):
+        self.assertEqual(seed_settings({}, "vendor"), ("none", "Communication"))
+        self.assertEqual(seed_settings({"OPS4_SEED_PEER": "seeded", "OPS4_SEED_SECTION": "Logon"}, "vendor"), ("seeded", "Logon"))
+        self.assertEqual(seed_settings({"OPS4_SEED_PEER": "none"}, "controls"), ("none", "Communication"))
+        for env, mode in (({"OPS4_SEED_PEER": "seeded"}, "controls"), ({"OPS4_SEED_PEER": "yes"}, "vendor"), ({"OPS4_SEED_PEER": "SEEDED"}, "vendor"),
+                          ({"OPS4_SEED_PEER": "seeded", "OPS4_SEED_SECTION": "x; rm"}, "vendor"), ({"OPS4_SEED_SECTION": "Other"}, "vendor"),
+                          ({"OPS4_SEED_SECTION": "Communication]\nPeer=evil"}, "vendor")):
+            with self.subTest(env=env, mode=mode), self.assertRaises(RuntimeError):
+                seed_settings(env, mode)
+
+    def test_the_seed_is_a_fixed_two_line_write_with_constants_as_arguments(self):
+        calls = []
+        seed_jts(lambda *a, **k: calls.append(a), "c" * 64, "Communication")
+        self.assertEqual(calls, [("exec", "c" * 64, "sh", "-c", lab.SEED_SCRIPT, "sh", lab.JTS_DIR, lab.JTS_INI, "Communication",
+                                  "cdc1.ibllc.com:4001", "usr")])
+        with self.assertRaises(RuntimeError):
+            seed_jts(lambda *a, **k: None, "c" * 64, "Other")
+        self.assertEqual((lab.SEED_PEER, lab.SEED_REGION), ("cdc1.ibllc.com:4001", "usr"))
+        self.assertNotIn("cdc1", lab.SEED_SCRIPT)                    # values travel as arguments, never inside the script text
+
+    def test_the_seed_script_writes_exactly_the_two_lines_and_never_overwrites(self):
+        import subprocess, tempfile
+        d = tempfile.mkdtemp()
+        ini = os.path.join(d, "Jts", "jts.ini")
+        argv = ["sh", "-c", lab.SEED_SCRIPT, "sh", os.path.join(d, "Jts"), ini, "Communication", lab.SEED_PEER, lab.SEED_REGION]
+        self.assertEqual(subprocess.run(argv, capture_output=True).returncode, 0)
+        self.assertEqual(Path(ini).read_text(), "[Communication]\nPeer=cdc1.ibllc.com:4001\nRegion=usr\n")
+        Path(ini).write_text("existing")
+        self.assertNotEqual(subprocess.run(argv, capture_output=True).returncode, 0)     # an existing file is never replaced
+        self.assertEqual(Path(ini).read_text(), "existing")
+
+    def test_the_readback_reports_only_peer_and_region_lines(self):
+        class R:
+            stdout = "Peer=ndc1.ibllc.com:4001\nRegion=usr\nPassword=hunter2\nPeer=a;b\n" + "Peer=x\n" * 20
+        lines = jts_peer_region(lambda *a, **k: R(), "c" * 64)
+        self.assertEqual(lines[:4], ["Peer=ndc1.ibllc.com:4001", "Region=usr", "(unexpected line)", "(unexpected line)"])
+        self.assertEqual(len(lines), 10)
+        self.assertNotIn("hunter2", " ".join(lines))
+
+    def test_seed_summary_and_ordering_in_main(self):
+        self.assertEqual(seed_summary("none", "Logon"), {"mode": "none", "section": None, "peer": None, "region": None})
+        self.assertEqual(seed_summary("seeded", "Logon"), {"mode": "seeded", "section": "Logon", "peer": "cdc1.ibllc.com:4001", "region": "usr"})
+        script = (ROOT / "deploy/contabo/ibkr_vendor_dns_lab.py").read_text()
+        main_src = script[script.index("def main"):]
+        self.assertEqual(main_src.count("seed_jts("), 1)
+        self.assertLess(main_src.index("seed_jts("), main_src.index("vendor_window("))      # seeded BEFORE the vendor starts
+        self.assertIn('if seed == "seeded":', main_src)
+        self.assertLess(main_src.index('if mode == "controls":'), main_src.index("seed_jts("))   # never in a controls-only run
+        self.assertEqual(script.count('"exec", "--detach"'), 1)
+
+    def test_the_capture_workflow_passes_the_seed_choice_and_the_provenance_variables(self):
+        wf = (ROOT / ".github/workflows/ibkr-offline-dns-capture.yml").read_text()
+        for needle in ("seed_peer:", "default: none", "- seeded", "seed_section:", "default: Communication", "- Logon", "- IBGateway",
+                       "OPS4_SEED_PEER: ${{ inputs.seed_peer }}", "OPS4_SEED_SECTION: ${{ inputs.seed_section }}",
+                       "GITHUB_RUN_ID,GITHUB_SHA", "OPS4_SEED_PEER,OPS4_SEED_SECTION", "environment: ops4-offline-capture"):
+            self.assertIn(needle, wf)
+        self.assertEqual(wf.count("python3 deploy/contabo/ibkr_vendor_dns_lab.py"), 1)
+        controls = (ROOT / ".github/workflows/ibkr-offline-dns.yml").read_text()
+        self.assertNotIn("seed", controls)
 
 
 if __name__ == "__main__":
