@@ -1,18 +1,26 @@
 """Authoritative, strictly read-only broker reconciliation for a paper account.
 
-WHAT "AUTHORITATIVE" MEANS HERE. ``IBKRClient.get_positions`` reads ib_insync's local portfolio cache and filters asset
-types, and ``get_open_orders`` can fall back to a cache, so neither can prove what the account holds. This module takes ONE
-freshly requested snapshot of the WHOLE account — every position of every security type and every resting order — and
-returns ``authoritative: True`` only when every read succeeded, was fresh, is well formed, and belongs to exactly the
-expected paper account. Anything else is ``authoritative: False`` with the reasons, and ``flat`` is then UNKNOWN (None),
-never True. It never mutates the broker (a test scans this module and the broker's snapshot method for any write call),
-needs no write permission, and uses only message ids on the read allowlist (a test proves it).
+WHAT "AUTHORITATIVE" MEANS. ``IBKRClient.get_positions`` reads ib_insync's local portfolio cache and filters asset types, and
+``get_open_orders`` can fall back to a cache, so neither can prove what the account holds. This module judges ONE snapshot of the
+WHOLE account — every position of every supported security type and every resting order — and returns ``authoritative: True``
+only when every read positively completed, is well formed, and belongs to exactly the expected paper account on one unchanged
+session. Anything else is ``authoritative: False`` with stable reasons and ``flat: None`` (unknown); doubt never becomes flat and
+never becomes "protected".
 
-A True ``flat`` still means "this snapshot, at this time"; it cannot prove the account stays flat. Comparing successive
-snapshots (``fingerprint`` / ``snapshots_match``) is how a freeze is verified.
+IDENTITY. Positions and orders are matched by ACCOUNT and CONTRACT (the IBKR ``conId``, which must be present and positive),
+never by ticker. Combination (BAG) orders and positions are unsupported and make the snapshot non-authoritative: their legs and
+ratios are not reconstructed here, so no claim is made about them.
 
-The module is pure: the broker call is injected, there is no database access, and no clock is read except the timestamp
-the caller may pass. That keeps every branch testable without a broker.
+PROTECTION. A position is protected only by orders that are confirmed active and executable: status PreSubmitted or Submitted,
+transmitted, unconditional, a stop-type order with a valid trigger, on the closing side, on the same account and contract, not a
+child still waiting on a resting parent. Orders in one OCA group are mutually exclusive, so a group counts once (its largest
+remaining quantity). Inactive, PendingCancel, pending-submit and unknown orders never count.
+
+LIMITS. The two requests are sequential, not atomic. Two snapshots with equal fingerprints prove an unchanged account as
+observed, not that nothing happened between them. A True ``flat`` means "this snapshot, at this time".
+
+The module is pure (the broker call is injected, no database, no clock) and never raises on hostile input: any internal failure is
+itself a non-authoritative verdict. It cannot write to the broker; a test scans it and the broker's read for any write call.
 """
 from __future__ import annotations
 
@@ -20,14 +28,20 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Iterable, Optional
 
-#: IBKR order statuses this module understands. Anything else makes the snapshot non-authoritative: an unknown status could
-#: be a resting order, so it must not be silently counted as resolved.
-RESTING_STATUSES = frozenset({"PreSubmitted", "Submitted", "PendingSubmit", "PendingCancel", "ApiPending", "Inactive"})
+#: Active, executable resting statuses. Only these can protect anything.
+ACTIVE_STATUSES = frozenset({"PreSubmitted", "Submitted"})
+#: Resting but NOT confirmed active: they are exposure to account for, never protection.
+OTHER_RESTING_STATUSES = frozenset({"PendingSubmit", "PendingCancel", "ApiPending", "Inactive"})
+RESTING_STATUSES = ACTIVE_STATUSES | OTHER_RESTING_STATUSES
 DONE_STATUSES = frozenset({"Filled", "Cancelled", "ApiCancelled"})
-PROTECTIVE_ORDER_TYPES = frozenset({"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"})
+STOP_ORDER_TYPES = frozenset({"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"})
+SUPPORTED_SEC_TYPES = frozenset({"STK", "OPT", "FUT", "FOP", "IND", "CASH", "CRYPTO", "FUND", "CFD", "CMDTY", "WAR", "BOND"})
+OPTION_SEC_TYPES = frozenset({"OPT", "FOP"})
 _MAX_QTY = 1e12
+_MAX_PRICE = 1e9
 
 
 @dataclass
@@ -38,7 +52,8 @@ class Verdict:
     positions: int = 0
     resting_orders: int = 0
     unprotected_positions: list[dict] = field(default_factory=list)
-    orphan_orders: list[dict] = field(default_factory=list)   # resting orders for a symbol with no position
+    orphan_orders: list[dict] = field(default_factory=list)   # resting orders on a contract with no position
+    ignored_protective_orders: int = 0                        # stop-type orders that exist but are NOT counted as protection
     fingerprint: Optional[str] = None
     account_suffix: Optional[str] = None      # last four characters only
 
@@ -47,42 +62,115 @@ class Verdict:
             "authoritative": self.authoritative, "flat": self.flat, "reasons": list(self.reasons),
             "positions": self.positions, "resting_orders": self.resting_orders,
             "unprotected_positions": list(self.unprotected_positions), "orphan_orders": list(self.orphan_orders),
+            "ignored_protective_orders": self.ignored_protective_orders,
             "fingerprint": self.fingerprint, "account_suffix": self.account_suffix,
-            "scope": "whole_account_all_security_types_fresh_read_this_snapshot_only",
+            "scope": "whole_account_supported_security_types_fresh_sequential_read_this_snapshot_only",
         }
 
 
-def _num(v: Any) -> Optional[float]:
+# ── field validators (never raise) ──────────────────────────────────────────
+
+def _is_int(v: Any, lo: int = 0) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= 2**53
+
+
+def _num(v: Any, lo: float = -_MAX_QTY, hi: float = _MAX_QTY) -> Optional[float]:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
     f = float(v)
-    return f if math.isfinite(f) and abs(f) <= _MAX_QTY else None
+    return f if math.isfinite(f) and lo <= f <= hi else None
 
 
-def _text(v: Any) -> Optional[str]:
-    return v if isinstance(v, str) and v.strip() and len(v) <= 64 else None
+def _text(v: Any, n: int = 64) -> Optional[str]:
+    return v if isinstance(v, str) and v.strip() and v == v.strip() and len(v) <= n and v.isprintable() else None
+
+
+def _opt_text(v: Any, n: int = 64) -> bool:
+    return v is None or (isinstance(v, str) and len(v) <= n and v.isprintable())
 
 
 def is_paper_account(account: Any) -> bool:
-    return isinstance(account, str) and len(account) >= 3 and account.startswith("DU") and account[2:].isdigit()
+    return isinstance(account, str) and len(account) >= 3 and account.startswith("DU") and account[2:].isdigit() and account.isascii()
+
+
+def _contract_problem(row: dict) -> Optional[str]:
+    sec = row.get("sec_type")
+    if not (_text(row.get("symbol")) and _text(sec)):
+        return "malformed_contract"
+    if sec == "BAG":
+        return "unsupported_combination_contract"
+    if sec not in SUPPORTED_SEC_TYPES:
+        return "unsupported_security_type"
+    if not _is_int(row.get("con_id"), 1):
+        return "malformed_contract"
+    if sec in OPTION_SEC_TYPES:
+        expiry = row.get("expiry")
+        if not (isinstance(expiry, str) and len(expiry) in (6, 8) and expiry.isascii() and expiry.isdigit()
+                and _num(row.get("strike"), 0.0, _MAX_PRICE) is not None and row.get("right") in ("C", "P", "CALL", "PUT")):
+            return "malformed_option_contract"
+    return None
+
+
+def _position_problem(row: Any, account: str) -> Optional[str]:
+    if not isinstance(row, dict):
+        return "malformed_position_row"
+    if row.get("account") != account:
+        return "position_belongs_to_another_or_unknown_account" if _text(row.get("account")) else "malformed_position_row"
+    problem = _contract_problem(row)
+    if problem:
+        return problem
+    if _num(row.get("quantity")) is None or _num(row.get("avg_cost"), 0.0, _MAX_PRICE) is None:
+        return "malformed_position_row"
+    return None
+
+
+def _price_ok(v: Any) -> bool:
+    return v is None or _num(v, 0.0, _MAX_PRICE) is not None
+
+
+def _order_problem(row: Any, account: str) -> Optional[str]:
+    if not isinstance(row, dict):
+        return "malformed_order_row"
+    if row.get("account") != account:
+        return "order_belongs_to_another_or_unknown_account"
+    problem = _contract_problem(row)
+    if problem:
+        return problem
+    qty, rem = _num(row.get("quantity"), 0.0), _num(row.get("remaining"), 0.0)
+    ok = (row.get("action") in ("BUY", "SELL") and _text(row.get("order_type"), 24) and qty is not None and rem is not None
+          and rem <= qty and _price_ok(row.get("limit_price")) and _price_ok(row.get("stop_price"))
+          and isinstance(row.get("status"), str) and (_is_int(row.get("order_id"), 1) or _is_int(row.get("perm_id"), 1))
+          and (row.get("order_id") is None or _is_int(row.get("order_id"), 0)) and (row.get("perm_id") is None or _is_int(row.get("perm_id"), 0))
+          and (row.get("parent_id") is None or _is_int(row.get("parent_id"), 1)) and _opt_text(row.get("oca_group"))
+          and (row.get("oca_type") is None or _is_int(row.get("oca_type"), 0)) and _opt_text(row.get("tif"), 16)
+          and isinstance(row.get("transmit"), bool) and _is_int(row.get("conditions_count"), 0))
+    if not ok:
+        return "malformed_order_row"
+    if row["status"] not in RESTING_STATUSES | DONE_STATUSES:
+        return "unknown_order_status"
+    return None
 
 
 def validate_snapshot(snap: Any, expected_account: str) -> list[str]:
     """Blocking reasons. Empty means the snapshot may be treated as authoritative."""
-    reasons: list[str] = []
     if not is_paper_account(expected_account):
         return ["expected_account_not_a_paper_account"]
     if not isinstance(snap, dict):
         return ["snapshot_not_a_mapping"]
-    if snap.get("connected") is not True:
+    reasons: list[str] = []
+    expected = (expected_account,)
+    if snap.get("connected") is not True or snap.get("connected_after") is not True:
         reasons.append("broker_session_not_connected")
-    accounts = snap.get("managed_accounts")
-    if not (isinstance(accounts, (list, tuple)) and tuple(accounts) == (expected_account,)):
-        reasons.append("managed_accounts_do_not_equal_the_expected_single_account")
+    for key in ("managed_accounts", "managed_accounts_after"):
+        accounts = snap.get(key)
+        if not (isinstance(accounts, (list, tuple)) and tuple(accounts) == expected):
+            reasons.append("managed_accounts_do_not_equal_the_expected_single_account")
+    if snap.get("session_changed") is not False:
+        reasons.append("session_changed_or_unverified_during_capture")
     if snap.get("positions_source") != "refreshed":
-        reasons.append("positions_not_freshly_read")
+        reasons.append("positions_not_positively_read")
     if snap.get("orders_source") != "refreshed":
-        reasons.append("orders_not_freshly_read")
+        reasons.append("orders_not_positively_read")
     positions, orders = snap.get("positions"), snap.get("orders")
     if not isinstance(positions, list):
         reasons.append("positions_missing_or_not_a_list")
@@ -90,128 +178,167 @@ def validate_snapshot(snap: Any, expected_account: str) -> list[str]:
     if not isinstance(orders, list):
         reasons.append("orders_missing_or_not_a_list")
         orders = []
+    row_problem = False
     for row in positions:
-        if not (isinstance(row, dict) and _text(row.get("symbol")) and _text(row.get("sec_type"))
-                and _num(row.get("quantity")) is not None and isinstance(row.get("account"), str)):
-            reasons.append("malformed_position_row")
+        problem = _position_problem(row, expected_account)
+        if problem:
+            reasons.append(problem)
+            row_problem = True
             break
-    else:
-        if any(row["account"] != expected_account for row in positions):
-            reasons.append("position_belongs_to_another_account")
-    seen_ids: set = set()
     for row in orders:
-        ok = (isinstance(row, dict) and _text(row.get("symbol")) and _text(row.get("sec_type"))
-              and _text(row.get("action")) in ("BUY", "SELL") and _text(row.get("order_type"))
-              and _num(row.get("quantity")) is not None and _num(row.get("remaining")) is not None
-              and isinstance(row.get("status"), str))
-        if not ok:
-            reasons.append("malformed_order_row")
+        problem = _order_problem(row, expected_account)
+        if problem:
+            reasons.append(problem)
+            row_problem = True
             break
-        if row["status"] not in RESTING_STATUSES | DONE_STATUSES:
-            reasons.append("unknown_order_status")
-            break
-        if row.get("account") not in (None, "", expected_account):
-            reasons.append("order_belongs_to_another_account")
-            break
-        key = (row.get("order_id"), row.get("perm_id"))
-        if key != (None, None) and key in seen_ids:
-            reasons.append("duplicate_order_identity")
-            break
-        seen_ids.add(key)
+    if not row_problem:
+        seen_order: set = set()
+        seen_perm: set = set()
+        for row in orders:
+            oid, pid = row.get("order_id"), row.get("perm_id")
+            if (oid is not None and oid in seen_order) or (pid is not None and pid in seen_perm):
+                reasons.append("duplicate_order_identity")
+                break
+            if oid is not None:
+                seen_order.add(oid)
+            if pid is not None:
+                seen_perm.add(pid)
     return sorted(set(reasons))
 
+
+# ── judgement ───────────────────────────────────────────────────────────────
 
 def _is_resting(row: dict) -> bool:
     return row["status"] in RESTING_STATUSES
 
 
-def _covering_quantity(position: dict, orders: Iterable[dict]) -> float:
-    """Remaining quantity of resting protective orders on the opposite side of this position."""
+def _stop_valid(order: dict) -> bool:
+    price = _num(order.get("stop_price"), 0.0, _MAX_PRICE)
+    return price is not None and price > 0.0           # STP/STP LMT trigger, or a TRAIL amount: positive and finite
+
+
+def _counts_as_protection(order: dict, resting_order_ids: set) -> bool:
+    if order["status"] not in ACTIVE_STATUSES or order["order_type"] not in STOP_ORDER_TYPES:
+        return False
+    if order["transmit"] is not True or order["conditions_count"] != 0 or not _stop_valid(order):
+        return False
+    parent = order.get("parent_id")
+    return not (parent is not None and parent in resting_order_ids)     # a child waits for its parent to fill
+
+
+def _cover(position: dict, resting: list[dict], resting_order_ids: set) -> tuple[float, int]:
+    """(confirmed protective quantity, number of stop-type orders on this contract that were NOT counted)."""
     qty = float(position["quantity"])
     close_side = "SELL" if qty > 0 else "BUY"
-    total = 0.0
-    for o in orders:
-        if (_is_resting(o) and o["action"] == close_side and o["order_type"] in PROTECTIVE_ORDER_TYPES
-                and o["symbol"] == position["symbol"] and o["sec_type"] == position["sec_type"]):
-            total += float(o["remaining"])
-    return total
+    ungrouped, groups, ignored = 0.0, {}, 0
+    for o in resting:
+        if o["account"] != position["account"] or o["con_id"] != position["con_id"] or o["order_type"] not in STOP_ORDER_TYPES:
+            continue
+        if o["action"] != close_side or not _counts_as_protection(o, resting_order_ids):
+            ignored += 1
+            continue
+        remaining = float(o["remaining"])
+        group = o.get("oca_group")
+        if group:
+            groups[group] = max(groups.get(group, 0.0), remaining)      # OCA members are mutually exclusive: count once
+        else:
+            ungrouped += remaining
+    return ungrouped + sum(groups.values()), ignored
 
 
-def fingerprint(snap: dict) -> str:
-    """Stable digest of what the account holds and has resting. Excludes timestamps and anything that changes between two
-    identical reads, so equal fingerprints mean an unchanged account."""
-    pos = sorted((r["sec_type"], r["symbol"], r.get("con_id") or 0, float(r["quantity"]), round(float(r.get("avg_cost") or 0), 6))
-                 for r in snap.get("positions", []) if _num(r.get("quantity")) not in (None, 0.0))
-    orders = sorted((r["sec_type"], r["symbol"], r["action"], r["order_type"], float(r["quantity"]), float(r["remaining"]),
-                     r.get("limit_price") or 0.0, r.get("stop_price") or 0.0, r["status"], r.get("order_id") or 0, r.get("perm_id") or 0)
-                    for r in snap.get("orders", []) if r["status"] in RESTING_STATUSES)
-    blob = json.dumps({"positions": pos, "orders": orders}, sort_keys=True, separators=(",", ":"))
+def _dec(v: Any) -> str:
+    return "" if v is None else format(Decimal(str(v)).normalize(), "f")
+
+
+def fingerprint(snap: dict, expected_account: str) -> str:
+    """Digest of everything safety-relevant about the account, bound to the account. Exact decimals, no rounding. Only call on
+    a validated snapshot."""
+    pos = sorted(
+        (r["account"], r["sec_type"], r["symbol"], r["con_id"], r.get("expiry") or "", _dec(r.get("strike")), r.get("right") or "",
+         _dec(r["quantity"]), _dec(r["avg_cost"]))
+        for r in snap["positions"] if float(r["quantity"]) != 0.0)
+    orders = sorted(
+        (r["account"], r["sec_type"], r["symbol"], r["con_id"], r["action"], r["order_type"], _dec(r["quantity"]), _dec(r["remaining"]),
+         _dec(r.get("limit_price")), _dec(r.get("stop_price")), r["status"], r.get("order_id") or 0, r.get("perm_id") or 0,
+         r.get("parent_id") or 0, r.get("oca_group") or "", r.get("oca_type") if r.get("oca_type") is not None else -1,
+         r.get("tif") or "", r["transmit"], r["conditions_count"])
+        for r in snap["orders"] if r["status"] in RESTING_STATUSES)
+    blob = json.dumps({"account": expected_account, "positions": pos, "orders": orders}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
 def assess(snap: Any, expected_account: str) -> Verdict:
-    """Pure judgement of one snapshot. Never raises on hostile input."""
-    reasons = validate_snapshot(snap, expected_account)
+    """Pure judgement of one snapshot. Never raises: an internal failure is a non-authoritative verdict."""
     suffix = expected_account[-4:] if isinstance(expected_account, str) else None
-    if reasons:
-        return Verdict(authoritative=False, flat=None, reasons=reasons, account_suffix=suffix)
-    positions = [r for r in snap["positions"] if _num(r["quantity"]) != 0.0]
-    resting = [r for r in snap["orders"] if _is_resting(r)]
-    unprotected = [
-        {"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"]),
-         "covered_quantity": _covering_quantity(p, resting)}
-        for p in positions if _covering_quantity(p, resting) + 1e-9 < abs(float(p["quantity"]))
-    ]
-    held = {(p["sec_type"], p["symbol"]) for p in positions}
-    # An order that CLOSES nothing: its symbol has no position. (An entry order for a flat symbol is also listed — it is
-    # exactly the kind of resting order a freeze check must see.)
-    orphans = [{"symbol": o["symbol"], "sec_type": o["sec_type"], "action": o["action"], "order_type": o["order_type"],
-                "remaining": float(o["remaining"]), "status": o["status"]}
-               for o in resting if (o["sec_type"], o["symbol"]) not in held]
-    return Verdict(
-        authoritative=True, flat=not positions and not resting, positions=len(positions), resting_orders=len(resting),
-        unprotected_positions=unprotected, orphan_orders=orphans, fingerprint=fingerprint(snap), account_suffix=suffix,
-    )
+    try:
+        reasons = validate_snapshot(snap, expected_account)
+        if reasons:
+            return Verdict(authoritative=False, flat=None, reasons=reasons, account_suffix=suffix)
+        positions = [r for r in snap["positions"] if float(r["quantity"]) != 0.0]
+        resting = [r for r in snap["orders"] if _is_resting(r)]
+        resting_order_ids = {r["order_id"] for r in resting if r.get("order_id") is not None}
+        unprotected, ignored_total = [], 0
+        for p in positions:
+            covered, ignored = _cover(p, resting, resting_order_ids)
+            ignored_total += ignored
+            if covered + 1e-9 < abs(float(p["quantity"])):
+                unprotected.append({"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"]),
+                                    "covered_quantity": covered, "uncounted_stop_orders": ignored})
+        held = {(p["account"], p["con_id"]) for p in positions}
+        orphans = [{"symbol": o["symbol"], "sec_type": o["sec_type"], "action": o["action"], "order_type": o["order_type"],
+                    "remaining": float(o["remaining"]), "status": o["status"]}
+                   for o in resting if (o["account"], o["con_id"]) not in held]
+        return Verdict(authoritative=True, flat=not positions and not resting, positions=len(positions), resting_orders=len(resting),
+                       unprotected_positions=unprotected, orphan_orders=orphans, ignored_protective_orders=ignored_total,
+                       fingerprint=fingerprint(snap, expected_account), account_suffix=suffix)
+    except Exception as exc:                                    # noqa: BLE001 - defence in depth: doubt is never flat
+        return Verdict(authoritative=False, flat=None, reasons=[f"internal_error:{type(exc).__name__}"], account_suffix=suffix)
 
 
 def snapshots_match(a: Verdict, b: Verdict) -> bool:
-    """Two snapshots prove an unchanged account only if BOTH are authoritative and their fingerprints are equal."""
+    """Both authoritative with equal fingerprints: the account was UNCHANGED AS OBSERVED at the two reads. It does not prove that
+    nothing happened in between."""
     return bool(a.authoritative and b.authoritative and a.fingerprint and a.fingerprint == b.fingerprint)
 
 
-def compare_with_ledger(verdict: Verdict, snap: dict, ledger_open: Iterable[dict]) -> dict:
-    """Optional diagnostic: open ledger rows (``{"symbol", "quantity"}``) against the broker's positions. Only meaningful for
-    an authoritative snapshot; otherwise nothing is concluded."""
+def compare_with_ledger(verdict: Verdict, snap: dict, ledger_open: Iterable[dict], expected_account: str) -> dict:
+    """Diagnostic comparison of open ledger rows against the broker's positions, by ACCOUNT and CONTRACT. A ledger row must carry
+    ``account``, ``con_id`` and ``quantity``; a row that cannot be matched exactly makes the comparison impossible rather than
+    approximate. Meaningful only for an authoritative snapshot."""
     if not verdict.authoritative:
         return {"compared": False, "reason": "snapshot_not_authoritative"}
-    broker = {}
-    for p in snap["positions"]:
-        if _num(p["quantity"]) != 0.0:
-            broker[p["symbol"]] = broker.get(p["symbol"], 0.0) + float(p["quantity"])
-    ledger: dict = {}
-    for r in ledger_open:
-        sym, q = _text(r.get("symbol")) if isinstance(r, dict) else None, _num(r.get("quantity")) if isinstance(r, dict) else None
-        if sym is None or q is None:
-            return {"compared": False, "reason": "malformed_ledger_row"}
-        ledger[sym] = ledger.get(sym, 0.0) + q
+    try:
+        broker: dict = {}
+        for p in snap["positions"]:
+            if float(p["quantity"]) != 0.0:
+                key = (p["account"], p["con_id"])
+                broker[key] = broker.get(key, 0.0) + float(p["quantity"])
+        ledger: dict = {}
+        for r in ledger_open:
+            if not (isinstance(r, dict) and r.get("account") == expected_account and _is_int(r.get("con_id"), 1)
+                    and _num(r.get("quantity")) is not None):
+                return {"compared": False, "reason": "ledger_identity_insufficient"}
+            key = (r["account"], r["con_id"])
+            ledger[key] = ledger.get(key, 0.0) + float(r["quantity"])
+    except Exception:                                           # noqa: BLE001
+        return {"compared": False, "reason": "ledger_identity_insufficient"}
     return {
         "compared": True,
-        "in_broker_not_in_ledger": sorted(s for s in broker if s not in ledger),
-        "in_ledger_not_at_broker": sorted(s for s in ledger if s not in broker),
-        "quantity_mismatch": sorted(s for s in broker if s in ledger and abs(broker[s] - ledger[s]) > 1e-9),
+        "in_broker_not_in_ledger": sorted(k[1] for k in broker if k not in ledger),
+        "in_ledger_not_at_broker": sorted(k[1] for k in ledger if k not in broker),
+        "quantity_mismatch": sorted(k[1] for k in broker if k in ledger and abs(broker[k] - ledger[k]) > 1e-9),
     }
 
 
 async def take_and_assess(broker: Any, expected_account: str) -> tuple[Verdict, Optional[dict]]:
-    """Ask the broker for a fresh snapshot and judge it. A broker without the read, or one that raises, is
-    non-authoritative with a stable reason: never an exception to the caller, never flat."""
+    """Ask the broker for a snapshot and judge it. A broker without the read, or one that raises, is non-authoritative with a
+    stable reason: never an exception to the caller, never flat."""
+    suffix = expected_account[-4:] if isinstance(expected_account, str) else None
     reader = getattr(broker, "read_account_snapshot", None)
     if reader is None:
-        return Verdict(False, None, ["broker_has_no_authoritative_snapshot_read"],
-                       account_suffix=expected_account[-4:] if isinstance(expected_account, str) else None), None
+        return Verdict(False, None, ["broker_has_no_authoritative_snapshot_read"], account_suffix=suffix), None
     try:
         snap = await reader()
     except Exception as exc:                                   # noqa: BLE001 - the type name is the only thing reported
-        return Verdict(False, None, [f"snapshot_read_failed:{type(exc).__name__}"],
-                       account_suffix=expected_account[-4:] if isinstance(expected_account, str) else None), None
+        return Verdict(False, None, [f"snapshot_read_failed:{type(exc).__name__}"], account_suffix=suffix), None
     return assess(snap, expected_account), snap if isinstance(snap, dict) else None

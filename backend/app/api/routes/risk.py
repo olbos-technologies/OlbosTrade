@@ -255,33 +255,38 @@ async def get_reconciliation_history(limit: int = 20):
     }
 
 
-@router.get("/reconciliation/authoritative", dependencies=[Depends(require_api_key), Depends(rate_limit)])
-async def authoritative_reconciliation(expected_account: str):
+class AuthoritativeReconciliationRequest(BaseModel):
+    expected_account: str
+
+
+@router.post("/reconciliation/authoritative", dependencies=[Depends(require_api_key_configured), Depends(rate_limit)])
+async def authoritative_reconciliation(body: AuthoritativeReconciliationRequest):
     """Strictly read-only, whole-account snapshot judged by ``services.authoritative_reconciliation``.
 
-    Needs NO broker write permission and sends only allowlisted read messages, so it is the check to run on a deployment
-    whose broker writes are disabled. `authoritative: false` (with reasons) means the answer is UNKNOWN, never flat. The
-    caller names the paper account it expects; a session on any other account is non-authoritative. The response carries
-    symbols and quantities for the operator, so it sits behind the API key.
+    Operator-only: it uses the process-wide operator broker, so it requires the operator key (SECRET_KEY must be configured; the
+    check is NOT skipped when it is empty) — a tenant session never holds that key. The expected paper account is a request BODY
+    field, not a URL parameter, so it does not land in access logs, and the response carries only its last four characters.
+    Needs no broker write permission and sends only allowlisted read messages. `authoritative: false` (with reasons) means the
+    answer is UNKNOWN, never flat.
     """
     from app.broker.broker_factory import get_broker
     from app.services.authoritative_reconciliation import is_paper_account, take_and_assess
 
-    if not is_paper_account(expected_account):
+    if not is_paper_account(body.expected_account):
         raise HTTPException(status_code=422, detail={"error_code": "expected_account_must_be_a_paper_account"})
-    verdict, snap = await take_and_assess(get_broker(), expected_account)
-    body = verdict.as_dict()
+    verdict, snap = await take_and_assess(get_broker(), body.expected_account)
+    out = verdict.as_dict()
     if verdict.authoritative and snap is not None:
-        body["positions_detail"] = [
+        out["positions_detail"] = [
             {"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"])}
             for p in snap["positions"] if float(p["quantity"]) != 0.0
         ]
-        body["orders_detail"] = [
+        out["orders_detail"] = [
             {"symbol": o["symbol"], "sec_type": o["sec_type"], "action": o["action"], "order_type": o["order_type"],
              "remaining": float(o["remaining"]), "status": o["status"]}
             for o in snap["orders"] if o["status"] in ("PreSubmitted", "Submitted", "PendingSubmit", "PendingCancel", "ApiPending", "Inactive")
         ]
-    return body
+    return out
 
 
 @router.post("/reconciliation/run", dependencies=[Depends(require_api_key), Depends(rate_limit)])

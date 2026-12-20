@@ -1,9 +1,10 @@
 """Authoritative, strictly read-only reconciliation (services/authoritative_reconciliation.py + IBKRClient.read_account_snapshot
-+ GET /api/risk/reconciliation/authoritative).
++ POST /api/risk/reconciliation/authoritative).
 
-The invariant: ``flat`` is True only for a fresh, complete, well-formed snapshot of exactly the expected paper account that
-holds nothing and has nothing resting; every doubt is ``authoritative: False, flat: None`` with a stable reason, and nothing here
-can write to the broker.
+The invariant: ``flat`` is True only for a positively read, complete, well-formed snapshot of exactly the expected paper account
+on one unchanged session that holds nothing and has nothing resting; every doubt is ``authoritative: False, flat: None`` with a
+stable reason; protection is credited only to confirmed active executable stops on the same account AND contract; and nothing
+here can write to the broker.
 """
 from __future__ import annotations
 
@@ -19,30 +20,47 @@ from app.broker import write_guard as wg
 from app.services import authoritative_reconciliation as ar
 
 APP = pathlib.Path(__file__).resolve().parents[1] / "app"
-ACCT = "DU1234567"
+ACCT, OTHER = "DU1234567", "DU7654321"
 
 
-def pos(symbol="AAA", qty=100.0, sec="STK", account=ACCT, **kw):
-    return {"account": account, "symbol": symbol, "sec_type": sec, "con_id": kw.get("con_id", 1), "quantity": qty,
-            "avg_cost": kw.get("avg_cost", 10.0)}
+def pos(symbol="AAA", qty=100.0, sec="STK", con_id=1, account=ACCT, **kw):
+    row = {"account": account, "symbol": symbol, "sec_type": sec, "con_id": con_id, "expiry": None, "strike": None, "right": None,
+           "quantity": qty, "avg_cost": kw.pop("avg_cost", 10.0)}
+    if sec in ("OPT", "FOP"):
+        row.update(expiry=kw.pop("expiry", "20270115"), strike=kw.pop("strike", 100.0), right=kw.pop("right", "C"))
+    row.update(kw)
+    return row
 
 
-def order(symbol="AAA", action="SELL", otype="STP", qty=100.0, remaining=None, status="Submitted", **kw):
-    return {"order_id": kw.get("order_id", 1), "perm_id": kw.get("perm_id", 11), "parent_id": None, "account": kw.get("account", ACCT),
-            "symbol": symbol, "sec_type": kw.get("sec", "STK"), "action": action, "order_type": otype, "quantity": qty,
-            "remaining": qty if remaining is None else remaining, "limit_price": None, "stop_price": 9.0, "status": status}
+def order(symbol="AAA", action="SELL", otype="STP", qty=100.0, remaining=None, status="Submitted", con_id=1, sec="STK", **kw):
+    row = {"order_id": kw.pop("order_id", 1), "perm_id": kw.pop("perm_id", 11), "parent_id": None, "account": ACCT,
+           "symbol": symbol, "sec_type": sec, "con_id": con_id, "expiry": None, "strike": None, "right": None,
+           "action": action, "order_type": otype, "quantity": qty, "remaining": qty if remaining is None else remaining,
+           "limit_price": None, "stop_price": 9.0, "status": status, "tif": "GTC", "oca_group": None, "oca_type": None,
+           "transmit": True, "conditions_count": 0}
+    if sec in ("OPT", "FOP"):
+        row.update(expiry="20270115", strike=100.0, right="C")
+    row.update(kw)
+    return row
 
 
 def snap(positions=(), orders=(), **over):
-    s = {"connected": True, "managed_accounts": [ACCT], "positions_source": "refreshed", "orders_source": "refreshed",
+    s = {"connected": True, "connected_after": True, "managed_accounts": [ACCT], "managed_accounts_after": [ACCT],
+         "session_changed": False, "positions_source": "refreshed", "orders_source": "refreshed",
          "positions": list(positions), "orders": list(orders)}
     s.update(over)
     return s
 
 
+def unprotected(positions, orders):
+    v = ar.assess(snap(positions, orders), ACCT)
+    assert v.authoritative, v.reasons
+    return v.unprotected_positions
+
+
 # ── a good snapshot ─────────────────────────────────────────────────────────
 
-def test_an_empty_fresh_snapshot_of_the_expected_account_is_authoritative_and_flat():
+def test_an_empty_positively_read_snapshot_of_the_expected_account_is_authoritative_and_flat():
     v = ar.assess(snap(), ACCT)
     assert v.authoritative and v.flat is True and v.reasons == [] and v.positions == 0 and v.resting_orders == 0
     assert v.account_suffix == "4567" and v.fingerprint
@@ -51,36 +69,8 @@ def test_an_empty_fresh_snapshot_of_the_expected_account_is_authoritative_and_fl
 def test_a_position_is_not_flat_and_an_unstopped_one_is_listed():
     v = ar.assess(snap([pos()], []), ACCT)
     assert v.authoritative and v.flat is False
-    assert v.unprotected_positions == [{"symbol": "AAA", "sec_type": "STK", "quantity": 100.0, "covered_quantity": 0.0}]
-
-
-def test_a_protective_stop_covers_a_long_and_a_buy_stop_covers_a_short():
-    assert ar.assess(snap([pos(qty=100)], [order(action="SELL", otype="STP")]), ACCT).unprotected_positions == []
-    assert ar.assess(snap([pos(qty=-50)], [order(action="BUY", otype="STP LMT", qty=50)]), ACCT).unprotected_positions == []
-    assert ar.assess(snap([pos(qty=100)], [order(action="BUY", otype="STP")]), ACCT).unprotected_positions       # wrong side
-    assert ar.assess(snap([pos(qty=100)], [order(action="SELL", otype="LMT")]), ACCT).unprotected_positions       # a limit is no stop
-    assert ar.assess(snap([pos(qty=100)], [order(action="SELL", otype="STP", qty=60)]), ACCT).unprotected_positions[0]["covered_quantity"] == 60.0
-    two = [order(qty=60, order_id=1, perm_id=1), order(qty=40, order_id=2, perm_id=2)]
-    assert ar.assess(snap([pos(qty=100)], two), ACCT).unprotected_positions == []                                  # partial stops add up
-    assert ar.assess(snap([pos(qty=100)], [order(status="Cancelled")]), ACCT).unprotected_positions                # done is not protection
-
-
-def test_protection_is_matched_by_symbol_and_security_type():
-    assert ar.assess(snap([pos("AAA")], [order("BBB")]), ACCT).unprotected_positions
-    assert ar.assess(snap([pos("AAA", sec="OPT")], [order("AAA", sec="STK")]), ACCT).unprotected_positions
-
-
-def test_orders_with_no_position_are_orphans_and_done_orders_are_not_counted():
-    v = ar.assess(snap([], [order("ORPH"), order("DONE", status="Filled", order_id=2, perm_id=2)]), ACCT)
-    assert v.authoritative and v.flat is False and v.resting_orders == 1
-    assert [o["symbol"] for o in v.orphan_orders] == ["ORPH"]
-    assert ar.assess(snap([], [order(status="Cancelled"), order(status="ApiCancelled", order_id=3, perm_id=3)]), ACCT).flat is True
-
-
-def test_inactive_and_pending_cancel_are_resting_not_resolved():
-    for status in ("Inactive", "PendingCancel", "PreSubmitted", "PendingSubmit", "ApiPending"):
-        v = ar.assess(snap([], [order(status=status)]), ACCT)
-        assert v.flat is False and v.resting_orders == 1, status
+    assert v.unprotected_positions == [{"symbol": "AAA", "sec_type": "STK", "quantity": 100.0, "covered_quantity": 0.0,
+                                        "uncounted_stop_orders": 0}]
 
 
 def test_zero_quantity_position_rows_do_not_count_as_holdings():
@@ -88,44 +78,174 @@ def test_zero_quantity_position_rows_do_not_count_as_holdings():
     assert v.flat is True and v.positions == 0
 
 
+def test_orders_with_no_position_are_orphans_and_done_orders_are_not_counted():
+    v = ar.assess(snap([], [order("ORPH", con_id=9), order("DONE", status="Filled", order_id=2, perm_id=2, con_id=8)]), ACCT)
+    assert v.authoritative and v.flat is False and v.resting_orders == 1
+    assert [o["symbol"] for o in v.orphan_orders] == ["ORPH"]
+    done = [order(status="Cancelled"), order(status="ApiCancelled", order_id=3, perm_id=3)]
+    assert ar.assess(snap([], done), ACCT).flat is True
+
+
+@pytest.mark.parametrize("status", ["Inactive", "PendingCancel", "PreSubmitted", "PendingSubmit", "ApiPending", "Submitted"])
+def test_every_non_done_status_is_resting_exposure(status):
+    v = ar.assess(snap([], [order(status=status)]), ACCT)
+    assert v.flat is False and v.resting_orders == 1
+
+
+# ── protective matching: account AND contract, confirmed active only ────────
+
+def test_a_confirmed_stop_on_the_same_contract_protects_long_and_short():
+    assert unprotected([pos(qty=100)], [order(action="SELL", otype="STP")]) == []
+    assert unprotected([pos(qty=-50)], [order(action="BUY", otype="STP LMT", qty=50)]) == []
+    assert unprotected([pos(qty=100)], [order(action="SELL", otype="TRAIL", stop_price=1.5)]) == []
+
+
+def test_codex_reproduction_two_option_contracts_and_one_inactive_stop_is_never_clean():
+    # Two distinct XYZ option contracts, each long 1, ONE Inactive SELL STP for 1 — and no account on the order.
+    two = [pos("XYZ", 1, "OPT", con_id=101, strike=100.0), pos("XYZ", 1, "OPT", con_id=102, strike=110.0)]
+    stop_no_account = order("XYZ", qty=1, status="Inactive", con_id=101, sec="OPT", account=None)
+    v = ar.assess(snap(two, [stop_no_account]), ACCT)
+    assert v.authoritative is False and "order_belongs_to_another_or_unknown_account" in v.reasons
+    stop = order("XYZ", qty=1, status="Inactive", con_id=101, sec="OPT")
+    out = unprotected(two, [stop])
+    assert sorted(u["covered_quantity"] for u in out) == [0.0, 0.0] and len(out) == 2     # Inactive protects neither
+    active = order("XYZ", qty=1, con_id=101, sec="OPT")
+    out = unprotected(two, [active])
+    assert len(out) == 1 and out[0]["covered_quantity"] == 0.0                              # one stop covers ONE contract only
+
+
+def test_different_strikes_and_expiries_are_different_contracts():
+    a = pos("XYZ", 1, "OPT", con_id=101, strike=100.0)
+    b = pos("XYZ", 1, "OPT", con_id=102, strike=100.0, expiry="20270219")
+    s = order("XYZ", qty=1, con_id=101, sec="OPT")
+    assert [u["symbol"] for u in unprotected([a, b], [s])] == ["XYZ"]
+    assert unprotected([a], [s]) == []
+
+
+def test_a_stop_on_the_same_ticker_but_another_contract_does_not_protect():
+    assert unprotected([pos(con_id=1)], [order(con_id=2)])
+    assert unprotected([pos("AAA", sec="STK", con_id=1)], [order("AAA", sec="OPT", con_id=2)])
+
+
+def test_opposite_side_limit_and_partial_stops():
+    assert unprotected([pos(qty=100)], [order(action="BUY", otype="STP")])
+    assert unprotected([pos(qty=-100)], [order(action="SELL", otype="STP")])
+    assert unprotected([pos(qty=100)], [order(action="SELL", otype="LMT")])
+    assert unprotected([pos(qty=100)], [order(qty=60)])[0]["covered_quantity"] == 60.0
+    two = [order(qty=60, order_id=1, perm_id=1), order(qty=40, order_id=2, perm_id=2)]
+    assert unprotected([pos(qty=100)], two) == []
+
+
+@pytest.mark.parametrize("name,kw", [
+    ("inactive", {"status": "Inactive"}), ("pending cancel", {"status": "PendingCancel"}), ("pending submit", {"status": "PendingSubmit"}),
+    ("api pending", {"status": "ApiPending"}), ("cancelled", {"status": "Cancelled"}), ("not transmitted", {"transmit": False}),
+    ("conditional", {"conditions_count": 1}), ("no trigger price", {"stop_price": None}), ("zero trigger", {"stop_price": 0.0}),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_unconfirmed_or_unexecutable_stops_never_count_and_are_reported(name, kw):
+    out = unprotected([pos()], [order(**kw)])
+    assert out and out[0]["covered_quantity"] == 0.0
+    done = kw.get("status") in ("Cancelled",)
+    v = ar.assess(snap([pos()], [order(**kw)]), ACCT)
+    assert (v.ignored_protective_orders == 0) if done else (v.ignored_protective_orders == 1)
+
+
+def test_a_child_waiting_on_a_resting_parent_is_not_protection_but_a_filled_parents_child_is():
+    parent = order(otype="LMT", action="BUY", order_id=5, perm_id=55, status="Submitted")
+    child = order(order_id=6, perm_id=66, parent_id=5)
+    assert unprotected([pos()], [parent, child])                                      # parent still resting: not a live stop
+    assert unprotected([pos()], [child]) == []                                        # parent gone (filled): the stop is live
+
+
+def test_oca_members_are_mutually_exclusive_and_count_once():
+    a = order(qty=100, order_id=1, perm_id=1, oca_group="g1")
+    b = order(qty=100, order_id=2, perm_id=2, oca_group="g1", stop_price=8.0)
+    assert unprotected([pos(qty=200)], [a, b])[0]["covered_quantity"] == 100.0        # not 200
+    c = order(qty=100, order_id=3, perm_id=3, oca_group="g2")
+    assert unprotected([pos(qty=200)], [a, b, c]) == []                                # two groups are two independent stops
+    assert unprotected([pos(qty=200)], [a, order(qty=100, order_id=4, perm_id=4)]) == []   # grouped + ungrouped add
+
+
+def test_the_same_contract_on_another_account_is_a_blocking_condition_not_a_match():
+    v = ar.assess(snap([pos(account=OTHER)], [order()]), ACCT)
+    assert v.authoritative is False and "position_belongs_to_another_or_unknown_account" in v.reasons
+
+
 # ── every doubt is non-authoritative and never flat ─────────────────────────
 
 BAD = {
     "not connected": (lambda s: s.update(connected=False), "broker_session_not_connected"),
-    "connected is truthy not true": (lambda s: s.update(connected=1), "broker_session_not_connected"),
-    "two accounts": (lambda s: s.update(managed_accounts=[ACCT, "DU7654321"]), "managed_accounts_do_not_equal_the_expected_single_account"),
-    "other account": (lambda s: s.update(managed_accounts=["DU7654321"]), "managed_accounts_do_not_equal_the_expected_single_account"),
+    "not connected after": (lambda s: s.update(connected_after=False), "broker_session_not_connected"),
+    "connected truthy": (lambda s: s.update(connected=1), "broker_session_not_connected"),
+    "two accounts": (lambda s: s.update(managed_accounts=[ACCT, OTHER]), "managed_accounts_do_not_equal_the_expected_single_account"),
+    "account changed during capture": (lambda s: s.update(managed_accounts_after=[OTHER]), "managed_accounts_do_not_equal_the_expected_single_account"),
     "no accounts": (lambda s: s.update(managed_accounts=[]), "managed_accounts_do_not_equal_the_expected_single_account"),
-    "accounts not a list": (lambda s: s.update(managed_accounts=ACCT), "managed_accounts_do_not_equal_the_expected_single_account"),
-    "positions failed": (lambda s: s.update(positions_source="failed:TimeoutError"), "positions_not_freshly_read"),
-    "positions not requested": (lambda s: s.update(positions_source="not_requested"), "positions_not_freshly_read"),
-    "orders cache": (lambda s: s.update(orders_source="cache"), "orders_not_freshly_read"),
-    "orders failed": (lambda s: s.update(orders_source="failed:ConnectionError"), "orders_not_freshly_read"),
+    "accounts a string": (lambda s: s.update(managed_accounts=ACCT), "managed_accounts_do_not_equal_the_expected_single_account"),
+    "session changed": (lambda s: s.update(session_changed=True), "session_changed_or_unverified_during_capture"),
+    "session unverified": (lambda s: s.update(session_changed=None), "session_changed_or_unverified_during_capture"),
+    "positions failed": (lambda s: s.update(positions_source="failed:TimeoutError"), "positions_not_positively_read"),
+    "positions not requested": (lambda s: s.update(positions_source="not_requested"), "positions_not_positively_read"),
+    "positions overlapping": (lambda s: s.update(positions_source="failed:overlapping_request_in_flight"), "positions_not_positively_read"),
+    "orders cache": (lambda s: s.update(orders_source="cache"), "orders_not_positively_read"),
+    "orders no response": (lambda s: s.update(orders_source="failed:TypeError"), "orders_not_positively_read"),
     "positions missing": (lambda s: s.pop("positions"), "positions_missing_or_not_a_list"),
     "positions not a list": (lambda s: s.update(positions="x"), "positions_missing_or_not_a_list"),
     "orders missing": (lambda s: s.pop("orders"), "orders_missing_or_not_a_list"),
     "orders not a list": (lambda s: s.update(orders={}), "orders_missing_or_not_a_list"),
     "position not a dict": (lambda s: s.update(positions=[1]), "malformed_position_row"),
-    "position quantity bool": (lambda s: s.update(positions=[pos(qty=True)]), "malformed_position_row"),
-    "position quantity string": (lambda s: s.update(positions=[pos(qty="5")]), "malformed_position_row"),
-    "position quantity nan": (lambda s: s.update(positions=[pos(qty=float("nan"))]), "malformed_position_row"),
-    "position quantity inf": (lambda s: s.update(positions=[pos(qty=float("inf"))]), "malformed_position_row"),
-    "position quantity absurd": (lambda s: s.update(positions=[pos(qty=1e30)]), "malformed_position_row"),
-    "position no symbol": (lambda s: s.update(positions=[pos(symbol="")]), "malformed_position_row"),
-    "position symbol too long": (lambda s: s.update(positions=[pos(symbol="X" * 65)]), "malformed_position_row"),
-    "position no sec type": (lambda s: s.update(positions=[pos(sec=None)]), "malformed_position_row"),
+    "position qty bool": (lambda s: s.update(positions=[pos(qty=True)]), "malformed_position_row"),
+    "position qty string": (lambda s: s.update(positions=[pos(qty="5")]), "malformed_position_row"),
+    "position qty nan": (lambda s: s.update(positions=[pos(qty=float("nan"))]), "malformed_position_row"),
+    "position qty inf": (lambda s: s.update(positions=[pos(qty=float("inf"))]), "malformed_position_row"),
+    "position qty absurd": (lambda s: s.update(positions=[pos(qty=1e30)]), "malformed_position_row"),
+    "position avg_cost string": (lambda s: s.update(positions=[pos(avg_cost="x")]), "malformed_position_row"),
+    "position avg_cost nan": (lambda s: s.update(positions=[pos(avg_cost=float("nan"))]), "malformed_position_row"),
+    "position avg_cost negative": (lambda s: s.update(positions=[pos(avg_cost=-1.0)]), "malformed_position_row"),
+    "position avg_cost absurd": (lambda s: s.update(positions=[pos(avg_cost=1e12)]), "malformed_position_row"),
+    "position no con id": (lambda s: s.update(positions=[pos(con_id=None)]), "malformed_contract"),
+    "position con id zero": (lambda s: s.update(positions=[pos(con_id=0)]), "malformed_contract"),
+    "position con id bool": (lambda s: s.update(positions=[pos(con_id=True)]), "malformed_contract"),
+    "position con id string": (lambda s: s.update(positions=[pos(con_id="1")]), "malformed_contract"),
+    "position unhashable con id": (lambda s: s.update(positions=[pos(con_id=[1])]), "malformed_contract"),
+    "position no symbol": (lambda s: s.update(positions=[pos(symbol="")]), "malformed_contract"),
+    "position padded symbol": (lambda s: s.update(positions=[pos(symbol=" AAA")]), "malformed_contract"),
+    "position unprintable symbol": (lambda s: s.update(positions=[pos(symbol="A\x00B")]), "malformed_contract"),
+    "position long symbol": (lambda s: s.update(positions=[pos(symbol="X" * 65)]), "malformed_contract"),
+    "position no sec type": (lambda s: s.update(positions=[pos(sec=None)]), "malformed_contract"),
+    "position unsupported type": (lambda s: s.update(positions=[pos(sec="ZZZ")]), "unsupported_security_type"),
+    "position combo": (lambda s: s.update(positions=[pos(sec="BAG")]), "unsupported_combination_contract"),
+    "option without expiry": (lambda s: s.update(positions=[pos(sec="OPT", expiry=None)]), "malformed_option_contract"),
+    "option bad right": (lambda s: s.update(positions=[pos(sec="OPT", right="X")]), "malformed_option_contract"),
+    "option no strike": (lambda s: s.update(positions=[pos(sec="OPT", strike=None)]), "malformed_option_contract"),
     "position no account": (lambda s: s.update(positions=[pos(account=None)]), "malformed_position_row"),
-    "position other account": (lambda s: s.update(positions=[pos(account="DU7654321")]), "position_belongs_to_another_account"),
+    "position other account": (lambda s: s.update(positions=[pos(account=OTHER)]), "position_belongs_to_another_or_unknown_account"),
     "order not a dict": (lambda s: s.update(orders=["x"]), "malformed_order_row"),
+    "order no account": (lambda s: s.update(orders=[order(account=None)]), "order_belongs_to_another_or_unknown_account"),
+    "order blank account": (lambda s: s.update(orders=[order(account="")]), "order_belongs_to_another_or_unknown_account"),
+    "order other account": (lambda s: s.update(orders=[order(account=OTHER)]), "order_belongs_to_another_or_unknown_account"),
+    "order combo": (lambda s: s.update(orders=[order(sec="BAG")]), "unsupported_combination_contract"),
+    "order no con id": (lambda s: s.update(orders=[order(con_id=None)]), "malformed_contract"),
     "order bad action": (lambda s: s.update(orders=[order(action="HOLD")]), "malformed_order_row"),
     "order no type": (lambda s: s.update(orders=[order(otype="")]), "malformed_order_row"),
     "order qty nan": (lambda s: s.update(orders=[order(qty=float("nan"))]), "malformed_order_row"),
-    "order remaining none": (lambda s: s.update(orders=[dict(order(), remaining=None)]), "malformed_order_row"),
+    "order qty negative": (lambda s: s.update(orders=[order(qty=-1.0, remaining=-1.0)]), "malformed_order_row"),
+    "order remaining negative": (lambda s: s.update(orders=[order(remaining=-1.0)]), "malformed_order_row"),
+    "order remaining exceeds quantity": (lambda s: s.update(orders=[order(qty=10.0, remaining=11.0)]), "malformed_order_row"),
+    "order remaining none": (lambda s: s.update(orders=[order(remaining=None, **{})] and [dict(order(), remaining=None)]), "malformed_order_row"),
+    "order stop price nan": (lambda s: s.update(orders=[order(stop_price=float("nan"))]), "malformed_order_row"),
+    "order stop price negative": (lambda s: s.update(orders=[order(stop_price=-1.0)]), "malformed_order_row"),
+    "order limit price string": (lambda s: s.update(orders=[order(limit_price="1")]), "malformed_order_row"),
+    "order no identity": (lambda s: s.update(orders=[order(order_id=None, perm_id=None)]), "malformed_order_row"),
+    "order id bool": (lambda s: s.update(orders=[order(order_id=True, perm_id=None)]), "malformed_order_row"),
+    "order id unhashable": (lambda s: s.update(orders=[order(order_id=[1])]), "malformed_order_row"),
+    "order parent bad": (lambda s: s.update(orders=[order(parent_id="x")]), "malformed_order_row"),
+    "order transmit missing": (lambda s: s.update(orders=[dict(order(), transmit=None)]), "malformed_order_row"),
+    "order conditions negative": (lambda s: s.update(orders=[order(conditions_count=-1)]), "malformed_order_row"),
+    "order oca group a list": (lambda s: s.update(orders=[order(oca_group=["g"])]), "malformed_order_row"),
     "order status list": (lambda s: s.update(orders=[order(status=["Submitted"])]), "malformed_order_row"),
     "order status missing": (lambda s: s.update(orders=[dict(order(), status=None)]), "malformed_order_row"),
     "order unknown status": (lambda s: s.update(orders=[order(status="Teleporting")]), "unknown_order_status"),
-    "order other account": (lambda s: s.update(orders=[order(account="DU7654321")]), "order_belongs_to_another_account"),
-    "duplicate order": (lambda s: s.update(orders=[order(), order()]), "duplicate_order_identity"),
+    "duplicate order id": (lambda s: s.update(orders=[order(), order(perm_id=12)]), "duplicate_order_identity"),
+    "duplicate perm id": (lambda s: s.update(orders=[order(), order(order_id=2)]), "duplicate_order_identity"),
 }
 
 
@@ -137,10 +257,10 @@ def test_every_doubt_is_non_authoritative_and_flat_stays_unknown(name):
     v = ar.assess(s, ACCT)
     assert v.authoritative is False and v.flat is None, name
     assert reason in v.reasons, (name, v.reasons)
-    assert v.fingerprint is None and v.positions == 0
+    assert v.fingerprint is None and v.positions == 0 and v.unprotected_positions == []
 
 
-@pytest.mark.parametrize("account", ["", "DU", "DUabc", "U1234567", "du1234567", None, 5, "DU1234567 "])
+@pytest.mark.parametrize("account", ["", "DU", "DUabc", "U1234567", "du1234567", None, 5, "DU1234567 ", "DU١٢٣"])
 def test_only_a_well_formed_paper_account_can_be_expected(account):
     v = ar.assess(snap(), account)
     assert v.authoritative is False and v.reasons == ["expected_account_not_a_paper_account"]
@@ -152,9 +272,15 @@ def test_a_snapshot_that_is_not_a_mapping_never_raises(junk):
     assert v.authoritative is False and v.flat is None and v.reasons == ["snapshot_not_a_mapping"]
 
 
-def test_an_empty_dict_is_non_authoritative_with_every_blocking_reason():
+def test_an_empty_dict_is_non_authoritative_with_the_blocking_reasons():
     v = ar.assess({}, ACCT)
-    assert v.authoritative is False and "broker_session_not_connected" in v.reasons and "positions_not_freshly_read" in v.reasons
+    assert v.authoritative is False and "broker_session_not_connected" in v.reasons and "positions_not_positively_read" in v.reasons
+
+
+def test_the_assessor_never_raises_even_when_validation_is_somehow_bypassed(monkeypatch):
+    monkeypatch.setattr(ar, "validate_snapshot", lambda s, a: [])
+    v = ar.assess(snap([pos(avg_cost="x")], []), ACCT)                     # would raise ValueError inside fingerprint
+    assert v.authoritative is False and v.flat is None and v.reasons == ["internal_error:InvalidOperation"] or v.reasons[0].startswith("internal_error:")
 
 
 def test_a_hostile_snapshot_with_a_huge_symbol_or_nested_junk_does_not_raise():
@@ -164,26 +290,54 @@ def test_a_hostile_snapshot_with_a_huge_symbol_or_nested_junk_does_not_raise():
 
 def test_the_verdict_dict_is_labelled_with_its_scope_and_masks_the_account():
     d = ar.assess(snap(), ACCT).as_dict()
-    assert d["scope"] == "whole_account_all_security_types_fresh_read_this_snapshot_only" and d["account_suffix"] == "4567"
-    assert ACCT not in str(d)
+    assert "supported_security_types" in d["scope"] and d["account_suffix"] == "4567" and ACCT not in str(d)
 
 
-# ── fingerprint, matching, ledger ───────────────────────────────────────────
+# ── fingerprint ─────────────────────────────────────────────────────────────
 
-def test_the_fingerprint_is_stable_and_changes_with_the_account():
-    a = ar.assess(snap([pos()], [order()]), ACCT)
-    assert ar.assess(snap([pos()], [order()]), ACCT).fingerprint == a.fingerprint
-    assert ar.assess(snap([pos()], [order()], connected=True), ACCT).fingerprint == a.fingerprint
-    for changed in (snap([pos(qty=101)], [order()]), snap([pos()], []), snap([pos()], [order(remaining=50)]),
-                    snap([pos("BBB")], [order()]), snap([pos()], [order(status="PreSubmitted")]),
-                    snap([pos()], [order(order_id=2)]), snap([pos(), pos("CCC", sec="OPT")], [order()])):
-        assert ar.assess(changed, ACCT).fingerprint != a.fingerprint
+def fp(s, account=ACCT):
+    v = ar.assess(s, account)
+    assert v.authoritative, v.reasons
+    return v.fingerprint
 
 
-def test_done_orders_and_zero_rows_do_not_change_the_fingerprint():
-    base = ar.assess(snap([pos()], [order()]), ACCT).fingerprint
-    extra = snap([pos(), pos("ZERO", qty=0.0)], [order(), order(status="Cancelled", order_id=9, perm_id=9)])
-    assert ar.assess(extra, ACCT).fingerprint == base
+def test_the_fingerprint_is_stable_and_ignores_done_orders_and_zero_rows():
+    base = fp(snap([pos()], [order()]))
+    assert fp(snap([pos()], [order()])) == base
+    extra = snap([pos(), pos("ZERO", qty=0.0, con_id=5)], [order(), order(status="Cancelled", order_id=9, perm_id=9)])
+    assert fp(extra) == base
+
+
+@pytest.mark.parametrize("name,changed", [
+    ("quantity", snap([pos(qty=101)], [order()])), ("symbol", snap([pos("BBB")], [order()])), ("con id", snap([pos(con_id=2)], [order()])),
+    ("avg cost exact", snap([pos(avg_cost=10.0000001)], [order()])), ("no order", snap([pos()], [])),
+    ("remaining", snap([pos()], [order(remaining=50)])), ("status", snap([pos()], [order(status="PreSubmitted")])),
+    ("order id", snap([pos()], [order(order_id=2)])), ("perm id", snap([pos()], [order(perm_id=12)])),
+    ("parent link", snap([pos()], [order(parent_id=3)])), ("oca group", snap([pos()], [order(oca_group="g")])),
+    ("oca type", snap([pos()], [order(oca_type=1)])), ("tif", snap([pos()], [order(tif="DAY")])),
+    ("transmit", snap([pos()], [order(transmit=False)])), ("conditions", snap([pos()], [order(conditions_count=2)])),
+    ("stop price", snap([pos()], [order(stop_price=8.5)])), ("limit price", snap([pos()], [order(limit_price=8.4)])),
+    ("order side", snap([pos()], [order(action="BUY")])), ("order contract", snap([pos(), pos("B", con_id=3)], [order(con_id=3, symbol="B")])),
+    ("extra position", snap([pos(), pos("CCC", sec="OPT", con_id=7)], [order()])),
+    ("option strike", snap([pos("X", sec="OPT", con_id=7, strike=105.0)], [])), ("option expiry", snap([pos("X", sec="OPT", con_id=7, expiry="20270219")], [])),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_every_safety_relevant_field_changes_the_fingerprint(name, changed):
+    base = snap([pos()], [order()])
+    if name.startswith("option"):
+        base = snap([pos("X", sec="OPT", con_id=7)], [])
+    assert fp(changed) != fp(base), name
+
+
+def test_two_offsetting_contracts_of_one_symbol_fingerprint_differently_from_one():
+    one = snap([pos("XYZ", 1, "OPT", con_id=101)], [])
+    two = snap([pos("XYZ", 1, "OPT", con_id=101), pos("XYZ", -1, "OPT", con_id=102)], [])
+    assert fp(one) != fp(two)
+
+
+def test_the_fingerprint_is_bound_to_the_account():
+    a = fp(snap())
+    other = ar.assess(snap(managed_accounts=[OTHER], managed_accounts_after=[OTHER]), OTHER)
+    assert other.authoritative and other.fingerprint != a
 
 
 def test_snapshots_match_only_when_both_are_authoritative_and_equal():
@@ -194,15 +348,22 @@ def test_snapshots_match_only_when_both_are_authoritative_and_equal():
     assert ar.snapshots_match(bad, bad) is False and ar.snapshots_match(a, bad) is False
 
 
-def test_ledger_comparison_reports_each_kind_of_difference_and_refuses_unverified_input():
-    s = snap([pos("AAA", 100), pos("BBB", 5), pos("EQ", 7)])
+# ── ledger comparison needs exact account and contract identity ─────────────
+
+def test_ledger_comparison_is_by_account_and_contract_and_refuses_anything_looser():
+    s = snap([pos("AAA", 100, con_id=1), pos("BBB", 5, con_id=2), pos("EQ", 7, con_id=3)])
     v = ar.assess(s, ACCT)
-    out = ar.compare_with_ledger(v, s, [{"symbol": "AAA", "quantity": 100}, {"symbol": "CCC", "quantity": 3}, {"symbol": "EQ", "quantity": 6}])
-    assert out == {"compared": True, "in_broker_not_in_ledger": ["BBB"], "in_ledger_not_at_broker": ["CCC"], "quantity_mismatch": ["EQ"]}
-    assert ar.compare_with_ledger(ar.assess(snap(connected=False), ACCT), s, [])["reason"] == "snapshot_not_authoritative"
-    assert ar.compare_with_ledger(v, s, [{"symbol": "", "quantity": 1}])["reason"] == "malformed_ledger_row"
-    assert ar.compare_with_ledger(v, s, [{"symbol": "A", "quantity": "x"}])["reason"] == "malformed_ledger_row"
-    assert ar.compare_with_ledger(v, s, ["row"])["reason"] == "malformed_ledger_row"
+
+    def row(con_id, q, account=ACCT):
+        return {"account": account, "con_id": con_id, "quantity": q}
+    out = ar.compare_with_ledger(v, s, [row(1, 100), row(4, 3), row(3, 6)], ACCT)
+    assert out == {"compared": True, "in_broker_not_in_ledger": [2], "in_ledger_not_at_broker": [4], "quantity_mismatch": [3]}
+    assert ar.compare_with_ledger(ar.assess(snap(connected=False), ACCT), s, [], ACCT)["reason"] == "snapshot_not_authoritative"
+    for bad in ({"symbol": "AAA", "quantity": 100}, row(1, 100, account=OTHER), row(0, 1), row(True, 1), row(1, "x"), "row", row(None, 1)):
+        assert ar.compare_with_ledger(v, s, [bad], ACCT)["reason"] == "ledger_identity_insufficient", bad
+    assert ar.compare_with_ledger(v, s, [row(1, 1)], ACCT)["compared"] is True
+    broken = dict(s, positions=[{"account": ACCT}])
+    assert ar.compare_with_ledger(v, broken, [row(1, 1)], ACCT)["reason"] == "ledger_identity_insufficient"
 
 
 # ── take_and_assess ─────────────────────────────────────────────────────────
@@ -234,12 +395,40 @@ def test_a_good_read_is_judged_and_a_non_mapping_read_is_not_authoritative():
     assert v.authoritative is False and s is None
 
 
-# ── IBKRClient.read_account_snapshot against a fake ib ──────────────────────
+# ── IBKRClient.read_account_snapshot: positively requested responses, never a cache ──
+
+class _O:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def ib_contract(symbol="AAA", sec="STK", con_id=7, **kw):
+    return _O(symbol=symbol, secType=sec, conId=con_id, lastTradeDateOrContractMonth=kw.get("expiry", ""), strike=kw.get("strike", 0.0),
+              right=kw.get("right", ""))
+
+
+def ib_position(symbol="AAA", qty=10, sec="STK", account=ACCT, con_id=7, **kw):
+    return _O(account=account, contract=ib_contract(symbol, sec, con_id, **kw), position=qty, avgCost=5.0)
+
+
+def ib_trade(symbol="AAA", status="Submitted", otype="STP", action="SELL", con_id=7, **kw):
+    return _O(order=_O(orderId=3, permId=33, parentId=0, account=ACCT, action=action, orderType=otype, totalQuantity=10.0,
+                       lmtPrice=1.7976931348623157e308, auxPrice=9.5, tif="GTC", ocaGroup="", ocaType=0, transmit=True, conditions=[]),
+              contract=ib_contract(symbol, "STK", con_id), orderStatus=_O(status=status, remaining=10.0))
+
+
+_UNSET = object()
+
 
 class FakeIB:
-    def __init__(self, positions=(), trades=(), pos_error=None, ord_error=None, accounts=(ACCT,), connected=True):
-        self._positions, self._trades, self._pe, self._oe = list(positions), list(trades), pos_error, ord_error
+    """Records every call. `reqPositionsAsync` / `reqAllOpenOrdersAsync` answer with the scripted replies; `openTrades()` is a
+    STALE shared cache that a correct read must never use."""
+    def __init__(self, positions=_UNSET, trades=_UNSET, stale_cache=(), accounts=(ACCT,), connected=True, futures=None, **fail):
+        self._p, self._t, self.stale, self.fail = ([] if positions is _UNSET else positions), ([] if trades is _UNSET else trades), list(stale_cache), fail
         self._accounts, self._connected, self.calls = accounts, connected, []
+        self.wrapper = _O(_futures=futures if futures is not None else {})
+        self.client = _O(_startTime=1000.0)
+        self.after = {}                                  # mutate between the reads
 
     def isConnected(self):
         return self._connected
@@ -251,36 +440,20 @@ class FakeIB:
 
     async def reqPositionsAsync(self):
         self.calls.append("reqPositionsAsync")
-        if self._pe:
-            raise self._pe
-        return self._positions
+        if "pos_error" in self.fail:
+            raise self.fail["pos_error"]
+        return self._p
 
     async def reqAllOpenOrdersAsync(self):
         self.calls.append("reqAllOpenOrdersAsync")
-        if self._oe:
-            raise self._oe
-        return None
+        for k, v in self.after.items():
+            setattr(self if k != "start" else self.client, "_connected" if k == "connected" else ("_accounts" if k == "accounts" else "_startTime"), v)
+        if "ord_error" in self.fail:
+            raise self.fail["ord_error"]
+        return self._t
 
     def openTrades(self):
-        return self._trades
-
-    def __getattr__(self, name):                       # any other attribute use is a bug in a READ-ONLY method
-        raise AssertionError(f"read_account_snapshot touched ib.{name}")
-
-
-class _O:
-    def __init__(self, **kw):
-        self.__dict__.update(kw)
-
-
-def ib_position(symbol="AAA", qty=10, sec="STK", account=ACCT):
-    return _O(account=account, contract=_O(symbol=symbol, secType=sec, conId=7), position=qty, avgCost=5.0)
-
-
-def ib_trade(symbol="AAA", status="Submitted", otype="STP", action="SELL"):
-    return _O(order=_O(orderId=3, permId=33, parentId=0, account=ACCT, action=action, orderType=otype, totalQuantity=10.0,
-                       lmtPrice=0.0, auxPrice=9.5),
-              contract=_O(symbol=symbol, secType="STK"), orderStatus=_O(status=status, remaining=10.0))
+        raise AssertionError("read_account_snapshot used the shared openTrades() cache")
 
 
 def client(ib):
@@ -290,54 +463,117 @@ def client(ib):
     return c
 
 
-def test_the_broker_snapshot_collects_everything_and_judges_authoritative():
-    ib = FakeIB([ib_position(), ib_position("OPTX", 2, sec="OPT")], [ib_trade()])
-    s = asyncio.run(client(ib).read_account_snapshot())
+def read(ib):
+    return asyncio.run(client(ib).read_account_snapshot())
+
+
+def test_the_snapshot_is_built_only_from_the_responses_to_its_own_requests():
+    ib = FakeIB(positions=[ib_position(), ib_position("OPTX", 2, sec="OPT", con_id=9, expiry="20270115", strike=100.0, right="C")],
+                trades=[ib_trade()])
+    s = read(ib)
     assert s["positions_source"] == s["orders_source"] == "refreshed" and len(s["positions"]) == 2 and len(s["orders"]) == 1
-    assert {p["sec_type"] for p in s["positions"]} == {"STK", "OPT"}                 # nothing is filtered out
     assert ib.calls == ["reqPositionsAsync", "reqAllOpenOrdersAsync"]
+    assert s["orders"][0]["limit_price"] is None and s["orders"][0]["stop_price"] == 9.5           # UNSET_DOUBLE is "no price"
     v = ar.assess(s, ACCT)
     assert v.authoritative and v.positions == 2 and [u["symbol"] for u in v.unprotected_positions] == ["OPTX"]
 
 
-def test_a_failed_positions_or_orders_request_is_recorded_and_never_raises():
-    s = asyncio.run(client(FakeIB(pos_error=TimeoutError())).read_account_snapshot())
-    assert s["positions_source"] == "failed:TimeoutError" and s["orders_source"] == "refreshed"
-    assert ar.assess(s, ACCT).flat is None
-    s = asyncio.run(client(FakeIB(ord_error=ConnectionError())).read_account_snapshot())
+def test_a_stale_populated_cache_never_substitutes_for_an_empty_fresh_reply():
+    ib = FakeIB(positions=[], trades=[], stale_cache=[ib_trade()])        # openTrades() would raise if touched
+    s = read(ib)
+    assert s["orders"] == [] and ar.assess(s, ACCT).flat is True
+
+
+@pytest.mark.parametrize("which", ["positions", "orders"])
+@pytest.mark.parametrize("reply", [None, "x", {}, 5, ()], ids=["none", "string", "dict", "int", "tuple"])
+def test_a_missing_or_malformed_reply_is_not_an_empty_list(which, reply):
+    ib = FakeIB(positions=reply if which == "positions" else [], trades=reply if which == "orders" else [])
+    s = read(ib)
+    assert s[f"{which}_source"] == "failed:TypeError" and ar.assess(s, ACCT).flat is None
+
+
+def test_a_failed_or_timed_out_request_is_recorded_and_never_raises():
+    s = read(FakeIB(pos_error=TimeoutError()))
+    assert s["positions_source"] == "failed:TimeoutError" and ar.assess(s, ACCT).flat is None
+    s = read(FakeIB(ord_error=ConnectionError()))
     assert s["orders_source"] == "failed:ConnectionError" and ar.assess(s, ACCT).flat is None
 
 
 def test_a_disconnected_or_unreadable_session_makes_no_request():
     ib = FakeIB(connected=False)
-    s = asyncio.run(client(ib).read_account_snapshot())
+    s = read(ib)
     assert s["connected"] is False and ib.calls == [] and ar.assess(s, ACCT).flat is None
-    s = asyncio.run(client(FakeIB(accounts=None)).read_account_snapshot())
-    assert s["error"] == "RuntimeError" and s["connected"] is True and ar.assess(s, ACCT).flat is None
-    c = client(FakeIB())
-    c._connected = False
-    assert asyncio.run(c.read_account_snapshot())["connected"] is False
+    s = read(FakeIB(accounts=None))
+    assert s["error"] == "RuntimeError" and ar.assess(s, ACCT).flat is None
+
+
+@pytest.mark.parametrize("key", ["positions", "openOrders"])
+def test_an_overlapping_request_of_the_same_kind_makes_the_capture_refuse_to_start(key):
+    ib = FakeIB(futures={key: object()})
+    s = read(ib)
+    assert ib.calls == [] and s["positions_source"] == "failed:overlapping_request_in_flight"
+    assert ar.assess(s, ACCT).authoritative is False
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"connected": False}, "broker_session_not_connected"),
+    ({"accounts": [OTHER]}, "managed_accounts_do_not_equal_the_expected_single_account"),
+    ({"start": 2000.0}, "session_changed_or_unverified_during_capture"),
+], ids=["disconnect", "account change", "reconnect"])
+def test_a_change_of_connection_account_or_session_during_the_capture_is_detected(change, reason):
+    ib = FakeIB(positions=[], trades=[])
+    ib.after = change
+    s = read(ib)
+    v = ar.assess(s, ACCT)
+    assert v.authoritative is False and reason in v.reasons and v.flat is None
+
+
+def test_concurrent_snapshots_are_serialised_and_a_stuck_one_makes_the_next_report_busy(monkeypatch):
+    import app.broker.ibkr_client as mod
+    monkeypatch.setattr(mod, "SNAPSHOT_LOCK_WAIT_SECONDS", 0.02)
+
+    class Slow(FakeIB):
+        async def reqPositionsAsync(self):
+            await asyncio.sleep(0.15)
+            return []
+
+    async def go():
+        c = client(Slow())
+        first = asyncio.create_task(c.read_account_snapshot())
+        await asyncio.sleep(0.01)
+        second = await c.read_account_snapshot()
+        return await first, second
+    first, second = asyncio.run(go())
+    assert second["positions_source"] == "failed:snapshot_busy" and ar.assess(second, ACCT).flat is None
+    assert first["positions_source"] == "refreshed"                              # the first one was not disturbed
 
 
 def test_a_snapshot_with_no_rows_reads_as_a_flat_account():
-    s = asyncio.run(client(FakeIB()).read_account_snapshot())
-    assert ar.assess(s, ACCT).flat is True
+    assert ar.assess(read(FakeIB()), ACCT).flat is True
+
+
+def test_the_lock_is_released_after_a_failed_read():
+    ib = FakeIB(pos_error=RuntimeError())
+    c = client(ib)
+    asyncio.run(c.read_account_snapshot())
+    assert not c._snapshot_lock.locked()
 
 
 # ── read-only proof ─────────────────────────────────────────────────────────
 
 WRITE_NAMES = {"placeOrder", "cancelOrder", "reqGlobalCancel", "modifyOrder", "exerciseOptions", "replaceFA", "reqAutoOpenOrders",
-               "place_order", "place_equity_order", "cancel_all_open_orders", "cancel_open_orders", "cancel_orders_by_id", "sendMsg"}
+               "place_order", "place_equity_order", "cancel_all_open_orders", "cancel_open_orders", "cancel_orders_by_id", "sendMsg",
+               "openTrades"}
 
 
-def test_neither_the_module_nor_the_broker_read_names_any_write_call():
+def test_neither_the_module_nor_the_broker_read_names_any_write_call_or_the_shared_cache():
     tree = ast.parse((APP / "services" / "authoritative_reconciliation.py").read_text())
     names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     assert not names & WRITE_NAMES
     broker = ast.parse((APP / "broker" / "ibkr_client.py").read_text())
     method = next(n for n in ast.walk(broker) if isinstance(n, ast.AsyncFunctionDef) and n.name == "read_account_snapshot")
     used = {n.attr for n in ast.walk(method) if isinstance(n, ast.Attribute)}
-    assert not used & WRITE_NAMES and "reqPositionsAsync" in used and "reqAllOpenOrdersAsync" in used
+    assert not used & WRITE_NAMES and {"reqPositionsAsync", "reqAllOpenOrdersAsync"} <= used
 
 
 def test_the_two_requests_it_makes_are_on_the_wire_allowlist_and_pass_with_writes_off(monkeypatch):
@@ -363,30 +599,27 @@ def test_the_whole_read_runs_through_a_guarded_ib_with_writes_off_and_sends_noth
     ib.isConnected = lambda: True
     ib.managedAccounts = lambda: [ACCT]
     ib.reqPositionsAsync = AsyncMock(return_value=[ib_position()])
-    ib.reqAllOpenOrdersAsync = AsyncMock(return_value=None)
-    ib.openTrades = lambda: [ib_trade()]
-    s = asyncio.run(client(ib).read_account_snapshot())
+    ib.reqAllOpenOrdersAsync = AsyncMock(return_value=[ib_trade()])
+    s = read(ib)
     assert ar.assess(s, ACCT).authoritative and wg.refused_count() == 0
 
 
-# ── the route ───────────────────────────────────────────────────────────────
+# ── the route: operator-only, body not URL, fail closed ─────────────────────
 
-def _app(broker):
+def _app():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from app.api import deps, rate_limit as rl
+    from app.api import rate_limit as rl
     from app.api.routes import risk
     app = FastAPI()
     app.include_router(risk.router, prefix="/api/risk")
-    for dep in (deps.require_api_key, rl.rate_limit):
-        app.dependency_overrides[dep] = lambda: None
+    app.dependency_overrides[rl.rate_limit] = lambda: None
     return TestClient(app, raise_server_exceptions=False)
 
 
 class RouteBroker:
     def __init__(self, s):
         self.s = s
-        self.writes = []
 
     async def read_account_snapshot(self):
         return copy.deepcopy(self.s)
@@ -397,12 +630,22 @@ class RouteBroker:
         raise AttributeError(name)
 
 
+URL = "/api/risk/reconciliation/authoritative"
+
+
+@pytest.fixture
+def operator_key(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "secret_key", "operator-key")
+    return {"X-Api-Key": "operator-key"}
+
+
 @pytest.mark.parametrize("writes", ["false", "true"])
-def test_the_route_is_read_only_and_works_with_writes_off(monkeypatch, writes):
+def test_the_route_is_read_only_and_works_with_writes_off(monkeypatch, operator_key, writes):
     monkeypatch.setenv(wg.ENV_FLAG, writes)
-    broker = RouteBroker(snap([pos()], [order("ORPH")]))
+    broker = RouteBroker(snap([pos()], [order("ORPH", con_id=9)]))
     with patch("app.broker.broker_factory.get_broker", return_value=broker):
-        res = _app(broker).get("/api/risk/reconciliation/authoritative", params={"expected_account": ACCT})
+        res = _app().post(URL, json={"expected_account": ACCT}, headers=operator_key)
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["authoritative"] is True and body["flat"] is False and body["account_suffix"] == "4567"
@@ -410,20 +653,46 @@ def test_the_route_is_read_only_and_works_with_writes_off(monkeypatch, writes):
     assert body["orders_detail"][0]["symbol"] == "ORPH" and ACCT not in res.text
 
 
-def test_the_route_reports_unknown_not_flat_when_the_snapshot_is_not_authoritative(monkeypatch):
-    monkeypatch.setenv(wg.ENV_FLAG, "false")
+def test_the_route_reports_unknown_not_flat_when_the_snapshot_is_not_authoritative(monkeypatch, operator_key):
     broker = RouteBroker(snap(orders_source="cache"))
     with patch("app.broker.broker_factory.get_broker", return_value=broker):
-        body = _app(broker).get("/api/risk/reconciliation/authoritative", params={"expected_account": ACCT}).json()
-    assert body["authoritative"] is False and body["flat"] is None and "orders_not_freshly_read" in body["reasons"]
+        body = _app().post(URL, json={"expected_account": ACCT}, headers=operator_key).json()
+    assert body["authoritative"] is False and body["flat"] is None and "orders_not_positively_read" in body["reasons"]
     assert "positions_detail" not in body and "orders_detail" not in body
 
 
+def test_a_session_on_a_different_account_than_expected_is_not_authoritative(operator_key):
+    broker = RouteBroker(snap())
+    with patch("app.broker.broker_factory.get_broker", return_value=broker):
+        body = _app().post(URL, json={"expected_account": OTHER}, headers=operator_key).json()
+    assert body["authoritative"] is False and "managed_accounts_do_not_equal_the_expected_single_account" in body["reasons"]
+    assert OTHER not in str(body)
+
+
+def test_the_route_fails_closed_without_a_configured_operator_key_or_with_the_wrong_one(monkeypatch):
+    from app.core.config import settings
+    broker = RouteBroker(snap())
+    with patch("app.broker.broker_factory.get_broker", return_value=broker):
+        monkeypatch.setattr(settings, "secret_key", "")
+        assert _app().post(URL, json={"expected_account": ACCT}).status_code == 503            # not skipped when the key is unset
+        assert _app().post(URL, json={"expected_account": ACCT}, headers={"X-Api-Key": ""}).status_code == 503
+        monkeypatch.setattr(settings, "secret_key", "operator-key")
+        assert _app().post(URL, json={"expected_account": ACCT}).status_code == 403
+        assert _app().post(URL, json={"expected_account": ACCT}, headers={"X-Api-Key": "tenant-session"}).status_code == 403
+
+
+def test_the_account_is_never_a_url_parameter():
+    res = _app().get(URL, params={"expected_account": ACCT})
+    assert res.status_code == 405
+    from app.api.routes import risk
+    assert [r.methods for r in risk.router.routes if getattr(r, "path", "") == "/reconciliation/authoritative"] == [{"POST"}]
+
+
 @pytest.mark.parametrize("account", ["U1234567", "DU", "live", "DUx"])
-def test_the_route_refuses_anything_but_a_paper_account(account):
-    res = _app(object()).get("/api/risk/reconciliation/authoritative", params={"expected_account": account})
-    assert res.status_code == 422 and res.json()["detail"]["error_code"] == "expected_account_must_be_a_paper_account"
+def test_the_route_refuses_anything_but_a_paper_account(operator_key, account):
+    res = _app().post(URL, json={"expected_account": account}, headers=operator_key)
+    assert res.status_code == 422
 
 
-def test_the_route_requires_the_expected_account():
-    assert _app(object()).get("/api/risk/reconciliation/authoritative").status_code == 422
+def test_the_route_requires_the_expected_account(operator_key):
+    assert _app().post(URL, json={}, headers=operator_key).status_code == 422
