@@ -1,0 +1,242 @@
+"""G4 exact-identity management exception (deploy/contabo/management_exception.py + the gate's `management` hook), shipped disabled.
+
+Driven with the gate's own scripted World plus one Coolify-like peer that mounts the Docker socket."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_gateway_startup_gate import CFG, CID_OTHER, UID, World, files, g, labels  # noqa: E402
+import management_exception as me  # noqa: E402
+import gateway_start as gs  # noqa: E402
+
+CID_PROXY, FULL_PROXY, IMAGE = "d" * 12, "d" * 64, "e" * 64
+NOW = 1_800_000_000
+SOCK = {"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock", "RW": True}
+PROXY_HC = {"Privileged": False, "PidMode": "", "CapAdd": None, "UsernsMode": "", "IpcMode": "private", "NetworkMode": "bridge",
+            "SecurityOpt": None, "Devices": [], "Binds": ["/var/run/docker.sock:/var/run/docker.sock"], "RestartPolicy": {"Name": "always"}}
+PROXY_CFG = dict(CFG, Image="coolify-proxy:latest", Env=["A=1"], Cmd=["proxy"])
+GENERIC = ("no container mounts the Docker socket, the host root, a system path or an opaque volume (a container that can reach the host "
+           "can start the gateway)")
+ESCAPE = "no container can escape to the host (privileged, host pid or user namespace, escape capability)"
+EXC = "every container that can reach the host is a reviewed management peer with exactly the reviewed identity"
+
+
+def world(tmp_path, *, hc=None, cfg=None, mounts=None, image=IMAGE):
+    w = World(tmp_path)
+    w.containers[CID_PROXY] = "coolify-proxy"
+    w.inspect.update({
+        (CID_PROXY, "{{.Config.Image}}"): "coolify-proxy:latest", (CID_PROXY, "{{json .Config.Labels}}"): json.dumps({"coolify.managed": "true"}),
+        (CID_PROXY, "{{json .Mounts}}"): json.dumps([SOCK] if mounts is None else mounts),
+        (CID_PROXY, "{{json .HostConfig}}"): json.dumps(hc or PROXY_HC), (CID_PROXY, "{{json .Config}}"): json.dumps(cfg or PROXY_CFG),
+        (CID_PROXY, "{{.Id}}"): FULL_PROXY, (CID_PROXY, "{{.Image}}"): "sha256:" + image})
+    return w
+
+
+def live_row(w):
+    return me.identity(FULL_PROXY, "coolify-proxy", IMAGE, json.loads(w.inspect[(CID_PROXY, "{{json .HostConfig}}")]),
+                       json.loads(w.inspect[(CID_PROXY, "{{json .Config}}")]), json.loads(w.inspect[(CID_PROXY, "{{json .Mounts}}")]))
+
+
+def approved(w, **over):
+    row = {**live_row(w), "role": me.ROLE}
+    row.update(over)
+    return me._rows([row])
+
+
+def audit(w, f, approved_rows=None, enabled=True):
+    kw = {"management": me, "management_approved": approved_rows} if enabled else {}
+    return g.audit(w, f["marker"], owner_uid=UID, cron_dirs=(), crontab_file=f["crontab_file"], boot_paths=(), linger_dir=f["linger_dir"],
+                   context_dirs=(), docker_daemon_json=f["docker_daemon_json"], docker_unit_paths=(), **kw)
+
+
+def failed(res):
+    return {k for k, ok in res.results.items() if not ok}
+
+
+def test_the_exception_ships_disabled_and_changes_nothing_by_default(tmp_path):
+    assert me.MANAGEMENT_EXCEPTION_ENABLED is False
+    assert g.management_kwargs() == {}
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    res = audit(w, f, enabled=False)
+    assert GENERIC in failed(res)                                      # the existing refusal of a docker-socket peer, unchanged
+    assert res.management == "none"
+
+
+def test_an_exactly_reviewed_peer_is_accepted_and_nothing_else_is_relaxed(tmp_path):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    res = audit(w, f, approved(w))
+    assert GENERIC not in failed(res) and ESCAPE not in failed(res) and EXC not in failed(res)
+    assert not failed(res), failed(res)
+    assert res.management != "none" and len(res.management) == 64
+    assert any("accepted by exact identity" in line and line.startswith("[MANUAL]") for line in res.lines)
+    assert "d" * 12 not in "\n".join(res.lines)                         # never prints container ids
+
+
+@pytest.mark.parametrize("change", [
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{.Image}}"), "sha256:" + "f" * 64),                       # an updated image
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{json .Config}}"), json.dumps(dict(PROXY_CFG, Cmd=["other"]))),
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{json .HostConfig}}"), json.dumps(dict(PROXY_HC, PidMode="host"))),
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{json .HostConfig}}"), json.dumps(dict(PROXY_HC, Privileged=True))),
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{json .HostConfig}}"), json.dumps(dict(PROXY_HC, CapAdd=["SYS_ADMIN"]))),
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{json .HostConfig}}"), json.dumps(dict(PROXY_HC, IpcMode="host"))),
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{json .Mounts}}"), json.dumps([SOCK, {"Type": "bind", "Source": "/", "Destination": "/host"}])),
+    lambda w: w.inspect.__setitem__((CID_PROXY, "{{.Id}}"), "9" * 64),                                      # a different container
+    lambda w: w.containers.__setitem__(CID_PROXY, "coolify-proxy-2"),                                       # a renamed one
+])
+def test_any_change_to_the_reviewed_peer_voids_the_exception(tmp_path, change):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    rows = approved(w)
+    change(w)
+    res = audit(w, f, rows)
+    assert EXC in failed(res) and res.management == "none"
+
+
+def test_a_risky_peer_that_is_not_approved_is_refused(tmp_path):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    other = {"d" * 64: {**live_row(w), "id": "a1" * 32, "role": me.ROLE}}
+    res = audit(w, f, other)
+    assert EXC in failed(res) and GENERIC in failed(res)
+    assert EXC in failed(audit(w, f, None))                              # no approval at all
+
+
+def test_an_approved_row_with_no_live_risky_peer_refuses(tmp_path):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    rows = approved(w)
+    w.containers.pop(CID_PROXY)
+    assert EXC in failed(audit(w, f, rows))
+    # an ordinary (non-risky) peer listed as management is refused too
+    w2 = world(tmp_path, hc=dict(PROXY_HC, Binds=None), mounts=[])
+    res = audit(w2, f, {FULL_PROXY: {"id": FULL_PROXY, "name": "coolify-proxy", "image_id": IMAGE, "config_sha256": "0" * 64,
+                                      "risks": ["docker_socket"], "role": me.ROLE}})
+    assert EXC in failed(res)
+
+
+def test_the_exception_does_not_relax_any_other_check(tmp_path):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    rows = approved(w)
+    os.remove(f["marker"])
+    assert "manual-start marker is a regular file (not a symlink), root-owned, not group/other writable" in failed(audit(w, f, rows))
+    w2 = world(tmp_path)
+    f2 = files(tmp_path, w2)
+    rows2 = approved(w2)
+    w2.inspect[(CID_OTHER, "{{json .HostConfig}}")] = json.dumps({"Privileged": True, "PidMode": "", "CapAdd": None})   # another peer escapes
+    res = audit(w2, f2, rows2)
+    assert ESCAPE in failed(res) or EXC in failed(res)
+
+
+def test_an_unreadable_peer_refuses_when_the_exception_is_in_use(tmp_path):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    rows = approved(w)
+    w.inspect[(CID_PROXY, "{{json .Config}}")] = "not json"
+    assert EXC in failed(audit(w, f, rows))
+
+
+def test_the_accepted_set_is_part_of_the_verified_state_and_the_activation(tmp_path):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    plain = g.gate(w, **f, owner_uid=UID)
+    assert plain.pinned["management"] == "none"
+    rows = approved(w)
+    with_exc = g.gate(w, **f, owner_uid=UID, management=me, management_approved=rows)
+    assert with_exc.pinned["management"] == me.digest(rows) != "none"
+    pinned = dict(with_exc.pinned, holder_netns="net:[1]")
+    other = dict(pinned, management="0" * 64)
+    assert gs.activation_digest(pinned, NOW) != gs.activation_digest(other, NOW)
+    assert "management" in gs.DIGEST_KEYS and "management" in gs.PINNED_KEYS
+
+
+# ── the approval file ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+def doc(rows, **over):
+    d = {"decision": me.DECISION, "expires": NOW + 3600, "peers": rows}
+    d.update(over)
+    return d
+
+
+def write(tmp_path, content, mode=0o600):
+    path = tmp_path / "approval.json"
+    path.write_text(content if isinstance(content, str) else json.dumps(content))
+    os.chmod(path, mode)
+    return str(path)
+
+
+def good_row(**over):
+    row = {"id": "a" * 64, "name": "coolify-proxy", "image_id": "b" * 64, "config_sha256": "c" * 64, "risks": ["docker_socket"], "role": me.ROLE}
+    row.update(over)
+    return row
+
+
+def load(path, **kw):
+    return me.load(path, owner_uid=UID, clock=lambda: NOW, **kw)
+
+
+def test_a_trusted_current_approval_file_loads(tmp_path):
+    rows = load(write(tmp_path, doc([good_row()])))
+    assert list(rows) == ["a" * 64] and rows["a" * 64]["risks"] == ["docker_socket"]
+    assert load(write(tmp_path, doc([good_row()]), mode=0o400))
+
+
+@pytest.mark.parametrize("make", [
+    lambda t: str(t / "missing"),
+    lambda t: write(t, doc([good_row()]), mode=0o644), lambda t: write(t, doc([good_row()]), mode=0o660),
+    lambda t: write(t, "not json"), lambda t: write(t, ""), lambda t: write(t, "[]"),
+    lambda t: write(t, doc([good_row()], decision="the owner agrees")), lambda t: write(t, doc([good_row()], extra=1)),
+    lambda t: write(t, doc([good_row()], expires=NOW)), lambda t: write(t, doc([good_row()], expires=NOW - 1)),
+    lambda t: write(t, doc([good_row()], expires=NOW + me.MAX_VALIDITY_SECONDS + 1)), lambda t: write(t, doc([good_row()], expires=True)),
+    lambda t: write(t, doc([good_row()], expires="9999999999")), lambda t: write(t, doc([])), lambda t: write(t, doc("x")),
+    lambda t: write(t, doc([good_row(), good_row()])), lambda t: write(t, doc([good_row(), good_row(id="d" * 64)])),   # duplicate id / name
+    lambda t: write(t, doc([good_row(role="other")])), lambda t: write(t, doc([good_row(risks=[])])),
+    lambda t: write(t, doc([good_row(risks=["docker_socket", "docker_socket"])])), lambda t: write(t, doc([good_row(risks=["made_up"])])),
+    lambda t: write(t, doc([good_row(id="sha256:" + "a" * 64)])), lambda t: write(t, doc([good_row(image_id="B" * 64)])),
+    lambda t: write(t, doc([good_row(name="../x")])), lambda t: write(t, doc([{k: v for k, v in good_row().items() if k != "name"}])),
+    lambda t: write(t, doc([good_row(extra=1)])),
+])
+def test_a_missing_loose_stale_or_malformed_approval_is_no_approval(tmp_path, make):
+    assert load(make(tmp_path)) is None
+
+
+def test_a_symlinked_or_foreign_owned_approval_is_refused(tmp_path):
+    real = write(tmp_path, doc([good_row()]))
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert load(str(link)) is None
+    assert me.load(real, owner_uid=UID + 1, clock=lambda: NOW) is None
+
+
+def test_main_loads_approvals_only_when_enabled(tmp_path, monkeypatch):
+    assert g.management_kwargs() == {}
+    monkeypatch.setattr(me, "MANAGEMENT_EXCEPTION_ENABLED", True)
+    monkeypatch.setattr(me, "load", lambda: {"x": 1})
+    assert g.management_kwargs() == {"management": me, "management_approved": {"x": 1}}
+
+
+def test_source_never_acts_and_is_not_imported_by_the_gate_itself():
+    src = pathlib.Path(me.__file__).read_text()
+    code = "\n".join(l for l in src.split('"""', 2)[2].splitlines() if not l.lstrip().startswith("#"))
+    for banned in ("subprocess", "os.system", "unlink", "remove(", "write_text", "docker start", "docker stop", "nft"):
+        assert banned not in code, banned
+    gate_src = pathlib.Path(g.__file__).read_text()
+    assert gate_src.count("import management_exception") == 1             # only the lazy, flag-guarded loader
+
+
+def test_a_peer_whose_mounts_cannot_be_read_refuses_even_with_an_approval(tmp_path):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    rows = approved(w)
+    w.inspect[(CID_PROXY, "{{json .Mounts}}")] = "not json"
+    res = audit(w, f, rows)
+    assert EXC in failed(res) and "unreadable" in " ".join(res.lines)

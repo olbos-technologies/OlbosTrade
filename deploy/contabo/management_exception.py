@@ -1,0 +1,114 @@
+"""G4 exact-identity management exception for the shared Contabo VPS (shipped DISABLED).
+
+The owner has accepted the existing Coolify management plane as trusted infrastructure on this host. The G4 audit still refuses every peer
+that can reach the host (a docker-socket mount, a host path, privileges). This module lets the audit accept EXACTLY the reviewed peers and
+no others, without weakening any other check:
+
+* a peer is accepted only when its full container id, name, resolved image id, risk labels and the digest of its whole effective
+  configuration equal a row in a root-owned approval file the owner writes (``/etc/olbos/management-exception.json``, mode 0400/0600, no
+  symlink, an exact decision sentence, expiring within 14 days). Any change to the container (a redeploy, an image update, a new mount,
+  a new capability) changes its identity and the exception no longer applies: the audit refuses again until the owner re-reviews;
+* the risk labels come from ``peer_risk.labels`` applied to the live inspect data, never from the file or the caller;
+* a risky peer that is not approved, an approved row with no live peer, an ordinary peer listed as management, a duplicate, or any
+  malformed row refuses;
+* the digest of the accepted set is part of the gate's verified state (and so of the owner's activation), so approving a different set
+  invalidates an existing activation.
+
+DISABLED IN THIS REVISION: ``MANAGEMENT_EXCEPTION_ENABLED`` is False and the gate is not given any approved rows; flipping it is a reviewed change
+that needs the owner's separate approval. This module never starts, stops or changes anything, and it does not decide that the Coolify
+plane is trustworthy: that is the owner's recorded decision, which the file represents.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+
+import gateway_startup_gate as gate
+import peer_risk
+
+MANAGEMENT_EXCEPTION_ENABLED = False          # reviewed change + the owner's separate approval required to flip; asserted by tests
+APPROVAL_FILE = "/etc/olbos/management-exception.json"
+DECISION = "owner accepts the Coolify management plane on this host as trusted infrastructure"
+ROLE = "trusted_infrastructure_management"
+MAX_VALIDITY_SECONDS = 14 * 24 * 3600
+NONE = "none"
+_HEX = re.compile(r"[0-9a-f]{64}")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+ROW_KEYS = {"id", "name", "image_id", "config_sha256", "risks", "role"}
+
+
+def _rows(rows):
+    """Validate approved rows; returns {id: row} or None when anything is malformed."""
+    if not isinstance(rows, list) or not rows or len(rows) > 64:
+        return None
+    out, names = {}, set()
+    for r in rows:
+        if not (isinstance(r, dict) and set(r) == ROW_KEYS and r["role"] == ROLE):
+            return None
+        if not all(isinstance(r[k], str) and _HEX.fullmatch(r[k]) for k in ("id", "image_id", "config_sha256")):
+            return None
+        risks = r["risks"]
+        if not (isinstance(_n := r["name"], str) and _NAME.fullmatch(_n)) or r["id"] in out or r["name"] in names:
+            return None
+        if not (isinstance(risks, list) and risks and len(set(risks)) == len(risks) and all(x in peer_risk.VOCAB for x in risks)):
+            return None
+        names.add(r["name"])
+        out[r["id"]] = {**{k: r[k] for k in ROW_KEYS - {"risks"}}, "risks": sorted(risks)}
+    return out
+
+
+def load(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
+    """The approved rows ({id: row}) from a trusted, current approval file, else None."""
+    try:
+        st = lstat(path)
+        if (st.st_mode & 0o7777) not in (0o400, 0o600) or not gate._trusted_file(path, owner_uid, lstat):
+            return None
+        text = gate._read_text(path, owner_uid, lstat)
+        doc = json.loads(text) if text else None
+        if not (isinstance(doc, dict) and set(doc) == {"decision", "expires", "peers"} and doc["decision"] == DECISION):
+            return None
+        expires, now = doc["expires"], clock()
+        if not (isinstance(expires, int) and not isinstance(expires, bool) and now < expires <= now + MAX_VALIDITY_SECONDS):
+            return None
+        return _rows(doc["peers"])
+    except Exception:                                           # noqa: BLE001 - anything unexpected means "no approval"
+        return None
+
+
+def identity(cid: str, name: str, image_id: str, host_config, config, mounts):
+    """The live identity row of one container (without role), or None when it cannot be read."""
+    risks = peer_risk.labels(host_config, mounts)
+    digest = gate.config_digest(host_config, config, mounts) if risks is not None and isinstance(config, dict) else None
+    if risks is None or digest is None or not all(isinstance(v, str) and _HEX.fullmatch(v) for v in (cid, image_id)):
+        return None
+    return {"id": cid, "name": name, "image_id": image_id, "config_sha256": digest, "risks": risks}
+
+
+def accepted(live, approved):
+    """(set of container ids accepted, sorted reason codes). `live` is the list of identity rows of every RISKY peer."""
+    reasons, ok = set(), set()
+    if approved is None:
+        return ok, ["no_approval"] if live else []
+    seen = set()
+    for row in live:
+        want = approved.get(row["id"])
+        seen.add(row["id"])
+        if want is None:
+            reasons.add("risky_peer_not_approved")
+        elif {k: want[k] for k in want if k != "role"} != row:
+            reasons.add("approved_peer_identity_or_risk_drift")
+        else:
+            ok.add(row["id"])
+    if set(approved) - seen:
+        reasons.add("approved_peer_not_present_or_not_risky")
+    return ok, sorted(reasons)
+
+
+def digest(approved) -> str:
+    """The value the gate pins for the accepted set (and so the owner's activation binds): 'none' when nothing is accepted."""
+    if not approved:
+        return NONE
+    return hashlib.sha256(json.dumps(sorted(approved.values(), key=lambda r: r["id"]), sort_keys=True, separators=(",", ":")).encode()).hexdigest()

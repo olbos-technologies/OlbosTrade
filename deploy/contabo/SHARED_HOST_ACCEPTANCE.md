@@ -12,12 +12,13 @@ A Docker private network is a boundary against ordinary unrelated
 containers and external traffic, not against the host root administrator or
 a root-equivalent management service. The existing Coolify management plane
 uses Docker socket access and root SSH. Its proxy and sentinel were observed
-with host Docker access. The existing G4 audit correctly refuses this
-topology. Do not suppress its checks or treat a Docker socket mounted
+with host Docker access. The G4 audit correctly refuses this topology by default; the exact-identity
+exception on main is shipped disabled. Do not suppress its checks or treat a Docker socket mounted
 read-only as a safe privilege restriction.
 
-The owner must explicitly accept the management plane as trusted
-infrastructure before a shared-host startup design can be enabled. This
+The owner has explicitly accepted the management plane as trusted
+infrastructure (operator sheet v4). This is not peer approval, provider incident
+clearance or activation authority. This
 requires account/security review, credential rotation as applicable to the
 provider incident, confirmation of legitimate administrators and automation,
 and independent review. If the owner requires isolation from Coolify or
@@ -34,7 +35,10 @@ host root itself, this topology cannot supply that guarantee.
   namespace-holder have no Docker socket, added escape capabilities or
   unrelated peer access. Use the verified dedicated bridge and namespace
   policy candidates, G2/G3 reviewed destinations and exact observed veth
-  identity. No broad host firewall changes that affect other apps.
+  identity. The merged apply tool targets exactly three dedicated tables, with
+host forward/input/output chains at priority -10 and drops scoped to the two
+reviewed dedicated bridges; it must not change Docker or Coolify tables.
+Real bridge filtering and packet behavior still need verification.
 - Inventory all containers (including stopped), mounts, devices,
   capabilities, networks, management SSH and Docker access. Treat
   root-equivalent services as infrastructure principals, not normal peers.
@@ -60,24 +64,24 @@ host root itself, this topology cannot supply that guarantee.
 
 ## Offline management inventory candidate
 
-`shared_management_review.review(before, after, expected)` compares two
-normalized full peer inventories and a separately reviewed exact set of
-management peers. Each observation records the full container ID, name,
-resolved image ID (64 lowercase hex without prefix), SHA-256 of the reviewed
-effective configuration, and a list of normalized risk labels. The expected
-management rows include the role
-`trusted_infrastructure_management`. The reviewer must verify that each row
-actually belongs to the permitted infrastructure management plane; ordinary
-apps must not be marked trusted merely to make a check pass.
+`shared_management_review.review(before, after, expected, expected_names)`
+compares two local observations and a separately reviewed owner-named exact
+management set. Each capture includes a positive timestamp, independent total
+container count and full IDs (including stopped containers), and inspect rows
+containing only Id, Name, Image, HostConfig, Config and Mounts. Collect the
+count and IDs independently of inspect and at least one second apart. Input
+rows must contain the same entire ID set and count. The tool derives risk
+labels and configuration digests using the same `management_exception.identity`
+and `peer_risk.labels` functions as G4. All raw inspect input stays local;
+never save or transmit it in evidence, logs or chat. Expected rows have the
+role `trusted_infrastructure_management`; names must match a separately
+recorded owner set. Matching a name alone is never enough.
 
-This is only an offline consistency candidate. It does not collect Docker
-data, classify raw inspect output, authenticate the owner manifest, verify
-completeness, or prove a running service is trustworthy. Config digests
-must be calculated locally by a future reviewed collector; raw configuration
-can contain secrets and must not leave the host. An omitted risk,
-fabricated or incomplete capture can undermine the result. Unknown labels,
-duplicates, missing entries, changed identities or unreviewed risky peers
-refuse; the result always reports startup and cutover authorization false.
-Integrate nothing into G4 until independent review, trusted collection and
-the explicit owner boundary decision are recorded. The original G4 peer
-exclusion remains in force.
+The merged management exception and inventory collector on main are the
+operational preparation tools; this comparator is offline only. The collector
+does not yet export this full raw-input capture format, and this comparator
+must not be represented as runtime proof. Time, count and ID checks cannot
+authenticate a dishonest collector. No real host review, approval file,
+firewall installation or Gateway activation is performed here.
+`startup_authorized` and `cutover_authorized` are always false; the G4
+management exception stays disabled pending separate review and approval.

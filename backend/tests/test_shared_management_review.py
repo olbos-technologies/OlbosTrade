@@ -4,47 +4,88 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "contabo"))
+import management_exception as me
 from shared_management_review import review
 
 
-def peer(n, name, risks):
-    return dict(id=str(n)*64, name=name, image_id="a"*64, config_sha256="b"*64, risks=risks)
+def peer(n, name, **host):
+    return dict(Id=str(n)*64, Name="/"+name, Image="sha256:"+"a"*64,
+                HostConfig={"Privileged": False, **host}, Config={}, Mounts=[])
+
+
+def capture(rows, when=100, total=None, ids=None):
+    return dict(captured_at=when, total=len(rows) if total is None else total,
+                container_ids=[r["Id"] for r in rows] if ids is None else ids,
+                inspect=copy.deepcopy(rows))
+
+
+def approved(row):
+    return {**me.identity(row["Id"], row["Name"][1:], row["Image"].removeprefix("sha256:"),
+                          row["HostConfig"], row["Config"], row["Mounts"]), "role": me.ROLE}
 
 
 class SharedTrustTests(unittest.TestCase):
     def setUp(self):
-        self.peers = [peer(1, "management", ["docker_socket"]),
-                      peer(2, "application", [])]
-        self.approved = [{**self.peers[0], "role": "trusted_infrastructure_management"}]
+        self.peers = [peer(1, "management", Binds=["/var/run/docker.sock:/var/run/docker.sock"]),
+                      peer(2, "application")]
+        self.approved = [approved(self.peers[0])]
+
+    def result(self, rows=None, after=None, expected=None, names=None):
+        rows = self.peers if rows is None else rows
+        after = rows if after is None else after
+        return review(capture(rows), capture(after, 102),
+                      self.approved if expected is None else expected,
+                      ["management"] if names is None else names)
 
     def test_exact_match_is_not_authority(self):
-        result = review(self.peers, copy.deepcopy(self.peers), self.approved)
-        self.assertTrue(result["reviewed_management_matches"])
-        self.assertFalse(result["startup_authorized"])
-        self.assertFalse(result["cutover_authorized"])
+        out = self.result()
+        self.assertTrue(out["reviewed_management_matches"])
+        self.assertFalse(out["startup_authorized"])
+        self.assertFalse(out["cutover_authorized"])
 
-    def test_unknown_peer_or_drift_refuses(self):
-        for key, value in (("id", "3"*64), ("name", "lookalike"), ("image_id", "c"*64),
-                           ("config_sha256", "d"*64), ("risks", ["docker_socket", "host_pid"]),
-                           ("risks", ["unrecognized_risk"])):
-            with self.subTest(key=key, value=value):
-                changed = copy.deepcopy(self.peers)
-                changed[0][key] = value
-                self.assertFalse(review(changed, changed, self.approved)["reviewed_management_matches"])
-                self.assertFalse(review(self.peers, changed, self.approved)["inventory_consistent"])
+    def test_identity_and_risk_drift(self):
+        for field, value in [("Id", "3"*64), ("Name", "/new"), ("Image", "sha256:"+"c"*64),
+                             ("Config", {"Env": ["SECRET=value"]}), ("HostConfig", {"Privileged": True})]:
+            changed = copy.deepcopy(self.peers)
+            changed[0][field] = value
+            with self.subTest(field=field):
+                self.assertFalse(self.result(changed)["reviewed_management_matches"])
+                self.assertFalse(self.result(after=changed)["inventory_consistent"])
 
-    def test_extra_risky_peer_refuses(self):
-        peers = self.peers + [peer(3, "unexpected", ["privileged"])]
-        self.assertFalse(review(peers, peers, self.approved)["reviewed_management_matches"])
+    def test_unapproved_risky_ordinary_peer(self):
+        for cfg in [{"IpcMode":"host"}, {"UTSMode":"host"}, {"CgroupnsMode":"host"},
+                    {"SecurityOpt":["seccomp=unconfined"]}, {"Binds":["/var/lib/docker:/host"]},
+                    {"CapAdd":["SYS_ADMIN"]}, {"Privileged":True}]:
+            changed = copy.deepcopy(self.peers)
+            changed[1]["HostConfig"].update(cfg)
+            with self.subTest(cfg=cfg):
+                self.assertFalse(self.result(changed)["reviewed_management_matches"])
 
-    def test_empty_missing_or_duplicate_records_refuse(self):
-        for peers in ([], None, [self.peers[0], self.peers[0]], [{"name":"management"}]):
-            self.assertFalse(review(peers, peers, self.approved)["inventory_consistent"])
+    def test_completeness_and_distinct_time(self):
+        a = capture(self.peers)
+        for b in (a, capture(self.peers, 100.5), capture(self.peers[:1], 102, total=2),
+                  capture(self.peers[:1], 102, ids=[self.peers[1]["Id"]]),
+                  capture([self.peers[0]]*2, 102), capture([], 102)):
+            self.assertFalse(review(a, b, self.approved, ["management"])["inventory_consistent"])
+        incomplete = capture(self.peers[:1], 100, total=2)
+        self.assertFalse(review(incomplete, {**incomplete, "captured_at":102}, self.approved,
+                                ["management"])["reviewed_management_matches"])
 
-    def test_name_only_approval_refuses(self):
-        self.assertFalse(review(self.peers, self.peers, [{"name":"management", "role":"trusted_infrastructure_management"}])["reviewed_management_matches"])
+    def test_expected_names_and_approval_fields(self):
+        for names in ([], ["other"], ["management", "application"], ["management"]*2):
+            self.assertFalse(self.result(names=names)["reviewed_management_matches"])
+        for field, value in [("risks", []), ("image_id", "sha256:"+"a"*64), ("name", True),
+                             ("id", 1), ("risks", ["unknown"]), ("name", "application")]:
+            expected = [{**self.approved[0], field:value}]
+            self.assertFalse(self.result(expected=expected)["reviewed_management_matches"])
+        ordinary = {**approved(self.peers[1]), "risks":["docker_socket"]}
+        self.assertFalse(self.result(expected=[ordinary], names=["application"])["reviewed_management_matches"])
 
-    def test_ordinary_peer_changes_refuse(self):
+    def test_malformed_raw_input_and_ordinary_drift(self):
+        for field, value in [("HostConfig", None), ("Mounts", [None]), ("Config", 1), ("Name", True)]:
+            changed = copy.deepcopy(self.peers)
+            changed[1][field] = value
+            self.assertFalse(self.result(changed)["reviewed_management_matches"])
         changed = copy.deepcopy(self.peers)
-        changed[1]["config_sha256"] = "c"*64
-        self.assertFalse(review(self.peers, changed, self.approved)["inventory_consistent"])
+        changed[1]["Config"] = {"Env":["SECRET=value"]}
+        self.assertFalse(self.result(after=changed)["inventory_consistent"])
