@@ -31,6 +31,15 @@ docker version --format '{{.Server.Version}}'; docker info --format '{{.Driver}}
 nft list tables
 ```
 
+## Compose wiring (candidates; not deployed, not referenced by Coolify)
+
+- `docker-compose.coolify.prod-private.yml`: overlay for the production backend. Adds exactly one interface on the broker bridge at `${PRIVATE_BACKEND_IP}` and points `IBKR_HOST` at `${PRIVATE_GATEWAY_IP}`, port 4004 (both required, no defaults, no hostnames). Its startup command equals the base command except the interface count (3) and two assertions (`BROKER_WRITES_ENABLED=false`, `PRIVATE_PATH_APPROVED=yes`); a test derives it from the base and fails on any other difference. It does not touch execution settings, volumes (the read-only marker mount) or the DB/frontend networks. With `PRIVATE_PATH_APPROVED` unset the backend refuses to start.
+- `docker-compose.coolify.ibkr-isolated.yml`: the G4 isolation design the startup gate expects. An idle, unprivileged, no-capability, no-mount holder (`ibkr-namespace-holder`) owns the broker and egress attachments, the DNS override and the IPv6 sysctls; the gateway uses `network_mode: service:ibkr-namespace-holder` and has no network settings of its own. The gateway keeps the same unconditional startup lock as `docker-compose.coolify.ibkr.yml` (test-enforced identical); creating it starts no login.
+- The existing deployed candidates are unchanged; tests assert they still do not reference the broker bridge.
+
+### Open conflict: the gateway's password secret is a bind mount
+The gateway's `ibkr_password` secret renders as a file **bind mount**. `gateway_startup_gate._check_mounts(strict=True)` rejects every bind for the gateway and `_isolation_problems` rejects any non-volume source under `/`, so the gate cannot pass for this compose file as written. Resolving it needs a reviewed gate change (for example allowing exactly one read-only bind, destination `/run/secrets/ibkr_password`, whose source is a root-owned, non-symlink regular file with mode 0400/0600), or another way to deliver the password. Not changed here; not hidden.
+
 ## Not claimed
 
 Nothing here connects the real backend to the real Gateway, starts anything, or changes either server. "Works in a synthetic namespace" is not evidence about Contabo.
