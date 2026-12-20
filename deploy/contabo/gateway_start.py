@@ -52,9 +52,9 @@ SETTLE_SECONDS = 2.0
 _FULL = re.compile(r"[0-9a-f]{64}")
 _HEX = re.compile(r"[0-9a-f]{64}")
 PINNED_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
-               "command")
+               "command", "management")
 DIGEST_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
-               "command")
+               "command", "management")
 
 
 def activation_digest(pinned: dict, expires: int) -> str:
@@ -307,7 +307,7 @@ def main(argv=None) -> int:
         print("refused: another gateway gate, audit or start run holds the lock.", file=sys.stderr)
         return 2
     try:
-        outcome = start(execute=args.execute, confirm=args.confirm)
+        outcome = start(execute=args.execute, confirm=args.confirm, **gate.management_kwargs())
     finally:
         os.close(fd)
     print("\n".join(outcome.lines))
