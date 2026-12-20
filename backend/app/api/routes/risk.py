@@ -255,6 +255,47 @@ async def get_reconciliation_history(limit: int = 20):
     }
 
 
+class AuthoritativeReconciliationRequest(BaseModel):
+    expected_account: str | None = None
+
+
+@router.post("/reconciliation/authoritative", dependencies=[Depends(require_api_key_configured), Depends(rate_limit)])
+async def authoritative_reconciliation(body: AuthoritativeReconciliationRequest):
+    """Strictly read-only, whole-account snapshot judged by ``services.authoritative_reconciliation``.
+
+    Operator-only: it uses the process-wide operator broker, so it requires the operator key (SECRET_KEY must be configured; the
+    check is NOT skipped when it is empty) — a tenant session never holds that key. The expected paper account is a request BODY
+    field, not a URL parameter, so it does not land in access logs, and the response carries only its last four characters. When
+    RECONCILIATION_EXPECTED_ACCOUNT is set the account is pinned server-side (the activation profile) and a different one is
+    refused; an unpinned deployment accepts the operator's account as an explicit diagnostic only.
+    Needs no broker write permission and sends only allowlisted read messages. `authoritative: false` (with reasons) means the
+    answer is UNKNOWN, never flat.
+    """
+    from app.broker.broker_factory import get_broker
+    from app.core.config import settings
+    from app.services.authoritative_reconciliation import is_paper_account, take_and_assess
+
+    pinned = (settings.reconciliation_expected_account or "").strip()
+    if pinned and body.expected_account not in (None, pinned):
+        raise HTTPException(status_code=422, detail={"error_code": "expected_account_differs_from_the_pinned_account"})
+    expected = pinned or body.expected_account
+    if not is_paper_account(expected):
+        raise HTTPException(status_code=422, detail={"error_code": "expected_account_must_be_a_paper_account"})
+    verdict, snap = await take_and_assess(get_broker(), expected)
+    out = verdict.as_dict()
+    if verdict.authoritative and snap is not None:
+        out["positions_detail"] = [
+            {"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"])}
+            for p in snap["positions"] if float(p["quantity"]) != 0.0
+        ]
+        out["orders_detail"] = [
+            {"symbol": o["symbol"], "sec_type": o["sec_type"], "action": o["action"], "order_type": o["order_type"],
+             "remaining": float(o["remaining"]), "status": o["status"]}
+            for o in snap["orders"] if o["status"] in ("PreSubmitted", "Submitted", "PendingSubmit", "PendingCancel", "ApiPending", "Inactive")
+        ]
+    return out
+
+
 @router.post("/reconciliation/run", dependencies=[Depends(require_api_key), Depends(rate_limit)])
 async def run_reconciliation(conn: HTTPConnection):
     """
