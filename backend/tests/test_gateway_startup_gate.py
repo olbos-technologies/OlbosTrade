@@ -982,3 +982,160 @@ def test_socket_alias_in_peer_and_symlinked_gateway_bind_are_refused(tmp_path):
     assert not run_gate(w, f).results[SECOND]
     alias.unlink()
     assert run_audit(w, f["marker"]).failed
+
+
+# ── the gateway's one allowed bind: its password secret ──────────────────────
+
+GW_MOUNTS = "{{json .Mounts}}"
+GATEWAY_ISOLATION = "gateway effective configuration cannot defeat the isolation"
+GATEWAY_READABLE = "gateway effective configuration readable"
+
+
+def secret_file(tmp_path, *, mode=0o600, name="ibkr_password"):
+    d = tmp_path / "secrets"
+    d.mkdir(exist_ok=True)
+    d.chmod(0o700)
+    f = d / name
+    f.write_text("dummy-not-a-real-password\n")
+    f.chmod(mode)
+    return str(f)
+
+
+def secret_mount(source, **over):
+    m = {"Type": "bind", "Source": source, "Destination": g.SECRET_DEST, "Mode": "ro", "RW": False, "Propagation": "rprivate"}
+    m.update(over)
+    return m
+
+
+def with_secret(w, mount, binds=None):
+    w.inspect[(CID_GW, GW_MOUNTS)] = json.dumps(MOUNTS + [mount])
+    if binds is not None:
+        cfg = json.loads(w.inspect[(CID_GW, "{{json .HostConfig}}")])
+        cfg["Binds"] = binds
+        w.inspect[(CID_GW, "{{json .HostConfig}}")] = json.dumps(cfg)
+
+
+def gateway_labels(w, f):
+    r = labels(run_gate(w, f))
+    return r[GATEWAY_READABLE], r[GATEWAY_ISOLATION]
+
+
+def test_the_exact_compose_file_secret_mount_is_accepted_for_the_gateway_only(tmp_path):
+    src = secret_file(tmp_path)
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    with_secret(w, secret_mount(src), binds=[f"{src}:{g.SECRET_DEST}:ro"])
+    assert gateway_labels(w, f) == (True, True)
+    # The holder never gets the exception.
+    w2 = World(tmp_path)
+    f2 = files(tmp_path, w2)
+    w2.inspect[(CID_HOLD, GW_MOUNTS)] = json.dumps([secret_mount(src)])
+    assert not labels(run_gate(w2, f2))["holder effective configuration readable"]
+
+
+@pytest.mark.parametrize("change", [
+    {"Destination": "/run/secrets/other"}, {"Destination": "/etc/passwd"}, {"RW": True}, {"RW": None}, {"Propagation": "rshared"},
+    {"Type": "volume"}, {"Source": "relative/path"}, {"Source": ""}, {"Source": None}, {"Source": "/var/run/docker.sock"},
+])
+def test_secret_mount_fields_that_are_not_exact_are_refused(tmp_path, change):
+    src = secret_file(tmp_path)
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    with_secret(w, secret_mount(src, **change))
+    assert not gateway_labels(w, f)[0]
+
+
+def test_unsafe_secret_files_are_refused(tmp_path):
+    cases = {}
+    cases["group readable"] = secret_file(tmp_path / "a", mode=0o640) if (tmp_path / "a").mkdir() is None else None
+    cases["world readable"] = secret_file(tmp_path / "b", mode=0o644) if (tmp_path / "b").mkdir() is None else None
+    cases["executable"] = secret_file(tmp_path / "c", mode=0o700) if (tmp_path / "c").mkdir() is None else None
+    for why, src in cases.items():
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        with_secret(w, secret_mount(src))
+        assert not gateway_labels(w, f)[0], why
+    # 0400 and 0600 are the only accepted modes.
+    for mode in (0o400, 0o600):
+        d = tmp_path / f"ok{mode}"
+        d.mkdir()
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        with_secret(w, secret_mount(secret_file(d, mode=mode)))
+        assert gateway_labels(w, f)[0], oct(mode)
+
+
+def test_symlinked_missing_hardlinked_directory_and_exposed_parent_secrets_are_refused(tmp_path):
+    real = secret_file(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    linked_dir = tmp_path / "linkdir"
+    linked_dir.symlink_to(pathlib.Path(real).parent)
+    hard = pathlib.Path(real).parent / "second_name"
+    os.link(real, hard)                                                 # two names for one inode
+    exposed = tmp_path / "exposed"
+    exposed.mkdir()
+    exposed.chmod(0o777)
+    exposed_file = exposed / "ibkr_password"
+    exposed_file.write_text("x")
+    exposed_file.chmod(0o600)
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    secret_file(fresh)                                                  # a clean single-link file in a clean directory...
+    grand = tmp_path / "grandlink"
+    grand.symlink_to(fresh)                                             # ...reached through a symlink higher up
+    bad = {"symlinked ancestor": str(grand / "secrets" / "ibkr_password"), "symlink": str(link), "symlinked directory": str(linked_dir / "ibkr_password"), "missing": str(tmp_path / "nope"),
+           "hardlinked": real, "directory": str(pathlib.Path(real).parent), "world-writable parent": str(exposed_file)}
+    for why, src in bad.items():
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        with_secret(w, secret_mount(src))
+        assert not gateway_labels(w, f)[0], why
+
+
+def test_the_secret_exception_is_not_a_general_bind_exception(tmp_path):
+    src = secret_file(tmp_path)
+    other = tmp_path / "data"
+    other.mkdir()
+    # a second secret mount, or any other bind next to the secret, is still forbidden
+    for extra in (secret_mount(src), {"Type": "bind", "Source": str(other), "Destination": "/z", "RW": False}):
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        w.inspect[(CID_GW, GW_MOUNTS)] = json.dumps(MOUNTS + [secret_mount(src), extra])
+        assert not gateway_labels(w, f)[0]
+
+
+def test_hostconfig_binds_cannot_smuggle_more_than_the_verified_secret(tmp_path):
+    src = secret_file(tmp_path)
+    for binds in ([f"{src}:{g.SECRET_DEST}"], [f"{src}:{g.SECRET_DEST}:rw"], [f"{src}:/other:ro"], ["/etc:/hostetc:ro"],
+                  [f"{src}:{g.SECRET_DEST}:ro", "/:/host:ro"], ["/var/run/docker.sock:/s:ro"]):
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        with_secret(w, secret_mount(src), binds=binds)
+        assert gateway_labels(w, f)[1] is False, binds
+    for binds in ([f"{src}:{g.SECRET_DEST}:ro"], [f"{src}:{g.SECRET_DEST}:ro,rprivate"]):
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        with_secret(w, secret_mount(src), binds=binds)
+        assert gateway_labels(w, f) == (True, True), binds
+
+
+def test_the_approval_binds_the_secret_source_path(tmp_path):
+    a, b = tmp_path / "x", tmp_path / "y"
+    a.mkdir(), b.mkdir()
+    digests = []
+    for d in (a, b):
+        src = secret_file(d)
+        mounts = g._verified_mounts(lambda argv: None, [secret_mount(src)], strict=True, allow_secret=True, owner_uid=UID)
+        assert mounts and mounts[0]["Source"] == src
+        digests.append(g.config_digest(HOSTCFG, CFG, mounts))
+    assert digests[0] != digests[1]
+    # without the explicit allowance the same mount is refused at the primitive level
+    assert g._verified_mounts(lambda argv: None, [secret_mount(src)], strict=True) is None
+
+
+def test_foreign_owner_is_refused_by_the_primitive(tmp_path):
+    src = secret_file(tmp_path)
+    assert g._secret_bind_ok(secret_mount(src), UID)
+    assert not g._secret_bind_ok(secret_mount(src), UID + 1)
+    assert not g._secret_bind_ok("not a dict", UID)

@@ -26,7 +26,10 @@ it" must be demonstrated, not assumed, so this module has two subcommands and ne
          digest-pinned image equal to the Compose pin, the paper/read-only/secondary environment; and a root-owned approval binds the
          policy fingerprints, image digest, entrypoint/command digest AND a digest of the whole effective configuration (HostConfig,
          the defining parts of Config, resolved mounts) of both the gateway and the holder, so a field no individual check looks at
-         still breaks the approval. Explicit checks also reject a shared pid/ipc/user namespace, devices, a missing
+         still breaks the approval. The gateway (never the holder) may carry exactly ONE bind: its password secret, destination
+         /run/secrets/ibkr_password, read-only, private propagation, source a single-link regular file reached through no symlink, root-owned,
+         mode 0400/0600, in a root-owned directory nobody else can write to (file content never read; the source path is part of the
+         approved digest). Explicit checks also reject a shared pid/ipc/user namespace, devices, a missing
          no-new-privileges and a mounted Docker socket or system path, for the holder as well as the gateway. `gate_stable` runs the
          gate twice and refuses on any difference in verified ids or digests; both subcommands hold an exclusive lock so a second
          operator cannot run concurrently. A later start tool must re-run all of this immediately before acting, on the verified ids.
@@ -103,12 +106,38 @@ def _bind_reason(source: str) -> str | None:
     return None
 
 
-def _check_mounts(runner, mounts, *, strict):
+SECRET_DEST = "/run/secrets/ibkr_password"
+
+
+def _secret_bind_ok(m, owner_uid: int = 0, lstat=os.lstat) -> bool:
+    """The gateway's ONE allowed bind: its password file, exactly as Compose renders a file secret. Read-only, destination fixed,
+    private propagation, and the source is a regular file reached without any symlink, root-owned, mode 0400/0600, a single link,
+    in a root-owned directory nobody else can write to. Anything else (or a missing file, such as the unprovisioned placeholder) is
+    rejected. The file's content is never read here."""
+    if not isinstance(m, dict) or m.get("Type") != "bind" or m.get("Destination") != SECRET_DEST or m.get("RW") is not False:
+        return False
+    if m.get("Propagation") not in ("", None, "rprivate"):
+        return False
+    source = m.get("Source")
+    if not (isinstance(source, str) and source.startswith("/") and "\0" not in source):
+        return False
+    try:
+        st = lstat(source)
+        if os.path.realpath(source, strict=True) != source:
+            return False
+    except (OSError, ValueError):
+        return False
+    return (statmod.S_ISREG(st.st_mode) and st.st_uid == owner_uid and statmod.S_IMODE(st.st_mode) in (0o400, 0o600)
+            and st.st_nlink == 1 and _trusted_dir(os.path.dirname(source), owner_uid, lstat))
+
+
+def _check_mounts(runner, mounts, *, strict, allow_secret=False, owner_uid: int = 0, lstat=os.lstat):
     """(verified mounts or None, reason code or None). Accept only plain local volumes on the two isolated containers (strict: no
     host binds at all); for peers (not strict) ordinary binds are accepted unless they could give the host or the Docker API."""
     if not isinstance(mounts, list):
         return None, "mounts_unreadable"
     verified = []
+    secrets = 0
     for m in mounts:
         if not isinstance(m, dict) or not isinstance(m.get("Destination"), str):
             return None, "mounts_unreadable"
@@ -126,6 +155,10 @@ def _check_mounts(runner, mounts, *, strict):
             verified.append({"mount": m, "volume": meta})
         elif m.get("Type") == "bind":
             if strict:
+                if allow_secret and secrets == 0 and _secret_bind_ok(m, owner_uid, lstat):
+                    secrets += 1
+                    verified.append(m)
+                    continue
                 return None, "bind_forbidden"
             if not (isinstance(source, str) and source.startswith("/")):
                 return None, "unresolvable_bind"
@@ -140,8 +173,8 @@ def _check_mounts(runner, mounts, *, strict):
     return verified, None
 
 
-def _verified_mounts(runner, mounts, *, strict):
-    return _check_mounts(runner, mounts, strict=strict)[0]
+def _verified_mounts(runner, mounts, *, strict, allow_secret=False, owner_uid: int = 0, lstat=os.lstat):
+    return _check_mounts(runner, mounts, strict=strict, allow_secret=allow_secret, owner_uid=owner_uid, lstat=lstat)[0]
 
 
 def _escape_reason(host_config) -> str | None:
@@ -492,7 +525,7 @@ def config_digest(host_config, config, mounts) -> str | None:
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
-def _isolation_problems(host_config, mounts) -> list[str]:
+def _isolation_problems(host_config, mounts, allow_secret=False, owner_uid: int = 0, lstat=os.lstat) -> list[str]:
     """Reasons the effective configuration could defeat the isolation (empty when none found). Not a substitute for the digest."""
     if not isinstance(host_config, dict) or not isinstance(mounts, list):
         return ["configuration unreadable"]
@@ -512,8 +545,17 @@ def _isolation_problems(host_config, mounts) -> list[str]:
         problems.append("devices are attached")
     if host_config.get("Privileged") is not False:
         problems.append("privileged or unreadable")
-    sources = [str(m.get("Source", "")) for m in mounts if isinstance(m, dict) and m.get("Type") != "volume"] + [
-        str(b).split(":", 1)[0] for b in (host_config.get("Binds") or [])]
+    exempt = set()
+    if allow_secret:
+        ok = [m for m in mounts if isinstance(m, dict) and _secret_bind_ok(m, owner_uid, lstat)]
+        if len(ok) == 1:
+            exempt = {ok[0]["Source"]}
+    def plain(bind):
+        parts = str(bind).split(":")
+        return len(parts) >= 2 and parts[0] in exempt and parts[1] == SECRET_DEST and len(parts) > 2 and "ro" in parts[2].split(",")
+    sources = [str(m.get("Source", "")) for m in mounts if isinstance(m, dict) and m.get("Type") != "volume"
+               and not (m.get("Source") in exempt and m.get("Destination") == SECRET_DEST)] + [
+        str(b).split(":", 1)[0] for b in (host_config.get("Binds") or []) if not plain(b)]
     targets = [str(m.get("Destination", "")) for m in mounts if isinstance(m, dict)]
     if any(src.startswith("/") for src in sources):
         problems.append("a host path that exposes the system or the Docker socket is mounted")
@@ -591,9 +633,9 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         res.check("entrypoint and command readable", valid)
         cmd_digest = command_digest(ep, cmd) if valid else None
         hc, cf, mt = (_json(_inspect(runner, f, g), _UNREADABLE) for f in ("{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"))
-        gateway_cfg = config_digest(hc, cf, _verified_mounts(runner, mt, strict=True))
+        gateway_cfg = config_digest(hc, cf, _verified_mounts(runner, mt, strict=True, allow_secret=True, owner_uid=owner_uid, lstat=lstat))
         res.check("gateway effective configuration readable", gateway_cfg is not None)
-        problems = _isolation_problems(hc, mt) if gateway_cfg else ["configuration unreadable"]
+        problems = _isolation_problems(hc, mt, True, owner_uid, lstat) if gateway_cfg else ["configuration unreadable"]
         res.check("gateway effective configuration cannot defeat the isolation", not problems, "; ".join(problems))
         ident = _inspect(runner, "{{.Id}}", g)
         full_id = ident.stdout.strip() if _ok(ident) else ""
