@@ -62,6 +62,29 @@ with exactly those bytes, and its live lines never mention `gateway` or `ibkr`. 
 refuses again. The accepted files are part of the digest the owner's activation binds. This is part of the same exception, which ships
 disabled (`MANAGEMENT_EXCEPTION_ENABLED` is False); nothing changes until a reviewed change enables it and the owner approves.
 
+## Drafting the approval file (owner-run; the owner approved these exact items on 2026-12-20)
+
+The owner approved four containers by exact identity (`coolify-proxy`, `coolify`, `coolify-sentinel`, and `mcfinancial-app-1` as the reviewed read-only
+application bind) and `/etc/cron.d/staticroute` by exact content, subject to revalidation of its SHA-256, with a seven-day expiry. `management_approval_draft.py`
+turns the inventory proposal into the approval document; it never writes the approval path, never installs, and never enables anything:
+
+```bash
+set -euo pipefail
+cd /root/olbos-g4-evidence2 && git pull --ff-only -q || true
+install -d -m 0700 -o root -g root /root/olbos-review
+cat /etc/cron.d/staticroute
+sha256sum /etc/cron.d/staticroute
+python3 deploy/contabo/management_approval_draft.py --proposal /root/olbos-management-proposal-dac3616a.json \
+  --expect-cron-sha256 <the hash printed above, only if you accept the file> --days 7 --out /root/olbos-review/management-exception.draft.json
+cat /root/olbos-review/management-exception.draft.json
+```
+
+If the proposal is older than any redeploy of a listed container, re-run `management_inventory.py --write <new path>` first: a changed container has a new identity and the old
+proposal would be refused by the audit. The helper refuses a proposal whose peers are not exactly the four names, a changed or unexpected cron hash, a file that mentions the gateway or ibkr,
+and an expiry outside 1 to 14 days; it re-loads the written draft through the function the audit uses. Installing it is your own act, after reading it:
+`install -o root -g root -m 0400 /root/olbos-review/management-exception.draft.json /etc/olbos/management-exception.json`. Until a separate reviewed change enables the exception in code,
+the file changes nothing.
+
 ## Still not covered by this evidence
 
 - **A real reboot** with the marker present: no reboot is performed here. It needs a separate owner approval and a disposable or planned window.
