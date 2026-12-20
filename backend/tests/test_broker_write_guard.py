@@ -903,3 +903,46 @@ def test_a_missing_wire_guard_is_a_startup_failure_when_ib_insync_is_present(mon
     monkeypatch.delenv(wg.ENV_MARKER_DIR, raising=False)
     with pytest.raises(wg.WriteGuardStartupError):
         wg.check_startup()
+
+
+# ── oversized / hostile message heads never raise a parser error ─────────────
+
+@pytest.mark.parametrize("digits", [4299, 4300, 4301, 5000, 100_000])
+def test_an_oversized_numeric_head_is_a_typed_refusal_with_writes_off_and_untouched_with_writes_on(monkeypatch, digits):
+    from ib_insync import IB
+    msg = "9" * digits + "\0x\0"
+    _off(monkeypatch)
+    ib = IB()
+    wire = _wired(ib)
+    with pytest.raises(BrokerWritesDisabledError):          # never a ValueError from int()
+        ib.client.sendMsg(msg)
+    assert wire.sent == [] and wg.refused_count() == 1
+    monkeypatch.setenv(wg.ENV_FLAG, "true")
+    ib.client.sendMsg(msg)                                   # writes on: handed to the original transport, no parser involved
+    assert len(wire.sent) == 1
+
+
+def test_the_allowlist_check_is_pure_string_membership_and_cannot_raise():
+    import sys
+    old = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+    try:
+        if old is not None:
+            sys.set_int_max_str_digits(640)                  # the strictest setting Python permits
+        for head in ["9" * 100_000, "٣" * 50, "-" * 10, "1" * 700, "\u2460", "71\u0000".strip("\u0000")]:
+            assert isinstance(wg._ib_message_is_allowlisted_read(head + "\0x"), bool)
+    finally:
+        if old is not None:
+            sys.set_int_max_str_digits(old)
+    assert wg._ib_message_is_allowlisted_read("71\0") is True and wg._ib_message_is_allowlisted_read("") is True
+    assert "int(" not in ast.unparse(next(n for n in ast.walk(ast.parse((APP / "broker" / "write_guard.py").read_text()))
+                                          if isinstance(n, ast.FunctionDef) and n.name == "_ib_message_is_allowlisted_read"))
+
+
+def test_with_writes_on_the_guard_does_not_parse_the_message_at_all(monkeypatch):
+    calls = []
+    monkeypatch.setattr(wg, "_ib_message_is_allowlisted_read", lambda m: calls.append(m) or True)
+    from ib_insync import IB
+    ib = IB()
+    _wired(ib)
+    ib.client.sendMsg("3\0x\0")
+    assert calls == []                                       # short-circuited by writes_enabled()

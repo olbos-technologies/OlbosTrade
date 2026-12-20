@@ -142,18 +142,18 @@ _IB_READ_MSG_IDS = frozenset(
     | {5, 6, 7, 8, 16, 17, 61, 62, 63, 64, 74, 75, 76, 77, 92, 93, 94, 95, 99}
 )
 assert _IB_READ_MSG_IDS.isdisjoint(_IB_MUTATING_MSG_IDS)
+# Membership is tested on the canonical decimal STRING, so the message head is never converted with int(): that conversion
+# raises ValueError for very long digit strings (Python's int/str limit) before any refusal could happen.
+_IB_READ_MSG_ID_STRINGS = frozenset(str(i) for i in _IB_READ_MSG_IDS)
 _wire_guard_installed = False
 
 
 def _ib_message_is_allowlisted_read(msg: str) -> bool:
+    """True for an empty queue flush or a message whose head is exactly the canonical decimal form of an allowlisted id.
+    Pure string membership: no conversion, so no input (oversized, signed, padded, non-ASCII) can raise here."""
     if not msg:
         return True                                     # a queue flush: nothing new is sent
-    head = msg.split("\0", 1)[0]
-    # Canonical ASCII digits only. int() would also accept " 71", "+71", "071" and non-ASCII digits, which the Gateway would
-    # not understand as the same message; none of them is ever sent legitimately, so none is trusted.
-    if not (head.isascii() and head.isdigit()) or str(int(head)) != head:
-        return False
-    return int(head) in _IB_READ_MSG_IDS
+    return msg.split("\0", 1)[0] in _IB_READ_MSG_ID_STRINGS
 
 
 def install_wire_guard() -> bool:
@@ -171,7 +171,8 @@ def install_wire_guard() -> bool:
 
     def guarded_sendMsg(self, msg):                       # noqa: N802 - ib_insync's name
         # Writes ON: everything passes (require_writes returns). Writes OFF: only the reviewed read allowlist passes.
-        if not _ib_message_is_allowlisted_read(msg):
+        # Writes ON short-circuits before any parsing, so the enabled path is untouched whatever the message looks like.
+        if not writes_enabled() and not _ib_message_is_allowlisted_read(msg):
             require_writes(f"IB wire message {msg.split(chr(0), 1)[0][:12]!r}")
         return original(self, msg)
 
