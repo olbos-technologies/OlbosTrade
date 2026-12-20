@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from starlette.requests import HTTPConnection
 
+from app.api.broker_write_gate import require_broker_writes
 from app.api.deps import require_api_key
 from app.api.scope_deps import scope_or_401
 from app.services.trade_scope import owned_by
@@ -203,7 +204,7 @@ async def backfill_stops(body: BackfillStopsRequest):
     return result
 
 
-@router.post("/cancel-orders", dependencies=[Depends(require_api_key)])
+@router.post("/cancel-orders", dependencies=[Depends(require_api_key), Depends(require_broker_writes)])
 async def cancel_orders(body: CancelOrdersRequest):
     """Cancel specific resting orders by IBKR order id.
 

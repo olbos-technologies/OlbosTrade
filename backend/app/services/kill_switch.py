@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from app.broker.broker_interface import BrokerInterface, SpreadLeg, SpreadOrder
+from app.broker.write_guard import KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE, writes_enabled
 from app.core.database import AsyncSessionLocal
 from app.models.risk_state import GuardrailEvent
 from app.utils.logger import get_logger
@@ -111,6 +112,8 @@ class KillSwitch:
                     "errors": [],
                     "unresolved_orders": {},
                     "reconciliation": {"performed": False, "flat": None},
+                    "broker_writes_enabled": writes_enabled(),
+                    "cancel_and_flatten": "attempted" if writes_enabled() else KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE,
                 }
                 if self._broker is not None:
                     await self._reconcile(recheck)
@@ -154,7 +157,17 @@ class KillSwitch:
             "reconciliation": {"performed": False, "flat": None},
             "db_persisted": False,
             "errors": [],
+            # R1: whether broker mutations were even possible. When writes are disabled the entry halt is still set and
+            # persisted, but cancel and flatten are NOT attempted and this says so in so many words.
+            "broker_writes_enabled": True,
+            "cancel_and_flatten": "attempted",
         }
+        writes_off = not writes_enabled()
+        if writes_off:
+            results["broker_writes_enabled"] = False
+            results["cancel_and_flatten"] = KILL_SWITCH_BROKER_ACTIONS_UNAVAILABLE
+            logger.critical("Kill switch: broker writes are DISABLED — the entry halt is set, but orders are NOT cancelled and "
+                            "positions are NOT flattened (no broker mutation will be sent)")
 
         # ── Step 1: Pause scheduler immediately ───────────────────────────
         try:
@@ -175,7 +188,7 @@ class KillSwitch:
         # tell "cancelled nothing because there was nothing" from "never
         # tried", and working orders stayed live at the broker while the
         # positions underneath them were flattened.
-        if self._broker is not None:
+        if self._broker is not None and not writes_off:
             try:
                 sweep = await self._broker.cancel_all_open_orders()
                 results["orders_cancelled"] = sweep.cancelled
@@ -261,6 +274,8 @@ class KillSwitch:
             except Exception as exc:
                 results["errors"].append(f"get_positions: {exc}")
                 logger.error("Kill switch: failed to fetch positions for flattening: %s", exc)
+        elif writes_off:
+            pass                                    # reported via results["cancel_and_flatten"]; nothing was sent
         else:
             results["errors"].append("broker_not_configured")
             logger.error("Kill switch: broker not configured — positions NOT flattened")
@@ -342,6 +357,23 @@ class KillSwitch:
         rec["unresolved_orders"] = len(results["unresolved_orders"])
         rec["flat"] = not residual and not results["unresolved_orders"]
 
+        if not writes_enabled():
+            # R1: nothing was cancelled, so an empty `unresolved_orders` says NOTHING about the order book. Positions alone
+            # never establish flat: read the book (read-only) and validate it. Unknown stays unknown.
+            rec["orders_verified"], rec["resting_orders"] = await self._read_resting_orders()
+            # Not an account-wide clearance: get_positions reads the portfolio cache and filters asset types. Final broker
+            # reconciliation must independently verify the whole account and its current orders.
+            rec["authoritative"] = False
+            rec["scope"] = "supported_positions_snapshot_and_open_order_read_not_account_wide_clearance"
+            if rec["orders_verified"] is not True:
+                rec["flat"] = None
+                rec["reason"] = "resting_orders_unverified"
+                logger.critical("Kill switch: broker writes are disabled and the order book could NOT be verified — flat is UNKNOWN, "
+                                "resting orders may still be live")
+                return
+            if rec["resting_orders"]:
+                rec["flat"] = False
+
         if rec["flat"]:
             logger.info("Kill switch: reconciled — account is flat")
         else:
@@ -350,6 +382,29 @@ class KillSwitch:
                 "%d unresolved order(s) remain: %s",
                 len(residual), len(results["unresolved_orders"]), residual,
             )
+
+    async def _read_resting_orders(self) -> tuple[Optional[bool], Optional[int]]:
+        """Read-only. Returns (verified, count): verified is True only for a freshly read, well-formed book; anything else
+        (no such read on this broker, a failed read, a cached or malformed answer) is (False, None). Never mutates."""
+        reader = getattr(self._broker, "get_open_orders", None)
+        if reader is None:
+            return False, None
+        try:
+            book = await reader(refresh=True)
+        except Exception as exc:
+            logger.error("Kill switch: could not read the order book: %s", type(exc).__name__)
+            return False, None
+        if not isinstance(book, dict) or book.get("source") != "refreshed" or not isinstance(book.get("orders"), list):
+            return False, None
+        if not all(isinstance(o, dict) for o in book["orders"]):
+            return False, None
+        # A status must be a string. Anything else (missing, a list, a dict, a number) is unknown, never "not resting".
+        if not all(isinstance(o.get("status"), str) for o in book["orders"]):
+            return False, None
+        # Only what ib_insync itself treats as done. IBKR documents "Inactive" as an order that exists but is not yet
+        # activated or transmitted, so it is NOT resolved and counts as resting.
+        terminal = frozenset({"Cancelled", "ApiCancelled", "Filled"})
+        return True, sum(1 for o in book["orders"] if o["status"] not in terminal)
 
     async def _flatten_position(
         self, order: SpreadOrder, symbol: str, results: dict

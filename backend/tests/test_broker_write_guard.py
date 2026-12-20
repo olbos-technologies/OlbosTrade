@@ -118,7 +118,7 @@ def test_a_refusal_is_typed_loud_and_counted(monkeypatch, caplog):
             wg.ib_cancel_order(RecordingIB(), object())
     assert wg.refused_count() == 1
     assert any("BROKER WRITE REFUSED" in r.getMessage() for r in caplog.records)
-    assert wg.status() == {"broker_writes_enabled": False, "broker_writes_refused": 1}
+    assert wg.status() == {"broker_writes_enabled": False, "broker_writes_refused": 1, "scheduled_jobs_skipped": 0}
 
 
 # ── T1: every IB write path, recording fake ────────────────────────────────
@@ -682,7 +682,7 @@ def test_no_other_compose_file_enables_broker_writes():
 def test_health_detail_reports_the_state_without_environment_values():
     text = (APP / "main.py").read_text()
     assert '"broker_writes"' in text and "write_guard" in text
-    assert wg.status().keys() == {"broker_writes_enabled", "broker_writes_refused"}
+    assert wg.status().keys() == {"broker_writes_enabled", "broker_writes_refused", "scheduled_jobs_skipped"}
 
 
 def test_startup_runs_the_guard_check_before_the_broker_connects():
@@ -779,3 +779,57 @@ def test_a_real_read_only_bind_mount_shows_present_absent_and_failure(tmp_path):
     assert res.returncode == 0, (res.stdout[-400:], res.stderr[-600:])
     assert [l for l in lines if l in ("STARTED", "REFUSED")] == ["STARTED", "STARTED", "REFUSED", "REFUSED"], lines
     assert "WRITABLE" not in lines and lines.count("READONLY") == 4, lines          # the mount really is read-only
+
+
+# ── pinned protocol coverage (ib_insync 0.9.86): every Client request method is classified ──────────────────
+
+def _client_send_methods():
+    import inspect
+    import ib_insync.client as c
+    cls = next(n for n in ast.parse(inspect.getsource(c)).body if isinstance(n, ast.ClassDef) and n.name == "Client")
+    out = {}
+    for f in cls.body:
+        if not isinstance(f, ast.FunctionDef):
+            continue
+        ids = set()
+        for n in ast.walk(f):
+            if isinstance(n, ast.Call) and ast.unparse(n.func) == "self.send" and n.args:
+                a = n.args[0]
+                if isinstance(a, ast.Constant) and isinstance(a.value, int):
+                    ids.add(a.value)
+                elif isinstance(a, ast.Starred):
+                    for m in ast.walk(f):
+                        if isinstance(m, ast.Assign) and any(getattr(t, "id", "") == "fields" for t in m.targets) \
+                                and isinstance(m.value, ast.List) and m.value.elts and isinstance(m.value.elts[0], ast.Constant):
+                            ids.add(m.value.elts[0].value)
+        if ids:
+            out[f.name] = ids
+    return out
+
+
+MUTATING_CLIENT_METHODS = {"placeOrder": 3, "cancelOrder": 4, "reqAutoOpenOrders": 15, "replaceFA": 19, "exerciseOptions": 21,
+                           "reqGlobalCancel": 58}
+# Reviewed as NON-mutating (market data, account/position/order READS, subscriptions, handshake, logging level, display groups).
+# A new or renamed Client method after an ib_insync upgrade fails this test until a reviewer classifies it.
+REVIEWED_NON_MUTATING = set(['reqMktData', 'cancelMktData', 'reqOpenOrders', 'reqAccountUpdates', 'reqExecutions', 'reqIds', 'reqContractDetails', 'reqMktDepth', 'cancelMktDepth', 'reqNewsBulletins', 'cancelNewsBulletins', 'setServerLogLevel', 'reqAllOpenOrders', 'reqManagedAccts', 'requestFA', 'reqHistoricalData', 'reqScannerSubscription', 'cancelScannerSubscription', 'reqScannerParameters', 'cancelHistoricalData', 'reqCurrentTime', 'reqRealTimeBars', 'cancelRealTimeBars', 'reqFundamentalData', 'cancelFundamentalData', 'calculateImpliedVolatility', 'calculateOptionPrice', 'cancelCalculateImpliedVolatility', 'cancelCalculateOptionPrice', 'reqMarketDataType', 'reqPositions', 'reqAccountSummary', 'cancelAccountSummary', 'cancelPositions', 'verifyRequest', 'verifyMessage', 'queryDisplayGroups', 'subscribeToGroupEvents', 'updateDisplayGroup', 'unsubscribeFromGroupEvents', 'startApi', 'verifyAndAuthRequest', 'verifyAndAuthMessage', 'reqPositionsMulti', 'cancelPositionsMulti', 'reqAccountUpdatesMulti', 'cancelAccountUpdatesMulti', 'reqSecDefOptParams', 'reqSoftDollarTiers', 'reqFamilyCodes', 'reqMatchingSymbols', 'reqMktDepthExchanges', 'reqSmartComponents', 'reqNewsArticle', 'reqNewsProviders', 'reqHistoricalNews', 'reqHeadTimeStamp', 'reqHistogramData', 'cancelHistogramData', 'cancelHeadTimeStamp', 'reqMarketRule', 'reqPnL', 'cancelPnL', 'reqPnLSingle', 'cancelPnLSingle', 'reqHistoricalTicks', 'reqTickByTickData', 'cancelTickByTickData', 'reqCompletedOrders', 'reqWshMetaData', 'cancelWshMetaData', 'reqWshEventData', 'cancelWshEventData', 'reqUserInfo'])
+
+
+def test_the_wire_guard_covers_exactly_the_mutating_client_methods_of_the_pinned_ib_insync():
+    import importlib.metadata as md
+    assert md.version("ib_insync") == "0.9.86", "ib_insync changed: re-review every Client request method before activation"
+    table = _client_send_methods()
+    assert {n: ids for n, ids in table.items() if n in MUTATING_CLIENT_METHODS} == {n: {i} for n, i in MUTATING_CLIENT_METHODS.items()}
+    assert wg._IB_MUTATING_MSG_IDS == frozenset(MUTATING_CLIENT_METHODS.values())
+    unclassified = set(table) - set(MUTATING_CLIENT_METHODS) - REVIEWED_NON_MUTATING
+    assert unclassified == set(), f"unreviewed Client methods: {sorted(unclassified)}"
+    assert REVIEWED_NON_MUTATING <= set(table), sorted(REVIEWED_NON_MUTATING - set(table))
+    # no non-mutating method shares a message id with a mutating one
+    other_ids = {i for n, ids in table.items() if n in REVIEWED_NON_MUTATING for i in ids}
+    assert other_ids.isdisjoint(wg._IB_MUTATING_MSG_IDS)
+
+
+def test_a_missing_wire_guard_is_a_startup_failure_when_ib_insync_is_present(monkeypatch):
+    monkeypatch.setattr(wg, "_wire_guard_installed", False)
+    monkeypatch.delenv(wg.ENV_MARKER_DIR, raising=False)
+    with pytest.raises(wg.WriteGuardStartupError):
+        wg.check_startup()

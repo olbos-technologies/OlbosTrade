@@ -20,6 +20,8 @@ from decimal import Decimal
 from app.api.auth_deps import current_user
 from app.api.deps import require_api_key
 from app.api.tier_deps import require_broker_access
+from app.api.broker_write_gate import require_broker_writes
+from app.broker.write_guard import writes_enabled
 from app.api.rate_limit import rate_limit
 from app.broker.ibkr_coordinator import Priority, ibkr_coordinator
 from app.services.execution_mode import ExecutionMode, execution_mode_manager
@@ -592,6 +594,10 @@ async def set_kill_switch(body: KillSwitchRequest):
             # alone would tell an operator the book is flat when it is not.
             "flatten_statuses": result.get("flatten_statuses", {}),
             "orders_cancelled": result.get("orders_cancelled", 0),
+            # R1: "attempted", or "cancel_and_flatten_unavailable_writes_disabled" when broker writes are off — then the
+            # entry halt is set but NOTHING was cancelled or flattened, and the two counts above are zero for that reason.
+            "cancel_and_flatten": result.get("cancel_and_flatten", "attempted"),
+            "broker_writes_enabled": result.get("broker_writes_enabled", True),
             # Error LABELS, not raw exception text. This endpoint has no
             # require_api_key by design (emergency stop), and the frontend can
             # serve without Basic Auth when DASH_USER/DASH_PASS are blank — so
@@ -935,7 +941,7 @@ async def evaluate_options(req: OptionsEvaluateRequest):
     }
 
 
-@router.post("/approve/{signal_id}", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access)])
+@router.post("/approve/{signal_id}", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access), Depends(require_broker_writes)])
 async def approve_signal(signal_id: str, conn: HTTPConnection):
     """User approves a pending signal → executes order.
 
@@ -1008,7 +1014,7 @@ async def _resolve_rotation_review(review_id: str, resolution: str) -> Optional[
 
 
 @router.post("/rotation-review/{review_id}/approve",
-             dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access)])
+             dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access), Depends(require_broker_writes)])
 async def approve_rotation_review(review_id: str, conn: HTTPConnection):
     """Approve a replacement: close the incumbent, then enter the challenger.
 
@@ -1178,7 +1184,7 @@ async def reject_all_pending():
 
 # ── Manual trade ──────────────────────────────────────────────────────────────
 
-@router.post("/manual-trade", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access)])
+@router.post("/manual-trade", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access), Depends(require_broker_writes)])
 async def manual_trade(req: ManualTradeRequest, conn: HTTPConnection):
     """
     Force a manual equity order — bypasses signal scoring and IV filters
@@ -1211,7 +1217,7 @@ class ClosePositionRequest(BaseModel):
     limit_price: Optional[float] = None
 
 
-@router.post("/close-position", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access)])
+@router.post("/close-position", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access), Depends(require_broker_writes)])
 async def close_position(req: ClosePositionRequest, conn: HTTPConnection):
     """
     Manually close an open position — the operator's own "I want out now"
@@ -1307,7 +1313,7 @@ class CloseUntrackedPositionRequest(BaseModel):
     limit_price: Optional[float] = None
 
 
-@router.post("/close-untracked-position", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access)])
+@router.post("/close-untracked-position", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access), Depends(require_broker_writes)])
 async def close_untracked_position(req: CloseUntrackedPositionRequest, conn: HTTPConnection):
     """
     Close a live broker equity position that has no matching DB Trade row —
@@ -1562,6 +1568,13 @@ async def _execute_signal(
             "reason":     reason,
             "executed_at": executed_at,
         }
+
+    # ── Stage 0: Broker writes (R1) ────────────────────────────────────────────
+    # Deployment-level, fail-closed. Before the kill switch, market hours, claims or any database row, so a deployment
+    # that cannot write leaves no pending claim, no trade row and no half-recorded entry behind.
+    if not writes_enabled():
+        logger.warning("Order blocked for %s — broker writes are disabled on this deployment", ticker)
+        return _blocked("broker_writes_disabled")
 
     # ── Stage 1: Kill switch ───────────────────────────────────────────────────
     if _is_kill_switch_active():

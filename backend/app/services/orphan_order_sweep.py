@@ -57,6 +57,7 @@ from typing import Any
 
 from sqlalchemy import func as sa_func, select
 
+from app.broker.write_guard import writes_enabled
 from app.core.database import AsyncSessionLocal
 from app.models.trade import Trade
 from app.utils.logger import get_logger
@@ -125,6 +126,10 @@ async def sweep_orphaned_orders(broker: Any, dry_run: bool = False) -> dict:
     Returns a report rather than raising. The caller runs on the scheduler
     behind reconciliation, where an exception would take the tick with it.
     """
+    if not dry_run and not writes_enabled():
+        # R1: a live sweep's only effect is a broker cancel. A dry run only reads, so it is still allowed.
+        return {"status": "skipped", "reason": "broker writes are disabled on this deployment"}
+
     if not hasattr(broker, "get_open_orders") or not hasattr(broker, "cancel_orders_by_id"):
         return {"status": "skipped", "reason": f"{type(broker).__name__} cannot cancel by id"}
 

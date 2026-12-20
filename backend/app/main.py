@@ -2893,6 +2893,14 @@ async def _poll_fills_for_scope(scoped) -> None:
         # longer holds AND that has no open/pending Trade row left. The DB is
         # re-read here rather than reusing all_trades because the loop above
         # has since closed rows.
+        # R1: this canceller writes to the broker and consults neither the execution mode, the kill switch nor
+        # EXECUTION_ENABLED. With broker writes off the closed symbols are simply left alone (reconciliation above has
+        # already recorded them). `closed_symbols` is rebuilt every pass from transitions seen in that pass, so this path
+        # does NOT retry them later: any order left resting for such a symbol is only found by the state-triggered orphan
+        # sweep (_sweep_orphaned_orders, also gated), so activation must verify the book with a reconciliation first.
+        from app.broker.write_guard import skip_if_writes_off as _skip_if_writes_off
+        if closed_symbols and _skip_if_writes_off("reconcile_closed_symbol_canceller"):
+            closed_symbols = set()
         for symbol in sorted(closed_symbols):
             try:
                 if symbol in live_symbols:
@@ -2970,7 +2978,11 @@ async def _sweep_orphaned_orders() -> None:
     reconciliation and must not take the tick with it.
     """
     from app.broker.broker_factory import get_broker
+    from app.broker.write_guard import skip_if_writes_off
     from app.services.orphan_order_sweep import sweep_orphaned_orders
+
+    if skip_if_writes_off("orphan_sweep"):      # R1: its only effect is a broker cancel
+        return
 
     report = await sweep_orphaned_orders(get_broker(), dry_run=False)
 
