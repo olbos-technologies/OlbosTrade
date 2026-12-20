@@ -60,14 +60,31 @@ def failed(res):
     return {k for k, ok in res.results.items() if not ok}
 
 
-def test_the_exception_ships_disabled_and_changes_nothing_by_default(tmp_path):
-    assert me.MANAGEMENT_EXCEPTION_ENABLED is False
-    assert g.management_kwargs() == {}
+def test_without_the_exception_module_the_audit_is_unchanged(tmp_path):
     w = world(tmp_path)
     f = files(tmp_path, w)
     res = audit(w, f, enabled=False)
     assert GENERIC in failed(res)                                      # the existing refusal of a docker-socket peer, unchanged
     assert res.management == "none"
+
+
+def test_the_exception_is_enabled_but_without_the_owners_file_it_changes_nothing(tmp_path, monkeypatch):
+    assert me.MANAGEMENT_EXCEPTION_ENABLED is True
+    monkeypatch.setattr(me, "load_snapshot", lambda: None)             # no, expired, loose or malformed approval file
+    kw = g.management_kwargs()
+    assert kw == {"management": me, "management_approved": None, "management_cron": None}
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    res = g.audit(w, f["marker"], owner_uid=UID, cron_dirs=(), crontab_file=f["crontab_file"], boot_paths=(), linger_dir=f["linger_dir"],
+                  context_dirs=(), docker_daemon_json=f["docker_daemon_json"], docker_unit_paths=(), **kw)
+    assert EXC in failed(res) and GENERIC in failed(res) and "management approval document is valid" in failed(res)
+    assert res.management == "none"
+
+
+def test_enabling_the_exception_enables_nothing_else():
+    import cutover_gate
+    import firewall_apply
+    assert gs.START_ENABLED is False and firewall_apply.APPLY_ENABLED is False and cutover_gate.CUTOVER_AUTHORIZED is False
 
 
 def test_an_exactly_reviewed_peer_is_accepted_and_nothing_else_is_relaxed(tmp_path):
@@ -218,7 +235,8 @@ def test_a_symlinked_or_foreign_owned_approval_is_refused(tmp_path):
 
 
 def test_main_loads_approvals_only_when_enabled(tmp_path, monkeypatch):
-    assert g.management_kwargs() == {}
+    monkeypatch.setattr(me, "MANAGEMENT_EXCEPTION_ENABLED", False)
+    assert g.management_kwargs() == {}                                 # a later disable stops the load altogether
     monkeypatch.setattr(me, "MANAGEMENT_EXCEPTION_ENABLED", True)
     calls = []
     def snapshot():

@@ -45,7 +45,7 @@ created exclusively with mode 0600 in a root-owned directory closed to others. I
 a link, or to write at all while anything is refused or unreadable. `management_exception.load` can never read a proposal as an approval:
 turning reviewed rows into `/etc/olbos/management-exception.json` (decision sentence, expiry within 14 days, `role`) is the owner's own act.
 A redeploy or image update of any reviewed peer changes its identity, so the inventory is re-run and the approval re-reviewed. The tool does
-not judge that the peers are trustworthy and enables nothing; `MANAGEMENT_EXCEPTION_ENABLED` stays False.
+not judge that the peers are trustworthy and enables nothing.
 
 ## Reviewed cron files (an `@reboot` job the owner has read)
 
@@ -60,7 +60,7 @@ owner reads the whole file, then lists it in the same approval file as the manag
 It is accepted only while the file is a regular file (not a link), root-owned, not group/other-writable, under 64 KiB, at that exact path and
 with exactly those bytes, and its live lines never mention `gateway` or `ibkr`. Any change, a missing file, or an approved row with no file
 refuses again. The accepted files are part of the digest the owner's activation binds. This is part of the same exception, which ships
-disabled (`MANAGEMENT_EXCEPTION_ENABLED` is False); nothing changes until a reviewed change enables it and the owner approves.
+enabled in code since 2026-12-20 on the owner's approval; it changes nothing until the owner installs a valid, unexpired approval file.
 
 ## Still not covered by this evidence
 
