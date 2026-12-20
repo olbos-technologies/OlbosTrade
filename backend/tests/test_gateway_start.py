@@ -590,3 +590,88 @@ def test_source_has_exactly_one_mutating_call_site_and_no_unlock_or_broker_code(
     body = re.sub(r'"[^"\n]*"', '""', code.split('"""', 2)[2])      # code, with string literals (messages) blanked
     for banned in ("run.sh", "compose", "os.remove", "unlink", "rmtree", "write_text", "open(", "ib_insync", "kill_switch", "cancel"):
         assert banned not in body, banned
+
+
+@pytest.mark.parametrize("how", ["timeout", "exception"])
+def test_an_ambiguous_start_is_decided_before_any_state_read_and_survives_failing_reads(tmp_path, how):
+    # review of #355: the ambiguity is carried regardless of what the daemon says afterwards, and no state read can precede the decision
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+
+    class Act(Actor):
+        def __call__(self, argv):
+            if argv[3] == "start":
+                self.calls.append(argv[3:])
+                if how == "exception":
+                    raise TimeoutError("ambiguous")
+                return SimpleNamespace(returncode=124, stdout="", stderr="")
+            return super().__call__(argv)
+    act = Act(w)
+    events = []
+    real = w.__call__
+
+    def flaky(argv):
+        docker_inspect = argv[:3] == g.DOCKER and argv[3] == "inspect"
+        started = any(c[0] == "start" for c in act.calls)
+        stopped = any(c[0] == "stop" for c in act.calls)
+        if docker_inspect and argv[-1] == GW_FULL and started:
+            events.append("state-read-after-stop" if stopped else "state-read-before-stop")
+            if not stopped:
+                raise OSError("daemon unreachable")                 # the OLD code read state first: that read fails
+        return real(argv[:-1] + [argv[-1][:12]] if docker_inspect and len(argv[-1]) == 64 else argv)
+    out = gs.start(flaky, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, enabled=True, sleep=lambda s: None,
+                   activation_file=path, readlink=make_readlink(), **f)
+    assert out.status == "containment_unverified" and not out.started, text(out)
+    assert "state-read-before-stop" not in events                     # the decision does not depend on a read that can fail
+    assert ["stop", GW_FULL] in act.calls
+
+
+def test_ambiguous_start_with_a_failing_read_after_the_stop_is_unverified_too(tmp_path):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    act = Actor(w, rc=124, after_start=None)
+    real = w.__call__
+
+    def flaky(argv):
+        docker_inspect = argv[:3] == g.DOCKER and argv[3] == "inspect"
+        if docker_inspect and argv[-1] == GW_FULL and any(c[0] == "stop" for c in act.calls):
+            raise OSError("daemon unreachable")
+        return real(argv[:-1] + [argv[-1][:12]] if docker_inspect and len(argv[-1]) == 64 else argv)
+    out = gs.start(flaky, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, enabled=True, sleep=lambda s: None,
+                   activation_file=path, readlink=make_readlink(), **f)
+    assert out.status == "containment_unverified" and not out.started
+
+
+def test_a_state_read_that_fails_without_ambiguity_still_contains_confirmed(tmp_path):
+    # contrast: with a definite, successful start and a failing read the ordinary path applies (contained, not unverified)
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    act = Actor(w)
+    real = w.__call__
+    calls = {"n": 0}
+
+    def flaky(argv):
+        docker_inspect = argv[:3] == g.DOCKER and argv[3] == "inspect"
+        if docker_inspect and argv[-1] == GW_FULL and any(c[0] == "start" for c in act.calls) and not any(c[0] == "stop" for c in act.calls):
+            calls["n"] += 1
+            raise OSError("daemon unreachable")
+        return real(argv[:-1] + [argv[-1][:12]] if docker_inspect and len(argv[-1]) == 64 else argv)
+    out = gs.start(flaky, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, enabled=True, sleep=lambda s: None,
+                   activation_file=path, readlink=make_readlink(), **f)
+    assert calls["n"] >= 1 and out.status == "contained" and not out.started
+
+
+def test_the_ambiguity_flag_survives_an_exception_in_the_containment_path_itself(tmp_path, monkeypatch):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    act = Actor(w, rc=124, after_start=None)
+    real, seen = gs._contain, []
+
+    def exploding_once(out, read, act_, cid, why, unverified=False):
+        seen.append(unverified)
+        if len(seen) == 1:
+            raise RuntimeError("containment path blew up")           # reaches the outer handler with the start still ambiguous
+        return real(out, read, act_, cid, why, unverified=unverified)
+    monkeypatch.setattr(gs, "_contain", exploding_once)
+    out = run(tmp_path, w, f, act, activation=path)
+    assert seen == [True, True] and out.status == "containment_unverified" and not out.started

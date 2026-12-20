@@ -165,7 +165,7 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
     """Verify, and (only when every condition holds) start the one verified gateway container. A failing read or action is contained,
     never an escaping exception after an action was attempted."""
     out = Outcome()
-    attempted, cid = False, None
+    attempted, cid, ambiguous = False, None, False
     try:
         enabled = START_ENABLED if enabled is None else enabled
         bad, pinned = _verified(read, gate_kw, owner_uid, lstat, readlink)
@@ -209,7 +209,7 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
         if not authorised(pinned2, "immediately before the start"):
             return out
         attempted = True
-        ambiguous, ok = False, False
+        ok = False
         try:
             result = act(gate.DOCKER + ["start", cid])
             rc = None if result is None else result.returncode
@@ -219,10 +219,10 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
             ambiguous = True
         # The start command's return is not proof either way (a timeout can still leave the container running, and a daemon can
         # complete an in-flight start later): read the state back.
-        status, gpid = _state(read, cid)
-        if ambiguous:
+        if ambiguous:                                              # decided BEFORE any state read, which can itself fail
             return _contain(out, read, act, cid, "the start command's outcome is ambiguous (timeout or exception): a daemon may still "
                             "complete it", unverified=True)
+        status, gpid = _state(read, cid)
         if status != "running":
             if not ok and status == "created":
                 sleep(SETTLE_SECONDS)
@@ -262,7 +262,7 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
     except Exception as exc:                                    # noqa: BLE001 - never escape after an action was attempted
         out.say(f"ERROR: {type(exc).__name__}")
         if attempted and cid:
-            return _contain(out, read, act, cid, "an unexpected error after the start was attempted")
+            return _contain(out, read, act, cid, "an unexpected error after the start was attempted", unverified=ambiguous)
         return out
 
 
