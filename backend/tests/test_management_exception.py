@@ -25,7 +25,7 @@ PROXY_CFG = dict(CFG, Image="coolify-proxy:latest", Env=["A=1"], Cmd=["proxy"])
 GENERIC = ("no container mounts the Docker socket, the host root, a system path or an opaque volume (a container that can reach the host "
            "can start the gateway)")
 ESCAPE = "no container can escape to the host (privileged, host pid or user namespace, escape capability)"
-EXC = "every container that can reach the host is a reviewed management peer with exactly the reviewed identity"
+EXC = "every host-reaching peer has exactly its reviewed identity and permitted role"
 
 
 def world(tmp_path, *, hc=None, cfg=None, mounts=None, image=IMAGE):
@@ -220,9 +220,13 @@ def test_a_symlinked_or_foreign_owned_approval_is_refused(tmp_path):
 def test_main_loads_approvals_only_when_enabled(tmp_path, monkeypatch):
     assert g.management_kwargs() == {}
     monkeypatch.setattr(me, "MANAGEMENT_EXCEPTION_ENABLED", True)
-    monkeypatch.setattr(me, "load", lambda: {"x": 1})
-    monkeypatch.setattr(me, "load_cron", lambda: {"/etc/cron.d/x": "a" * 64})
+    calls = []
+    def snapshot():
+        calls.append(1)
+        return ({"x": 1}, {"/etc/cron.d/x": "a" * 64})
+    monkeypatch.setattr(me, "load_snapshot", snapshot)
     assert g.management_kwargs() == {"management": me, "management_approved": {"x": 1}, "management_cron": {"/etc/cron.d/x": "a" * 64}}
+    assert calls == [1]
 
 
 def test_source_never_acts_and_is_not_imported_by_the_gate_itself():
@@ -340,10 +344,12 @@ def test_the_cron_rows_are_loaded_only_from_the_trusted_approval_file(tmp_path):
     assert me.load_cron(path, owner_uid=UID, clock=lambda: NOW) == {row["path"]: row["sha256"]}
     assert load(path)                                                                       # the peers still load
     assert me.load_cron(write(tmp_path, doc([good_row()])), owner_uid=UID, clock=lambda: NOW) == {}
-    bad = [[], "x", [dict(row, path="/etc/passwd")], [dict(row, path="/etc/cron.d/../shadow")], [dict(row, sha256="zz")],
+    bad = [None, [], "x", [dict(row, path="/etc/passwd")], [dict(row, path="/etc/cron.d/../shadow")], [dict(row, sha256="zz")],
            [dict(row, extra=1)], [row, row], [{"path": row["path"]}], [row] * 17]
     for cron_files in bad:
-        assert me.load_cron(write(tmp_path, doc([good_row()], cron_files=cron_files)), owner_uid=UID, clock=lambda: NOW) is None, cron_files
+        bad_path = write(tmp_path, doc([good_row()], cron_files=cron_files))
+        assert me.load_cron(bad_path, owner_uid=UID, clock=lambda: NOW) is None, cron_files
+        assert load(bad_path) is None, cron_files
     assert me.load_cron(write(tmp_path, doc([good_row()], cron_files=[row]), mode=0o644), owner_uid=UID, clock=lambda: NOW) is None
     assert me.load_cron(write(tmp_path, doc([good_row()], cron_files=[row], expires=NOW - 1)), owner_uid=UID, clock=lambda: NOW) is None
 
@@ -360,3 +366,74 @@ def test_an_oversized_cron_file_is_never_read_for_acceptance(tmp_path):
     big = ROUTE + b"# " + b"x" * 70000 + b"\n"
     w, f, d, entry = cron_world(tmp_path, big)
     assert cron_label(d) in failed(cron_audit(w, f, d, {str(entry): sha(big)}, approved(w)))
+
+
+
+def test_invalid_document_refuses_even_when_no_risky_peers_or_cron(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    res = audit(w, f, None)
+    assert "management approval document is valid" in failed(res)
+
+
+def test_bounded_read_handles_short_reads_and_detects_mutation(tmp_path, monkeypatch):
+    path = tmp_path / "cron"
+    path.write_bytes(ROUTE)
+    os.chmod(path, 0o644)
+    original = os.read
+    monkeypatch.setattr(os, "read", lambda fd, count: original(fd, min(count, 3)))
+    assert g._cron_bytes(str(path), UID) == ROUTE
+
+    def changed(fd, count):
+        result = original(fd, count)
+        path.write_bytes(ROUTE + b"# modified")
+        return result
+    monkeypatch.setattr(os, "read", changed)
+    assert g._cron_bytes(str(path), UID) is None
+
+
+def test_replacement_after_lstat_refuses(tmp_path, monkeypatch):
+    path = tmp_path / "cron"
+    replacement = tmp_path / "replacement"
+    path.write_bytes(ROUTE)
+    replacement.write_bytes(ROUTE)
+    original = os.open
+    def swapped(name, flags):
+        os.replace(replacement, path)
+        return original(name, flags)
+    monkeypatch.setattr(os, "open", swapped)
+    assert g._cron_bytes(str(path), UID) is None
+
+
+def test_duplicate_json_key_refuses_whole_document(tmp_path):
+    data = json.dumps(doc([good_row()]))
+    path = write(tmp_path, data[:-1] + ', "cron_files": null, "cron_files": []}')
+    assert load(path) is None
+
+
+
+def test_ordinary_app_needs_distinct_role_and_live_tree_verification(tmp_path, monkeypatch):
+    import reviewed_app_bind as app
+    host = {"Privileged": False, "NetworkMode": "mcfinancial_default", "IpcMode": "private",
+            "Binds": [f"{app.SOURCE}:{app.DEST}:ro"]}
+    mount = {"Type": "bind", "Source": app.SOURCE, "Destination": app.DEST, "RW": False, "Propagation": "rprivate"}
+    w = world(tmp_path, hc=host, mounts=[mount])
+    w.containers[CID_PROXY] = app.APP
+    f = files(tmp_path, w)
+    row = me.identity(FULL_PROXY, app.APP, IMAGE, host, PROXY_CFG, [mount])
+    assert me._rows([{**row, "role": me.ROLE}]) is None
+    rows = me._rows([{**row, "role": app.ROLE}])
+    assert rows
+    original = g._bind_reason
+    monkeypatch.setattr(g, "_bind_reason", lambda source: "dangerous_host_path" if source == app.SOURCE else original(source))
+    monkeypatch.setattr(app, "metadata_safe", lambda: False)
+    assert EXC in failed(audit(w, f, rows))
+    assert GENERIC in failed(audit(w, f, rows))
+    monkeypatch.setattr(app, "metadata_safe", lambda: True)
+    assert not failed(audit(w, f, rows))
+    assert GENERIC in failed(audit(w, f, rows, enabled=False))
+    # A newly reviewed fingerprint cannot waive a gain in privileges.
+    changed = {**host, "PidMode": "host"}
+    w.inspect[(CID_PROXY, "{{json .HostConfig}}")] = json.dumps(changed)
+    assert EXC in failed(audit(w, f, rows))
+    assert ESCAPE in failed(audit(w, f, rows))

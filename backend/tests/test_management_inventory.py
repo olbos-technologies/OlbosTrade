@@ -77,7 +77,7 @@ def test_ordinary_peers_are_not_listed_and_a_label_free_row_is_never_proposable(
     assert mi.collect_stable(w)["peers"] == []                 # nothing reaches the host: nothing to review
     row = {"id": FULL_PROXY, "name": "plain", "image_id": IMAGE, "config_sha256": "1" * 64, "risks": []}
     assert "no_risk_label_the_exception_cannot_represent_it" in mi._classify(row, "plain")
-    assert mi._classify(dict(row, risks=["docker_socket"]), "plain") == []
+    assert "identity_not_representable" in mi._classify(dict(row, risks=["docker_socket"]), "plain")
     assert "identity_not_representable" in mi._classify(dict(row, risks=["docker_socket"], name="bad name"), "bad name")
 
 
@@ -155,3 +155,4 @@ def test_one_good_peer_does_not_hide_a_refused_or_unreadable_one(tmp_path):
         inv = {"peers": good, **extra}
         assert mi.write_proposal(str(d / "p.json"), inv, owner_uid=UID).startswith("refused: there is nothing proposable")
     assert not (d / "p.json").exists()
+

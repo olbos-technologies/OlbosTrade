@@ -85,3 +85,31 @@ authenticate a dishonest collector. No real host review, approval file,
 firewall installation or Gateway activation is performed here.
 `startup_authorized` and `cutover_authorized` are always false; the G4
 management exception stays disabled pending separate review and approval.
+
+
+### Separate ordinary-app bind role (candidate, disabled)
+
+The owner observed `mcfinancial-app-1` mounting only
+`/root/mcfinancial/club` at `/app/club`, read-only, rprivate, with a
+root-owned directory and no reported nested mounts. This is **not**
+management trust. The only permitted management names are the three
+explicit Coolify services (coolify, coolify-proxy, coolify-sentinel);
+a name alone is not approval.
+
+The new role `reviewed_readonly_app_bind` is eligible only for that exact
+ordinary-app name, that single exact bind, no extra capabilities, devices,
+shared/host namespaces, additional binds or unconfined settings; the
+identity and configuration digest still must match an independently reviewed
+row. At audit time a bounded metadata-only, no-follow traversal requires
+root-owned non-group/other-writable ancestors and tree, no symlinks,
+hard-linked files, special files or nested mounts. Unexpected/unreadable
+state refuses. The collector distinguishes the role; an offline comparison
+cannot verify a host tree. The real audit calls the checker only when the
+management exception is enabled; the shipped flag stays disabled.
+
+This candidate neither proves the live directory meets all requirements
+nor authorizes a change to McFinancial. Do not alter its deployment or
+permissions merely to pass. The approved identities and static-route cron
+entry must still be reviewed; root/Coolify remain trusted and can modify
+the host later. No Gateway start, production database restore, or broker
+activity is authorized.

@@ -16,7 +16,8 @@ no others, without weakening any other check:
 
 DISABLED IN THIS REVISION: ``MANAGEMENT_EXCEPTION_ENABLED`` is False and the gate is not given any approved rows; flipping it is a reviewed change
 that needs the owner's separate approval. This module never starts, stops or changes anything, and it does not decide that the Coolify
-plane is trustworthy: that is the owner's recorded decision, which the file represents.
+plane is trustworthy: that is the owner's recorded decision, which the file represents. A missing approval refuses even without risky peers.
+The distinct ordinary-app role requires live bind verification and never inherits management trust.
 """
 from __future__ import annotations
 
@@ -28,11 +29,21 @@ import time
 
 import gateway_startup_gate as gate
 import peer_risk
+import reviewed_app_bind
 
 MANAGEMENT_EXCEPTION_ENABLED = False          # reviewed change + the owner's separate approval required to flip; asserted by tests
 APPROVAL_FILE = "/etc/olbos/management-exception.json"
 DECISION = "owner accepts the Coolify management plane on this host as trusted infrastructure"
 ROLE = "trusted_infrastructure_management"
+MANAGEMENT_NAMES = frozenset({"coolify", "coolify-proxy", "coolify-sentinel"})
+
+def role_for(name):
+    if isinstance(name, str) and name in MANAGEMENT_NAMES:
+        return ROLE
+    if name == reviewed_app_bind.APP:
+        return reviewed_app_bind.ROLE
+    return None
+
 MAX_VALIDITY_SECONDS = 14 * 24 * 3600
 NONE = "none"
 _HEX = re.compile(r"[0-9a-f]{64}")
@@ -48,7 +59,7 @@ def _rows(rows):
         return None
     out, names = {}, set()
     for r in rows:
-        if not (isinstance(r, dict) and set(r) == ROW_KEYS and r["role"] == ROLE):
+        if not (isinstance(r, dict) and set(r) == ROW_KEYS and isinstance(r.get("name"), str) and role_for(r["name"]) is not None and r["role"] == role_for(r["name"])):
             return None
         if not all(isinstance(r[k], str) and _HEX.fullmatch(r[k]) for k in ("id", "image_id", "config_sha256")):
             return None
@@ -56,6 +67,8 @@ def _rows(rows):
         if not (isinstance(_n := r["name"], str) and _NAME.fullmatch(_n)) or r["id"] in out or r["name"] in names:
             return None
         if not (isinstance(risks, list) and risks and len(set(risks)) == len(risks) and all(x in peer_risk.VOCAB for x in risks)):
+            return None
+        if r["role"] == reviewed_app_bind.ROLE and risks != ["host_system_mount"]:
             return None
         names.add(r["name"])
         out[r["id"]] = {**{k: r[k] for k in ROW_KEYS - {"risks"}}, "risks": sorted(risks)}
@@ -77,38 +90,41 @@ def _cron_rows(rows):
     return out
 
 
-def _doc(path, owner_uid, lstat, clock):
-    """The validated approval document from a trusted, current approval file, else None."""
+def load_snapshot(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
+    """Validate peers AND cron from one stable document; any malformed field refuses both."""
     try:
-        st = lstat(path)
-        if (st.st_mode & 0o7777) not in (0o400, 0o600) or not gate._trusted_file(path, owner_uid, lstat):
+        data = gate._bounded_trusted_bytes(path, owner_uid, lstat, private=True)
+        if data is None:
             return None
-        text = gate._read_text(path, owner_uid, lstat)
-        doc = json.loads(text) if text else None
+
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("duplicate JSON key")
+            return obj
+
+        doc = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
         keys = set(doc) if isinstance(doc, dict) else set()
         if not (keys in ({"decision", "expires", "peers"}, {"decision", "expires", "peers", "cron_files"}) and doc["decision"] == DECISION):
             return None
         expires, now = doc["expires"], clock()
-        if not (isinstance(expires, int) and not isinstance(expires, bool) and now < expires <= now + MAX_VALIDITY_SECONDS):
+        if not (type(expires) is int and now < expires <= now + MAX_VALIDITY_SECONDS):
             return None
-        return doc
-    except Exception:                                           # noqa: BLE001 - anything unexpected means "no approval"
+        peers = _rows(doc["peers"])
+        cron = {} if "cron_files" not in doc else (_cron_rows(doc["cron_files"]) if doc["cron_files"] is not None else None)
+        return (peers, cron) if peers is not None and cron is not None else None
+    except Exception:  # fail closed; never print input or exception
         return None
 
 
 def load(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
-    """The approved rows ({id: row}) from a trusted, current approval file, else None."""
-    doc = _doc(path, owner_uid, lstat, clock)
-    return _rows(doc["peers"]) if doc is not None else None
+    snapshot = load_snapshot(path, owner_uid, lstat, clock)
+    return snapshot[0] if snapshot is not None else None
 
 
 def load_cron(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
-    """The approved cron files ({path: sha256}, empty when none) from the same approval file, else None. A cron file the owner reviewed
-    (for example a network-route job at boot) is accepted only with exactly that content; it never relaxes the gateway/ibkr words."""
-    doc = _doc(path, owner_uid, lstat, clock)
-    if doc is None or _rows(doc["peers"]) is None:
-        return None
-    return _cron_rows(doc.get("cron_files"))
+    snapshot = load_snapshot(path, owner_uid, lstat, clock)
+    return snapshot[1] if snapshot is not None else None
 
 
 def cron_accepts(path: str, data: bytes, approved_cron) -> bool:
@@ -131,7 +147,7 @@ def identity(cid: str, name: str, image_id: str, host_config, config, mounts):
     return {"id": cid, "name": name, "image_id": image_id, "config_sha256": digest, "risks": risks}
 
 
-def accepted(live, approved):
+def accepted(live, approved, *, verified_app_binds=()):
     """(set of container ids accepted, sorted reason codes). `live` is the list of identity rows of every RISKY peer."""
     reasons, ok = set(), set()
     if approved is None:
@@ -144,6 +160,10 @@ def accepted(live, approved):
             reasons.add("risky_peer_not_approved")
         elif {k: want[k] for k in want if k != "role"} != row:
             reasons.add("approved_peer_identity_or_risk_drift")
+        elif role_for(row["name"]) is None or want.get("role") != role_for(row["name"]):
+            reasons.add("peer_role_not_permitted")
+        elif want["role"] == reviewed_app_bind.ROLE and (row["id"] not in verified_app_binds or row["risks"] != ["host_system_mount"]):
+            reasons.add("ordinary_app_bind_not_runtime_verified")
         else:
             ok.add(row["id"])
     if set(approved) - seen:
@@ -159,3 +179,4 @@ def digest(approved, cron=None) -> str:
     peers = sorted((approved or {}).values(), key=lambda r: r["id"])
     body = peers if not cron else {"peers": peers, "cron": sorted(cron.items())}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
