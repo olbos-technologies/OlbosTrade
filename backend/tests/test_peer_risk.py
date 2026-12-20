@@ -80,3 +80,22 @@ def test_the_vocabulary_covers_what_the_g4_audit_already_refuses():
     assert {"privileged", "host_pid", "host_userns", "escape_capability", "docker_socket", "host_system_mount", "host_device"} <= pr.VOCAB
     for root in g._PEER_DANGEROUS_ROOTS:
         assert "host_system_mount" in labels(hc(Binds=[f"{root}/x:/m"])), root
+
+
+VOL = {"Type": "volume", "Name": "app_data", "Source": "/var/lib/docker/volumes/app_data/_data", "Destination": "/data"}
+
+
+def test_a_named_volume_in_binds_is_not_a_host_path_but_only_when_the_mounts_confirm_it():
+    assert labels(hc(Binds=["app_data:/data:rw"]), [VOL]) == []
+    assert labels(hc(Binds=["app_data:/data"]), []) == ["host_system_mount"]                      # no matching volume mount: stay conservative
+    assert labels(hc(Binds=["other:/data"]), [VOL]) == ["host_system_mount"]                      # a different name
+    assert labels(hc(Binds=["app_data:/data"]), [dict(VOL, Type="bind")]) == ["host_system_mount"]
+    assert "host_system_mount" in labels(hc(Binds=["../etc:/data"]), [dict(VOL, Name="../etc")])   # a path is never a volume name
+    assert "docker_socket" in labels(hc(Binds=["app_data:/data", "/var/run/docker.sock:/s"]), [VOL])
+    assert labels(hc(Binds=["app_data:/data"]), [dict(VOL, Source="/srv/elsewhere")]) == ["opaque_volume"]   # the mount itself is still judged
+
+
+@pytest.mark.parametrize("path", ["/data/coolify/ssh", "/data/coolify/ssh/keys", "/root/.ssh", "/srv/ssh/id_ed25519"])
+def test_ssh_key_directories_are_labelled_with_or_without_a_dot(path):
+    assert "management_ssh_key" in labels(hc(Binds=[f"{path}:/k"]))
+    assert "management_ssh_key" in labels(mounts=[{"Type": "bind", "Source": path, "Destination": "/k"}])

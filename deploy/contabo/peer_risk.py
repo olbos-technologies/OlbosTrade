@@ -16,7 +16,8 @@ ESCAPE_CAPS = frozenset({"ALL", "SYS_ADMIN", "SYS_PTRACE", "SYS_MODULE", "SYS_RA
 SYSTEM_ROOTS = ("/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/var/lib/docker", "/var/lib/containerd")
 HOST_ROOTS = ("/", "/var", "/run", "/var/run")
 VOLUME_ROOT = "/var/lib/docker/volumes/"
-_SSH = re.compile(r"(^|/)\.ssh(/|$)|(^|/)authorized_keys$|(^|/)id_[a-z0-9]+$")
+_SSH = re.compile(r"(^|/)\.?ssh(/|$)|(^|/)authorized_keys$|(^|/)id_[a-z0-9]+$")      # ``ssh`` without a dot too: Coolify keeps its root keys in <data>/ssh
+_VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def _path(value):
@@ -37,6 +38,11 @@ def _source_labels(source: str) -> set[str]:
     if _SSH.search(p):
         out.add("management_ssh_key")
     return out
+
+
+def _named_volumes(mounts) -> set:
+    """Names of the volume-type mounts. A ``Binds`` entry whose source is one of these is a named volume, not a host path."""
+    return {m["Name"] for m in mounts if isinstance(m, dict) and m.get("Type") == "volume" and isinstance(m.get("Name"), str)}
 
 
 def labels(host_config, mounts) -> list[str] | None:
@@ -61,8 +67,12 @@ def labels(host_config, mounts) -> list[str] | None:
             out.add("unconfined_security")
         if host_config.get("Devices") or host_config.get("DeviceCgroupRules"):
             out.add("host_device")
+        volumes = _named_volumes(mounts)
         for bind in host_config.get("Binds") or []:
-            out |= _source_labels(str(bind).split(":", 1)[0])
+            source = str(bind).split(":", 1)[0]
+            if _VOLUME_NAME.fullmatch(source) and source in volumes:
+                continue                                        # a named volume: judged through its ``Mounts`` entry below, not as a host path
+            out |= _source_labels(source)
         for m in mounts:
             if not isinstance(m, dict) or not isinstance(m.get("Destination"), str):
                 return None
