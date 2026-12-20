@@ -31,3 +31,8 @@ def test_the_clone_is_pinned_and_the_install_never_overwrites():
     assert "mktemp -d" in code
     assert 'if [ -e "$DEST" ] || [ -L "$DEST" ]' in code and code.index("if [ -e") < code.index("install -o root -g root -m 0400")
     assert "--expect-proposal-digest" in code and "--expect-cron-sha256" in code
+
+
+def test_a_failed_test_before_and_and_does_not_stop_a_set_e_script():
+    for line in "\n".join(BLOCKS).splitlines():
+        assert not (line.lstrip().startswith("test ") and "&&" in line), line

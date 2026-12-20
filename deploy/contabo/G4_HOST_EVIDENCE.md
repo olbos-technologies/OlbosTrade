@@ -106,7 +106,8 @@ cron path and hash to be identical. Read the draft, then install it without ever
 set -euo pipefail
 DRAFT="<the draft path printed above>"
 DEST=/etc/olbos/management-exception.json
-test -f "$DRAFT" && test ! -L "$DRAFT"
+test -f "$DRAFT"
+test ! -L "$DRAFT"
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then echo "refused: $DEST already exists; remove or replace it by an explicit decision, never here" >&2; exit 1; fi
 install -o root -g root -m 0400 "$DRAFT" "$DEST"
 ls -l "$DEST"
