@@ -391,8 +391,10 @@ def test_main_exits_one_and_prints_refused_even_for_a_perfect_world(tmp_path, mo
     real_locked = g.locked
     monkeypatch.setattr(g, "locked", lambda path=None: real_locked(str(tmp_path / "lock")))      # the default /run path is root-only
     result = run_gate(w, f)
-    monkeypatch.setattr(g, "gate_stable", lambda: result)
+    seen = {}
+    monkeypatch.setattr(g, "gate_stable", lambda **kw: seen.update(kw) or result)
     assert g.main(["gate"]) == 1
+    assert set(seen) == {"management", "management_approved", "management_cron"}        # the exception is enabled: the approval is loaded and passed in
     printed = capsys.readouterr().out
     assert "GATE: REFUSED" in printed and "docker start" not in printed
 
@@ -437,7 +439,7 @@ def test_main_audit_says_it_is_not_an_all_clear(tmp_path, monkeypatch, capsys):
     real_locked = g.locked
     monkeypatch.setattr(g, "locked", lambda path=None: real_locked(str(tmp_path / "lock")))
     result = run_audit(w, f["marker"])
-    monkeypatch.setattr(g, "audit", lambda: result)
+    monkeypatch.setattr(g, "audit", lambda **kw: result)
     assert g.main(["audit"]) == 0
     assert "NOT AN ALL-CLEAR" in capsys.readouterr().out
 
