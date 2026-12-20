@@ -55,6 +55,7 @@ START_APPROVAL = "/etc/olbos/gateway-start-approved"             # binds both fi
 SAFE_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 GATEWAY_NAME, HOLDER_NAME = "ibkr-gateway", "ibkr-namespace-holder"
+START_LABEL = "a start is authorisable in this change (isolation design wired, owner activation approval)"   # the gate's unconditional last check
 NFT_TABLES = (("inet", "olbos_ibkr_guard"), ("bridge", "olbos_ibkr_l2"))
 NS_TABLE = ("inet", "olbos_ibkr_namespace")                      # installed INSIDE the holder's namespace (ibkr_namespace_policy.TABLE)
 COMPOSE = Path(__file__).resolve().parents[2] / "docker-compose.coolify.ibkr.yml"
@@ -650,7 +651,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
               bool(expected and approval == expected))
     res.pinned.update(installed_host=installed, installed_namespace=ns_installed, gateway_cfg=gateway_cfg, holder_cfg=holder_cfg, command=cmd_digest)
     # Unconditional in this change (see the module docstring): the isolation design is not wired and no start is authorised.
-    res.check("a start is authorisable in this change (isolation design wired, owner activation approval)", False,
+    res.check(START_LABEL, False,
               "not implemented: this gate only reports; it never authorises")
     return res
 
