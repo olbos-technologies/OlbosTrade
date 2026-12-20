@@ -19,25 +19,37 @@ HOSTS = frozenset(
 )
 
 
-def validate_networks(networks, gateway_id=None):
+def validate_networks(networks, gateway_id=None, *, backend_id=None):
     """Check selected Docker network inspect records; never inspect env."""
-    if len(networks) != 2 or {n["Name"] for n in networks} != set(BRIDGES):
+    if backend_id is not None and (not gateway_id or backend_id == gateway_id or not backend_id):
+        raise ValueError("distinct gateway and backend required")
+    if (not isinstance(networks, list) or len(networks) != 2 or
+            any(not isinstance(n, dict) for n in networks) or {n.get("Name") for n in networks} != set(BRIDGES)):
         raise ValueError("exactly two dedicated networks required")
     for n in networks:
         name = n["Name"]
+        if not isinstance(n.get("Options"), dict) or not isinstance(n.get("IPAM"), dict):
+            raise ValueError("invalid network option or IPAM inventory")
         if (n.get("Driver") != "bridge" or n.get("Scope") != "local"
                 or n.get("Internal") is not (name == BROKER)
                 or n.get("EnableIPv6") is not False
                 or n.get("Options", {}).get("com.docker.network.bridge.name") != BRIDGES[name]
                 or n.get("Options", {}).get("com.docker.network.bridge.enable_icc") != "false"):
             raise ValueError("unexpected network configuration: " + name)
-        # Before gateway startup both bridges must be empty. A later backend
-        # attachment requires a separately reviewed validator revision.
-        members = set((n.get("Containers") or {}).keys())
-        if members != ({gateway_id} if gateway_id else set()):
+        # Default remains empty or gateway-only. Explicit private-path review
+        # permits the backend on the internal broker bridge only.
+        raw_members = n.get("Containers")
+        if raw_members is not None and not isinstance(raw_members, dict):
+            raise ValueError("invalid member inventory")
+        members = set((raw_members or {}).keys())
+        wanted = {gateway_id} if gateway_id else set()
+        if backend_id is not None and name == BROKER:
+            wanted.add(backend_id)
+        if members != wanted:
             raise ValueError("unexpected network members: " + name)
-        configs = n.get("IPAM", {}).get("Config") or []
-        if len(configs) != 1 or ipaddress.ip_network(configs[0]["Subnet"]).version != 4:
+        configs = n["IPAM"].get("Config")
+        if (not isinstance(configs, list) or len(configs) != 1 or not isinstance(configs[0], dict)
+                or not isinstance(configs[0].get("Subnet"), str) or ipaddress.ip_network(configs[0]["Subnet"]).version != 4):
             raise ValueError("expected one IPv4 subnet")
     a, b = [ipaddress.ip_network(n["IPAM"]["Config"][0]["Subnet"]) for n in networks]
     if a.overlaps(b):
