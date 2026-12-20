@@ -1,0 +1,247 @@
+"""Protective-stop attestation: the only way "cover observed" can become "attested protected", and every way it cannot."""
+from __future__ import annotations
+
+import copy
+import pathlib
+import re
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import pytest
+
+from app.broker import write_guard as wg
+from app.services import authoritative_reconciliation as ar
+from app.services import protective_stop_attestation as psa
+from test_authoritative_reconciliation import ACCT, RouteBroker, URL, _app, operator_key, order, pos, snap  # noqa: F401
+
+NOW = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
+APP = pathlib.Path(__file__).resolve().parents[1] / "app"
+
+
+def covered(extra_orders=(), extra_positions=()):
+    s = snap([pos(), *extra_positions], [order(perm_id=11), *extra_orders])
+    v = ar.assess(s, ACCT)
+    assert v.authoritative and not v.unprotected_positions
+    return s, v
+
+
+def att(v, perm_ids=(11,), **over):
+    a = {"fingerprint": v.fingerprint, "attested_at": "2026-12-20T11:55:00Z", "attested_by": "owner",
+         "orders": [{"perm_id": p, "transmitted": True, "no_active_time_window": True} for p in perm_ids]}
+    a.update(over)
+    return a
+
+
+def verify(s, v, a, now=NOW):
+    return psa.verify(s, v, ACCT, a, now)
+
+
+def test_a_matching_fresh_complete_attestation_is_the_only_path_to_attested_protected():
+    s, v = covered()
+    out = verify(s, v, att(v))
+    assert out["status"] == "attested_protected" and out["basis"] == psa.BASIS and out["reasons"] == []
+    assert out["attested_by"] == "owner" and "person_attested_not_observed" in out["limits"]
+    assert v.as_dict()["full_protection_verified"] is False          # the reconciliation verdict never changes
+
+
+def test_without_an_attestation_cover_stays_observed_unverified():
+    s, v = covered()
+    assert verify(s, v, None) == {"status": "cover_observed_unverified", "basis": psa.BASIS, "reasons": ["no_attestation"],
+                                  "point_in_time": True}
+
+
+def test_the_checklist_lists_exactly_the_counted_cover_orders():
+    s, v = covered(extra_orders=[order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0),   # not a stop
+                                 order(perm_id=13, order_id=3, status="Inactive"),                                 # not active
+                                 order(perm_id=14, order_id=4, tif="GTD", good_till_date="20271231")])             # restricted
+    c = psa.checklist(s, v, ACCT)
+    assert c["available"] and [o["perm_id"] for o in c["orders"]] == [11] and c["fingerprint"] == v.fingerprint
+    assert c["confirm_each"] == ["transmitted", "no_active_time_window"]
+    # an attestation that includes an uncounted order is refused
+    out = verify(s, v, att(v, perm_ids=(11, 12)))
+    assert out["status"] == "cover_observed_unverified" and "attested_order_is_not_a_cover_order" in out["reasons"]
+
+
+def test_the_checklist_is_empty_for_a_non_authoritative_snapshot():
+    v = ar.assess(snap([pos()], [], connected=False), ACCT)
+    assert not v.authoritative
+    assert psa.checklist(None, v, ACCT) == {"available": False, "reason": "snapshot_not_authoritative", "orders": []}
+    assert verify(None, v, att(ar.assess(snap(), ACCT)))["status"] == "not_authoritative"
+
+
+def test_any_change_to_the_account_invalidates_the_attestation():
+    s, v = covered()
+    a = att(v)
+    for changed in (snap([pos(qty=101.0)], [order(perm_id=11, remaining=101.0, qty=101.0)]),
+                    snap([pos()], [order(perm_id=11, stop_price=8.5)]),
+                    snap([pos(), pos("BBB", con_id=2)], [order(perm_id=11), order("BBB", con_id=2, perm_id=21, order_id=2)])):
+        v2 = ar.assess(changed, ACCT)
+        out = verify(changed, v2, a)
+        assert out["status"] == "cover_observed_unverified", changed
+        assert "attestation_is_for_a_different_snapshot" in out["reasons"]
+
+
+@pytest.mark.parametrize("mutate,reason", [
+    (lambda a: a.update(attested_at="2026-12-20T11:44:59Z"), "attestation_stale"),
+    (lambda a: a.update(attested_at="2026-12-20T12:01:01Z"), "attestation_from_the_future"),
+    (lambda a: a.update(orders=[]), "attestation_orders_malformed"),
+])
+def test_stale_future_and_empty_attestations_are_refused(mutate, reason):
+    s, v = covered()
+    a = att(v)
+    mutate(a)
+    out = verify(s, v, a)
+    assert out["status"] == "cover_observed_unverified" and reason in out["reasons"]
+
+
+@pytest.mark.parametrize("bad", [
+    "not a dict", [], {}, {"fingerprint": "x"}, 5,
+    {"fingerprint": "0" * 64, "attested_at": "2026-12-20T11:55:00Z", "attested_by": "o", "orders": [], "extra": 1},
+])
+def test_malformed_attestation_shapes_are_refused(bad):
+    s, v = covered()
+    out = verify(s, v, bad)
+    assert out["status"] == "cover_observed_unverified" and out["reasons"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("fingerprint", "ABC"), ("fingerprint", None), ("attested_by", ""), ("attested_by", " x"), ("attested_by", "x" * 65),
+    ("attested_by", 5), ("attested_at", "2026-12-20 11:55:00"), ("attested_at", "2026-12-20T11:55:00+00:00"),
+    ("attested_at", "2026-13-40T11:55:00Z"), ("attested_at", 12345),
+])
+def test_attestation_fields_are_validated_exactly(field, value):
+    s, v = covered()
+    out = verify(s, v, att(v, **{field: value}))
+    assert out["status"] == "cover_observed_unverified" and out["reasons"]
+
+
+@pytest.mark.parametrize("entry", [
+    {"perm_id": 11, "transmitted": False, "no_active_time_window": True},
+    {"perm_id": 11, "transmitted": True, "no_active_time_window": False},
+    {"perm_id": 11, "transmitted": "yes", "no_active_time_window": True},
+    {"perm_id": 11, "transmitted": 1, "no_active_time_window": True},
+    {"perm_id": True, "transmitted": True, "no_active_time_window": True},
+    {"perm_id": "11", "transmitted": True, "no_active_time_window": True},
+    {"perm_id": 0, "transmitted": True, "no_active_time_window": True},
+    {"perm_id": 11, "transmitted": True},
+    {"perm_id": 11, "transmitted": True, "no_active_time_window": True, "note": "x"},
+    "11",
+])
+def test_each_attested_order_must_confirm_both_properties_as_boolean_true(entry):
+    s, v = covered()
+    a = att(v)
+    a["orders"] = [entry]
+    out = verify(s, v, a)
+    assert out["status"] == "cover_observed_unverified" and "attestation_order_entry_malformed" in out["reasons"]
+
+
+def test_duplicate_attested_perm_ids_are_refused():
+    s, v = covered()
+    out = verify(s, v, att(v, perm_ids=(11, 11)))
+    assert out["status"] == "cover_observed_unverified"
+
+
+def test_a_cover_order_without_a_perm_id_cannot_be_attested():
+    s = snap([pos()], [order(perm_id=0)])
+    v = ar.assess(s, ACCT)
+    assert v.authoritative and not v.unprotected_positions
+    out = verify(s, v, att(v, perm_ids=(1,)))
+    assert out["status"] == "cover_observed_unverified" and "cover_order_without_perm_id" in out["reasons"]
+
+
+def test_two_cover_orders_both_need_attesting():
+    s = snap([pos(), pos("BBB", con_id=2)], [order(perm_id=11), order("BBB", con_id=2, perm_id=21, order_id=2)])
+    v = ar.assess(s, ACCT)
+    out = verify(s, v, att(v, perm_ids=(11,)))
+    assert out["status"] == "cover_observed_unverified" and "cover_order_not_attested" in out["reasons"]
+    assert verify(s, v, att(v, perm_ids=(11, 21)))["status"] == "attested_protected"
+
+
+def test_an_under_covered_position_is_never_rescued_by_an_attestation():
+    s = snap([pos(qty=100.0)], [order(perm_id=11, qty=40.0)])
+    v = ar.assess(s, ACCT)
+    assert v.unprotected_positions
+    out = verify(s, v, att(v))
+    assert out["status"] == "unprotected" and out["reasons"] == ["observed_cover_insufficient"]
+
+
+def test_flat_account_has_no_positions_status():
+    s = snap()
+    v = ar.assess(s, ACCT)
+    assert verify(s, v, None)["status"] == "no_positions"
+
+
+def test_a_naive_or_missing_clock_refuses():
+    s, v = covered()
+    assert "clock_unavailable" in verify(s, v, att(v), now=datetime(2026, 12, 20, 12, 0, 0))["reasons"]
+    assert "clock_unavailable" in verify(s, v, att(v), now=None)["reasons"]
+
+
+def test_hostile_input_never_raises():
+    s, v = covered()
+    for a in (att(v, orders=[{"perm_id": 2**80, "transmitted": True, "no_active_time_window": True}]), {"orders": object()}, att(v, orders=None)):
+        assert verify(s, v, a)["status"] == "cover_observed_unverified"
+    broken = copy.deepcopy(s)
+    broken["orders"] = None
+    assert verify(broken, v, att(v))["status"] == "cover_observed_unverified"
+    assert psa.checklist(broken, v, ACCT)["available"] is False
+
+
+def test_oca_group_spanning_contracts_is_not_cover_and_not_checklisted():
+    s = snap([pos(), pos("BBB", con_id=2)], [order(perm_id=11, oca_group="g"), order("BBB", con_id=2, perm_id=21, order_id=2, oca_group="g")])
+    v = ar.assess(s, ACCT)
+    assert v.unprotected_positions and psa.cover_orders(s, ACCT) == []
+
+
+def test_the_module_cannot_reach_the_broker():
+    import ast
+    tree = ast.parse((APP / "services" / "protective_stop_attestation.py").read_text())
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module)
+    assert imported == {"__future__", "re", "datetime", "typing", "app.services"}, imported
+    names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    assert not [n for n in names if n.lower().startswith(("place", "cancel", "get_broker", "open", "read_account"))], names
+
+
+def test_no_application_code_can_set_an_activation_window_or_hold_a_resting_stop():
+    """The static half of the story: the app never *creates* the unobservable properties. A new use must be reviewed."""
+    allowed_reads = {"app/broker/ibkr_client.py", "app/services/authoritative_reconciliation.py", "app/services/paper_commissioning_evidence.py",
+                     "app/services/protective_stop_attestation.py"}
+    hits = []
+    for path in APP.rglob("*.py"):
+        rel = str(path.relative_to(APP.parent))
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            if re.search(r"activeStartTime|activeStopTime", line) and not re.search(r"getattr\(|^\s*#", line) and rel not in allowed_reads:
+                hits.append((rel, n))
+    assert hits == [], hits
+    client = (APP / "broker" / "ibkr_client.py").read_text()
+    assert not re.search(r"\.activeStartTime\s*=|\.activeStopTime\s*=", client)
+    # transmit=False appears only on the bracket parent, which the last child releases.
+    assert [l.strip() for l in client.splitlines() if "transmit = False" in l] == ["parent.transmit = False   # hold until all children are queued"]
+
+
+# ── the route ───────────────────────────────────────────────────────────────
+
+def test_the_route_returns_a_checklist_and_judges_an_attestation_without_touching_the_broker(monkeypatch, operator_key):
+    monkeypatch.setenv(wg.ENV_FLAG, "false")
+    s, v = covered()
+    broker = RouteBroker(s)
+    with patch("app.broker.broker_factory.get_broker", return_value=broker):
+        first = _app().post(URL, json={"expected_account": ACCT}, headers=operator_key)
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert body["checklist"]["available"] and [o["perm_id"] for o in body["checklist"]["orders"]] == [11]
+        assert body["protection"]["status"] == "cover_observed_unverified" and body["full_protection_verified"] is False
+        good = {"fingerprint": body["fingerprint"], "attested_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "attested_by": "owner", "orders": [{"perm_id": 11, "transmitted": True, "no_active_time_window": True}]}
+        second = _app().post(URL, json={"expected_account": ACCT, "attestation": good}, headers=operator_key)
+        assert second.json()["protection"]["status"] == "attested_protected"
+        assert second.json()["full_protection_verified"] is False
+        bad = _app().post(URL, json={"expected_account": ACCT, "attestation": {**good, "fingerprint": "0" * 64}}, headers=operator_key)
+        assert bad.json()["protection"]["status"] == "cover_observed_unverified"
+        no_key = _app().post(URL, json={"expected_account": ACCT, "attestation": good})
+        assert no_key.status_code in (401, 403)

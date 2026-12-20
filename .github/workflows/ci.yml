@@ -235,6 +235,11 @@ jobs:
           python -m pytest tests/test_authoritative_reconciliation.py
           --cov=app.services.authoritative_reconciliation
           --cov-report=term-missing --cov-fail-under=95
+      - name: Protective-stop attestation — hard 95% gate
+        run: >
+          python -m pytest tests/test_protective_stop_attestation.py
+          --cov=app.services.protective_stop_attestation
+          --cov-report=term-missing --cov-fail-under=95
       - name: History import staging — hard 95% gate
         run: >
           python -m pytest tests/test_history_import_staging.py
