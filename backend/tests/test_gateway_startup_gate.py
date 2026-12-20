@@ -57,6 +57,7 @@ class World:
         self.tmp = tmp_path
         self.containers = {CID_GW: "ibkr-gateway", CID_HOLD: "ibkr-namespace-holder", CID_OTHER: "caddy"}
         self.inspect = {
+            (CID_GW, "{{.Id}}"): "a" * 64,
             (CID_GW, "{{json .HostConfig.RestartPolicy}}"): json.dumps({"Name": "no", "MaximumRetryCount": 0}),
             (CID_GW, "{{json .Config.Labels}}"): json.dumps({"com.docker.compose.project": "ibkr"}),
             (CID_GW, "{{.State.Status}}"): "created", (CID_GW, "{{.Config.Image}}"): PIN, (CID_GW, "{{json .Config.Env}}"): json.dumps(GOOD_ENV),
@@ -574,6 +575,10 @@ def _gw(mutate):
 
 
 ISOLATION = [
+    ("misleading option", {"SecurityOpt": ["label=no-new-privileges"]}),
+    ("conflicting options", {"SecurityOpt": ["no-new-privileges:true", "no-new-privileges:false"]}),
+    ("bad options type", {"SecurityOpt": 1}),
+    ("double slash socket", {"Binds": ["//run/docker.sock:/s"]}),
     ("pid host", {"PidMode": "host"}), ("ipc host", {"IpcMode": "host"}), ("ipc another container", {"IpcMode": "container:" + "d" * 64}),
     ("userns host", {"UsernsMode": "host"}), ("no-new-privileges missing", {"SecurityOpt": []}), ("no-new-privileges false", {"SecurityOpt": ["no-new-privileges:false"]}),
     ("device attached", {"Devices": [{"PathOnHost": "/dev/net/tun"}]}), ("privileged in HostConfig", {"Privileged": True}),
@@ -776,3 +781,27 @@ def test_missing_inspection_is_distinct_from_valid_json_null(tmp_path, field, la
     if field.startswith("Config."):
         assert not result.results["root-owned start approval binds the policies, image digest, command and both effective configurations"]
     assert sum(call[-2:] == list(reversed(key)) for call in w.calls) == 1
+
+def test_transient_audit_failure_survives_second_pass(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    def unstable(argv):
+        if argv == ["atq"] and not getattr(w, "lost_read", False):
+            w.lost_read = True
+            return out(rc=1)
+        return w(argv)
+    result = g.gate_stable(unstable, **f, owner_uid=UID)
+    assert result.results["startup-bypass audit passes"]
+    assert not result.results["first pass failed: startup-bypass audit passes"]
+
+
+def test_same_short_gateway_id_different_full_identity_fails(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    def replaced(argv):
+        result = w(argv)
+        if argv[-2:] == ["{{.Id}}", CID_GW]:
+            w.inspect[CID_GW, "{{.Id}}"] = CID_GW + "d"*52
+        return result
+    result = g.gate_stable(replaced, **f, owner_uid=UID)
+    assert not result.results["identities and digests are identical across two consecutive runs"]
