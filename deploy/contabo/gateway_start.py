@@ -17,7 +17,7 @@ A start happens only when ALL of these hold, checked in this order and again imm
 3. an owner activation file (`/etc/olbos/gateway-activation`, root-owned, mode 0400 or 0600, no symlink) holds
    ``activate=<sha256>`` and ``expires=<epoch>``: the digest binds the gateway id, holder id, both policy fingerprints, both
    configuration digests and the command digest the gate just verified, the holder's process id and its kernel network-namespace
-   identity, plus the expiry, and the expiry is in the future but at most one hour away. The file is read AGAIN, with a fresh clock,
+   identity, the exact fresh settings seed receipt, plus the expiry, and the expiry is in the future but at most one hour away. The file is read AGAIN, with a fresh clock,
    immediately before the action (after the second gate pass), so an expiry, revocation or replacement during the checks stops a start.
    Any drift in anything verified makes the old file useless;
 4. the operator passes ``--execute`` and ``--confirm`` with the first twelve characters of the verified gateway id.
@@ -44,6 +44,7 @@ import sys
 import time
 
 import gateway_startup_gate as gate
+from gateway_seed_verify import verify as seed_verify
 
 START_ENABLED = False          # reviewed change + owner activation approval (D4) required to flip; asserted by tests
 ACTIVATION_FILE = "/etc/olbos/gateway-activation"
@@ -54,7 +55,7 @@ _HEX = re.compile(r"[0-9a-f]{64}")
 PINNED_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
                "command", "management")
 DIGEST_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
-               "command", "management")
+               "command", "management", "seed")
 
 
 def activation_digest(pinned: dict, expires: int) -> str:
@@ -134,6 +135,10 @@ def _verified(read, gate_kw, owner_uid, lstat, readlink):
     bad = _problems(res)
     if not all(isinstance(pinned.get(k), str) and pinned[k] for k in PINNED_KEYS) or not _FULL.fullmatch(str(pinned.get("gateway_id"))):
         bad = bad + ["verified identities incomplete"]
+    if not bad:
+        pinned["seed"] = seed_verify(read, pinned["gateway_id"])
+        if pinned["seed"] is None:
+            bad.append("fresh settings seed on selected Gateway volume is unverified")
     return bad, pinned
 
 
@@ -272,7 +277,7 @@ EXPECTED_AFTER_START = EXPECTED_AFTER_START | {"first pass failed: " + x for x i
 
 def _verified_after(read, gate_kw, owner_uid, lstat, readlink):
     """Re-verification after the start. The gateway is no longer `created`, which (with the gate's own last check) is the ONLY
-    expected difference; every other failure, including a transient one the gate preserved as a `first pass failed` label, is drift."""
+    expected gate difference; the pre-start seed receipt is intentionally not re-read after vendor startup. Every other failure, including a transient one the gate preserved as a `first pass failed` label, is drift."""
     res = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
     bad = [k for k, ok in res.results.items() if not ok and k not in EXPECTED_AFTER_START]
     pinned = dict(res.pinned)

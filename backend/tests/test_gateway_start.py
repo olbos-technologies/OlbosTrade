@@ -21,6 +21,13 @@ GW_FULL = "a" * 64
 HOLDER_NS, OTHER_NS = "net:[4026531840]", "net:[4026599999]"
 
 
+@pytest.fixture(autouse=True)
+def fake_seed_receipt(monkeypatch):
+    # The separate verifier tests exercise real file reads. This scripted host has no Docker volume.
+    monkeypatch.setattr(gs, "seed_verify", lambda read, cid: "1" * 64)
+
+
+
 def make_readlink(**overrides):
     table = {"/proc/4242/ns/net": HOLDER_NS, "/proc/5555/ns/net": HOLDER_NS}
     table.update(overrides)
@@ -675,3 +682,21 @@ def test_the_ambiguity_flag_survives_an_exception_in_the_containment_path_itself
     monkeypatch.setattr(gs, "_contain", exploding_once)
     out = run(tmp_path, w, f, act, activation=path)
     assert seen == [True, True] and out.status == "containment_unverified" and not out.started
+
+
+def test_seed_missing_or_changed_between_prestart_passes_refuses(tmp_path, monkeypatch):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    act = Actor(w)
+    monkeypatch.setattr(gs, "seed_verify", lambda read, cid: None)
+    assert run(tmp_path, w, f, act, activation=path).status == "refused"
+    assert act.calls == []
+    receipts = iter(["1" * 64, "2" * 64])
+    seen = []
+    def verify(read, cid):
+        seen.append(cid)
+        return next(receipts)
+    monkeypatch.setattr(gs, "seed_verify", verify)
+    out = run(tmp_path, w, f, act, activation=path)
+    assert out.status == "refused" and act.calls == []
+    assert seen == [GW_FULL, GW_FULL]
