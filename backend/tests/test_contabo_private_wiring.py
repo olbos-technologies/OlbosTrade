@@ -96,7 +96,8 @@ class BackendOverlay(unittest.TestCase):
         self.assertEqual({v["target"] for v in backend["volumes"]}, {"/app/ml/model_registry", "/host-olbos"})
         host_mount = next(v for v in backend["volumes"] if v["target"] == "/host-olbos")
         self.assertTrue(host_mount["read_only"])
-        self.assertFalse(host_mount["bind"]["create_host_path"])
+        self.assertFalse(host_mount.get("bind", {}).get("create_host_path", False))  # older Compose omits a false value
+        self.assertIn("create_host_path: false", BASE.read_text())  # so the absence above cannot hide a removed setting
         self.assertNotIn("ports", backend)
         self.assertTrue(d["networks"]["isolated"]["internal"])
         self.assertTrue(d["networks"]["broker"]["external"])
