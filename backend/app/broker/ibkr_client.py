@@ -148,10 +148,6 @@ ACCOUNT_VALUES_STALE_AFTER_SECONDS = 600.0
 OPEN_ORDERS_TIMEOUT_SECONDS = 10.0
 #: How long a second snapshot waits for the first before reporting itself busy (the two never overlap on the wire).
 SNAPSHOT_LOCK_WAIT_SECONDS = 10.0
-#: After a read of one kind times out or is cancelled, ib_insync may still deliver its reply later and would resolve whichever
-#: request of that kind is current. An authoritative snapshot refuses that kind for this long afterwards.
-LATE_REPLY_QUARANTINE_SECONDS = 60.0
-
 # ── Fill timeout & retry settings (overridden by .env via settings) ────────────
 # How long to wait for a fill before cancelling and retrying at a better price.
 FILL_TIMEOUT_SECONDS = 60        # Wait up to 60s for the first fill attempt
@@ -1535,9 +1531,8 @@ class IBKRClient(BrokerInterface):
         future and either reply can resolve the wrong caller. Every call site in this client goes through here, so within this
         process requests of one kind are serialised (bounded wait), refuse to start while one is still pending, and a timeout
         or cancellation opens a quarantine for that kind. `authoritative=True` callers (the account snapshot) additionally
-        refuse during the quarantine, because a late reply could otherwise be taken for the answer to their request.
+        refuse until the broker session changes, because a late reply could otherwise be taken for the answer to their request.
         """
-        import time
         locks = self.__dict__.setdefault("_read_locks", {})
         quarantine = self.__dict__.setdefault("_read_quarantine", {})
         lock = locks.setdefault(kind, asyncio.Lock())
@@ -1550,12 +1545,14 @@ class IBKRClient(BrokerInterface):
             existing = pending.get(kind) if hasattr(pending, "get") else None
             if existing is not None and not getattr(existing, "done", lambda: False)():
                 raise ConnectionError(f"a {kind} request is already in flight")
-            if authoritative and time.monotonic() < quarantine.get(kind, 0.0):
+            session = getattr(getattr(self.ib, "client", None), "_startTime", None)
+            # Passing time alone cannot exclude a late unnumbered reply.
+            if authoritative and (session is None or quarantine.get(kind) == session):
                 raise ConnectionError(f"{kind} reads are quarantined after a timeout")
             try:
                 return await asyncio.wait_for(start(), timeout=OPEN_ORDERS_TIMEOUT_SECONDS)
             except (asyncio.TimeoutError, asyncio.CancelledError):
-                quarantine[kind] = time.monotonic() + LATE_REPLY_QUARANTINE_SECONDS
+                quarantine[kind] = session
                 raise
         finally:
             lock.release()
@@ -1616,6 +1613,7 @@ class IBKRClient(BrokerInterface):
                     "good_after_time": getattr(o, "goodAfterTime", "") or None, "good_till_date": getattr(o, "goodTillDate", "") or None,
                     "outside_rth": bool(getattr(o, "outsideRth", False)), "hidden": bool(getattr(o, "hidden", False)),
                     "algo_strategy": getattr(o, "algoStrategy", "") or None,
+                    "why_held": getattr(st, "whyHeld", None),
                     "trail_stop_price": _price_or_none(getattr(o, "trailStopPrice", None)),
                     "trailing_percent": _price_or_none(getattr(o, "trailingPercent", None)),
                 })
