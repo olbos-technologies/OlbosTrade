@@ -25,7 +25,7 @@ PROXY_CFG = dict(CFG, Image="coolify-proxy:latest", Env=["A=1"], Cmd=["proxy"])
 GENERIC = ("no container mounts the Docker socket, the host root, a system path or an opaque volume (a container that can reach the host "
            "can start the gateway)")
 ESCAPE = "no container can escape to the host (privileged, host pid or user namespace, escape capability)"
-EXC = "every container that can reach the host is a reviewed management peer with exactly the reviewed identity"
+EXC = "every host-reaching peer has exactly its reviewed identity and permitted role"
 
 
 def world(tmp_path, *, hc=None, cfg=None, mounts=None, image=IMAGE):
@@ -409,3 +409,31 @@ def test_duplicate_json_key_refuses_whole_document(tmp_path):
     data = json.dumps(doc([good_row()]))
     path = write(tmp_path, data[:-1] + ', "cron_files": null, "cron_files": []}')
     assert load(path) is None
+
+
+
+def test_ordinary_app_needs_distinct_role_and_live_tree_verification(tmp_path, monkeypatch):
+    import reviewed_app_bind as app
+    host = {"Privileged": False, "NetworkMode": "mcfinancial_default", "IpcMode": "private",
+            "Binds": [f"{app.SOURCE}:{app.DEST}:ro"]}
+    mount = {"Type": "bind", "Source": app.SOURCE, "Destination": app.DEST, "RW": False, "Propagation": "rprivate"}
+    w = world(tmp_path, hc=host, mounts=[mount])
+    w.containers[CID_PROXY] = app.APP
+    f = files(tmp_path, w)
+    row = me.identity(FULL_PROXY, app.APP, IMAGE, host, PROXY_CFG, [mount])
+    assert me._rows([{**row, "role": me.ROLE}]) is None
+    rows = me._rows([{**row, "role": app.ROLE}])
+    assert rows
+    original = g._bind_reason
+    monkeypatch.setattr(g, "_bind_reason", lambda source: "dangerous_host_path" if source == app.SOURCE else original(source))
+    monkeypatch.setattr(app, "metadata_safe", lambda: False)
+    assert EXC in failed(audit(w, f, rows))
+    assert GENERIC in failed(audit(w, f, rows))
+    monkeypatch.setattr(app, "metadata_safe", lambda: True)
+    assert not failed(audit(w, f, rows))
+    assert GENERIC in failed(audit(w, f, rows, enabled=False))
+    # A newly reviewed fingerprint cannot waive a gain in privileges.
+    changed = {**host, "PidMode": "host"}
+    w.inspect[(CID_PROXY, "{{json .HostConfig}}")] = json.dumps(changed)
+    assert EXC in failed(audit(w, f, rows))
+    assert ESCAPE in failed(audit(w, f, rows))
