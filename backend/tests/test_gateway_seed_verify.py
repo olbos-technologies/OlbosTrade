@@ -98,6 +98,35 @@ class InspectTests(unittest.TestCase):
                 self.assertIsNone(self.verify(**case)[0])
 
 
+class ChangeDuringReadTests(unittest.TestCase):
+    """The container must still be the same, never-started one AFTER the settings file was read."""
+
+    def run_verify(self, flip):
+        state = {"Id": CID, "status": "created"}
+
+        def read(argv):
+            if argv == v.gate.DOCKER + ["volume", "inspect", "-f", v.gate.VOLUME_FORMAT, NAME]:
+                value = json.dumps(["local", None, SRC])
+            else:
+                value = {"{{.Id}}": state["Id"], "{{.State.Status}}": state["status"], "{{.Config.Image}}": v.lab.IMAGE,
+                         "{{json .Mounts}}": json.dumps([MOUNT])}[argv[5]]
+            return subprocess.CompletedProcess(argv, 0, value, "")
+
+        def seed_read(path):
+            flip(state)
+            return (1, 2)
+        with patch.object(v, "exact_seed", side_effect=seed_read):
+            return v.verify(read, CID)
+
+    def test_unchanged_container_verifies(self):
+        self.assertRegex(self.run_verify(lambda s: None), r"^[a-f0-9]{64}$")
+
+    def test_started_or_replaced_during_the_read_refuses(self):
+        self.assertIsNone(self.run_verify(lambda s: s.update(status="running")))
+        self.assertIsNone(self.run_verify(lambda s: s.update(status="exited")))
+        self.assertIsNone(self.run_verify(lambda s: s.update(Id="b" * 64)))
+
+
 class StartIntegrationTests(unittest.TestCase):
     def test_prestart_requires_seed_and_binds_activation(self):
         pinned = dict.fromkeys(gs.PINNED_KEYS, "value")
