@@ -47,6 +47,21 @@ turning reviewed rows into `/etc/olbos/management-exception.json` (decision sent
 A redeploy or image update of any reviewed peer changes its identity, so the inventory is re-run and the approval re-reviewed. The tool does
 not judge that the peers are trustworthy and enables nothing; `MANAGEMENT_EXCEPTION_ENABLED` stays False.
 
+## Reviewed cron files (an `@reboot` job the owner has read)
+
+The audit refuses any `@reboot` line, by keyword. On the existing Contabo VPS `/etc/cron.d/staticroute` is one (a network route job). The
+owner reads the whole file, then lists it in the same approval file as the management peers (`/etc/olbos/management-exception.json`, root-owned,
+0400/0600, expiring within 14 days) under an optional `cron_files` key:
+
+```json
+"cron_files": [{"path": "/etc/cron.d/staticroute", "sha256": "<output of: sha256sum /etc/cron.d/staticroute>"}]
+```
+
+It is accepted only while the file is a regular file (not a link), root-owned, not group/other-writable, under 64 KiB, at that exact path and
+with exactly those bytes, and its live lines never mention `gateway` or `ibkr`. Any change, a missing file, or an approved row with no file
+refuses again. The accepted files are part of the digest the owner's activation binds. This is part of the same exception, which ships
+disabled (`MANAGEMENT_EXCEPTION_ENABLED` is False); nothing changes until a reviewed change enables it and the owner approves.
+
 ## Still not covered by this evidence
 
 - **A real reboot** with the marker present: no reboot is performed here. It needs a separate owner approval and a disposable or planned window.
