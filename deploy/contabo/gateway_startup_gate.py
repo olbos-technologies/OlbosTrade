@@ -49,6 +49,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import peer_risk
+
 MARKER = "/etc/olbos/gateway-manual-start"
 APPROVED_POLICY = "/etc/olbos/gateway-policy.fingerprint"        # two lines: host=<sha256>, namespace=<sha256>; written by a reviewed step
 START_APPROVAL = "/etc/olbos/gateway-start-approved"             # binds both fingerprints + image digest + command digest; absent in this change
@@ -70,7 +72,7 @@ INSPECT_FORMATS = frozenset({
     "{{json .HostConfig.RestartPolicy}}", "{{json .Config.Labels}}", "{{.State.Running}} {{.State.Health.Status}}", "{{.Config.Image}}",
     "{{json .Config.Env}}", "{{.State.Status}}", "{{.Id}}", "{{.State.Pid}}", "{{.HostConfig.NetworkMode}}", "{{.HostConfig.Privileged}}",
     "{{json .HostConfig.CapAdd}}", "{{json .HostConfig.CapDrop}}", "{{json .HostConfig.PortBindings}}", "{{json .Config.Entrypoint}}",
-    "{{json .Config.Cmd}}", "{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"})
+    "{{json .Config.Cmd}}", "{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}", "{{.Image}}"})
 CRON_DIRS = ("/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly",
              "/var/spool/cron", "/var/spool/cron/crontabs")
 BOOT_SCRIPT_PATHS = ("/etc/rc.local", "/etc/init.d", "/etc/rc.d", "/etc/profile.d", "/etc/systemd/system", "/etc/systemd/user")
@@ -340,8 +342,12 @@ def _trusted_dir(path: str, owner_uid: int, lstat=os.lstat) -> bool:
 
 def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab",
           boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR, context_dirs=DOCKER_CONTEXT_DIRS,
-          docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS) -> Result:
+          docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS, management=None, management_approved=None) -> Result:
+    """`management` (the management_exception module) and `management_approved` (the owner's reviewed rows) are both None unless the
+    exact-identity exception is enabled, in which case a peer that can reach the host is accepted only when its full identity equals a
+    reviewed row; every other peer is judged exactly as before."""
     res = Result()
+    res.management = "none"
     res.check("manual-start marker is a regular file (not a symlink), root-owned, not group/other writable",
               _trusted_file(marker, owner_uid, lstat))
     res.check("marker's parent directory is a real directory, root-owned, not group/other writable",
@@ -351,21 +357,51 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
     gatewayish = []
     mount_reasons: dict = {}
     escape_reasons: dict = {}
+    per_peer, live_risky, unreadable_peers = [], [], 0
     for cid, name in rows or []:
         image = _inspect(runner, "{{.Config.Image}}", cid)
         labels = _json(_inspect(runner, "{{json .Config.Labels}}", cid))
         mounts = _json(_inspect(runner, "{{json .Mounts}}", cid))
         _, reason = _check_mounts(runner, mounts, strict=False)
-        if reason:
-            mount_reasons[reason] = mount_reasons.get(reason, 0) + 1
-        escape = _escape_reason(_json(_inspect(runner, "{{json .HostConfig}}", cid)))
-        if escape:
-            escape_reasons[escape] = escape_reasons.get(escape, 0) + 1
+        host_config = _json(_inspect(runner, "{{json .HostConfig}}", cid))
+        escape = _escape_reason(host_config)
+        full_id = None
+        if management is not None:
+            risks = peer_risk.labels(host_config, mounts) if isinstance(mounts, list) else None
+            if risks is None:
+                unreadable_peers += 1
+            elif risks or reason or escape:
+                ident, image_id = _inspect(runner, "{{.Id}}", cid), _inspect(runner, "{{.Image}}", cid)
+                row = management.identity(ident.stdout.strip() if _ok(ident) else "", name,
+                                          (image_id.stdout.strip().removeprefix("sha256:") if _ok(image_id) else ""), host_config,
+                                          _json(_inspect(runner, "{{json .Config}}", cid)), mounts)
+                if row is None:
+                    unreadable_peers += 1
+                else:
+                    live_risky.append(row)
+                    full_id = row["id"]
+        per_peer.append((full_id, reason, escape))
         by_image = _ok(image) and GATEWAY_WORDS.search(image.stdout) is not None
         by_label = isinstance(labels, dict) and any(GATEWAY_WORDS.search(f"{k}={v}") for k, v in labels.items())
         if GATEWAY_WORDS.search(name) or by_image or by_label:
             gatewayish.append((cid, labels))
         res.check("container image and labels readable", _ok(image) and isinstance(labels, dict)) if not (_ok(image) and isinstance(labels, dict)) else None
+    if management is not None:
+        ok_ids, why = management.accepted(live_risky, management_approved)
+        res.management = management.digest({k: v for k, v in (management_approved or {}).items() if k in ok_ids})
+        res.check("every container that can reach the host is a reviewed management peer with exactly the reviewed identity",
+                  not why and not unreadable_peers, ", ".join(why) + (f"; {unreadable_peers} unreadable" if unreadable_peers else ""))
+        if ok_ids:
+            res.manual(f"{len(ok_ids)} management peer(s) accepted by exact identity on the owner's recorded decision; their trustworthiness is not judged here")
+    else:
+        ok_ids = set()
+    for full_id, reason, escape in per_peer:
+        if full_id in ok_ids:
+            continue                                   # accepted by exact identity: judged by the check above, not the generic ones
+        if reason:
+            mount_reasons[reason] = mount_reasons.get(reason, 0) + 1
+        if escape:
+            escape_reasons[escape] = escape_reasons.get(escape, 0) + 1
     detail = lambda d: ", ".join(f"{k}={v}" for k, v in sorted(d.items()))
     res.check("no container mounts the Docker socket, the host root, a system path or an opaque volume (a container that can reach the host can start the gateway)",
               not mount_reasons, detail(mount_reasons))
@@ -567,11 +603,13 @@ def _isolation_problems(host_config, mounts, allow_secret=False, owner_uid: int 
 
 def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_approval=START_APPROVAL, compose=COMPOSE, lstat=os.lstat,
          owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab", boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR,
-         context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS) -> Result:
+         context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS,
+         management=None, management_approved=None) -> Result:
     res = Result()
     res.pinned = {}                                   # identities and digests this run verified, for drift detection
     audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs,
-                      docker_daemon_json, docker_unit_paths)
+                      docker_daemon_json, docker_unit_paths, management, management_approved)
+    res.pinned["management"] = audit_res.management          # the accepted management set is part of the verified state ('none' when empty)
     res.check("startup-bypass audit passes", not audit_res.failed, f"{sum(1 for l in audit_res.lines if l.startswith('[FAIL]'))} failing")
     rows = _containers(runner) or []
     approved = _approved(_read_text(approved_policy, owner_uid, lstat))
@@ -685,6 +723,14 @@ def locked(path: str = "/run/olbos-gateway-gate.lock"):
     return fd
 
 
+def management_kwargs() -> dict:
+    """The exact-identity management exception, only when it is enabled (it ships disabled): the module and the owner's reviewed rows."""
+    import management_exception
+    if not management_exception.MANAGEMENT_EXCEPTION_ENABLED:
+        return {}
+    return {"management": management_exception, "management_approved": management_exception.load()}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=["audit", "gate"])
@@ -698,7 +744,7 @@ def main(argv=None) -> int:
         print("refused: another gateway gate or audit run holds the lock (or it cannot be taken).", file=sys.stderr)
         return 2
     try:
-        res = audit() if args.command == "audit" else gate_stable()
+        res = audit(**management_kwargs()) if args.command == "audit" else gate_stable(**management_kwargs())
     finally:
         os.close(fd)
     print("\n".join(res.lines))
