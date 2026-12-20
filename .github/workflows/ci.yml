@@ -134,6 +134,7 @@ jobs:
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_network_lab.py
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_backend_lab.py
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_private_path_lab.py
+          sudo unshare --net --mount --propagation private python3 deploy/contabo/firewall_apply_lab.py
           sudo unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_packet_lab.py
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_ops46_process_lab.py
       - name: OPS-4.6 actual systemd dependency regression
