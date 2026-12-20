@@ -294,6 +294,31 @@ def test_an_unverifiable_book_leaves_flat_unknown_never_true(monkeypatch, book, 
     assert b.writes == []
 
 
+@pytest.mark.parametrize("status", [["Submitted"], {"s": 1}, None, 7, ("Filled",)], ids=["list", "dict", "none", "number", "tuple"])
+@pytest.mark.parametrize("twice", [False, True], ids=["first engage", "re-engage"])
+def test_a_malformed_status_is_unverified_and_never_raises_or_reports_flat(monkeypatch, status, twice):
+    b = BookBroker(book={"source": "refreshed", "orders": [{"order_id": 1, "status": status}]})
+    rec, _ = _reconciliation(monkeypatch, b, twice=twice)
+    assert rec["flat"] is None and rec["orders_verified"] is False and rec["reason"] == "resting_orders_unverified"
+    assert b.writes == []
+
+
+@pytest.mark.parametrize("twice", [False, True], ids=["first engage", "re-engage"])
+def test_an_inactive_order_is_not_resolved(monkeypatch, twice):
+    b = BookBroker(book={"source": "refreshed", "orders": [{"order_id": 1, "status": "Inactive"}]})
+    rec, _ = _reconciliation(monkeypatch, b, twice=twice)
+    assert rec["flat"] is False and rec["resting_orders"] == 1 and rec["orders_verified"] is True
+
+
+def test_the_flat_result_is_labelled_as_a_snapshot_not_account_wide_clearance(monkeypatch):
+    rec, _ = _reconciliation(monkeypatch, BookBroker(book={"source": "refreshed", "orders": []}))
+    assert rec["flat"] is True and rec["authoritative"] is False
+    assert "not_account_wide_clearance" in rec["scope"]
+    monkeypatch.setenv(wg.ENV_FLAG, "true")                                   # the earlier call switched writes off
+    rec_on, _ = _reconciliation(monkeypatch, BookBroker(book={"source": "refreshed", "orders": []}), enabled=True)
+    assert "authoritative" not in rec_on and "scope" not in rec_on            # enabled behaviour untouched
+
+
 def test_a_broker_with_no_order_book_read_is_unknown_not_flat(monkeypatch):
     class NoBook:
         writes: list = []
@@ -309,8 +334,8 @@ def test_a_confirmed_empty_book_and_no_positions_is_flat(monkeypatch):
     b = BookBroker(book={"source": "refreshed", "orders": []})
     rec, _ = _reconciliation(monkeypatch, b)
     assert rec["flat"] is True and rec["orders_verified"] is True and rec["resting_orders"] == 0
-    b2 = BookBroker(book={"source": "refreshed", "orders": [{"status": "Cancelled"}, {"status": "Filled"}]})
-    assert _reconciliation(monkeypatch, b2)[0]["flat"] is True        # terminal orders are not resting
+    b2 = BookBroker(book={"source": "refreshed", "orders": [{"status": "Cancelled"}, {"status": "Filled"}, {"status": "ApiCancelled"}]})
+    assert _reconciliation(monkeypatch, b2)[0]["flat"] is True        # ib_insync's done states are not resting
 
 
 def test_positions_still_make_it_not_flat_even_with_a_clean_book(monkeypatch):

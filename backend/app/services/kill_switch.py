@@ -361,6 +361,10 @@ class KillSwitch:
             # R1: nothing was cancelled, so an empty `unresolved_orders` says NOTHING about the order book. Positions alone
             # never establish flat: read the book (read-only) and validate it. Unknown stays unknown.
             rec["orders_verified"], rec["resting_orders"] = await self._read_resting_orders()
+            # Not an account-wide clearance: get_positions reads the portfolio cache and filters asset types. Final broker
+            # reconciliation must independently verify the whole account and its current orders.
+            rec["authoritative"] = False
+            rec["scope"] = "supported_positions_snapshot_and_open_order_read_not_account_wide_clearance"
             if rec["orders_verified"] is not True:
                 rec["flat"] = None
                 rec["reason"] = "resting_orders_unverified"
@@ -394,8 +398,13 @@ class KillSwitch:
             return False, None
         if not all(isinstance(o, dict) for o in book["orders"]):
             return False, None
-        terminal = {"Cancelled", "ApiCancelled", "Filled", "Inactive"}
-        return True, sum(1 for o in book["orders"] if o.get("status") not in terminal)
+        # A status must be a string. Anything else (missing, a list, a dict, a number) is unknown, never "not resting".
+        if not all(isinstance(o.get("status"), str) for o in book["orders"]):
+            return False, None
+        # Only what ib_insync itself treats as done. IBKR documents "Inactive" as an order that exists but is not yet
+        # activated or transmitted, so it is NOT resolved and counts as resting.
+        terminal = frozenset({"Cancelled", "ApiCancelled", "Filled"})
+        return True, sum(1 for o in book["orders"] if o["status"] not in terminal)
 
     async def _flatten_position(
         self, order: SpreadOrder, symbol: str, results: dict
