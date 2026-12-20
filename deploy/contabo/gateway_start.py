@@ -16,13 +16,21 @@ A start happens only when ALL of these hold, checked in this order and again imm
    unconditional last one, and twice in a row with identical verified ids and digests;
 3. an owner activation file (`/etc/olbos/gateway-activation`, root-owned, mode 0400 or 0600, no symlink) holds
    ``activate=<sha256>`` and ``expires=<epoch>``: the digest binds the gateway id, holder id, both policy fingerprints, both
-   configuration digests and the command digest the gate just verified, plus the expiry, and the expiry is in the future but at most
-   one hour away. Any drift in anything verified makes the old file useless;
+   configuration digests and the command digest the gate just verified, the holder's process id and its kernel network-namespace
+   identity, plus the expiry, and the expiry is in the future but at most one hour away. The file is read AGAIN, with a fresh clock,
+   immediately before the action (after the second gate pass), so an expiry, revocation or replacement during the checks stops a start.
+   Any drift in anything verified makes the old file useless;
 4. the operator passes ``--execute`` and ``--confirm`` with the first twelve characters of the verified gateway id.
 
-The action is exactly ``docker start <verified 64-hex gateway id>``. Afterwards the namespace, identity and holder health are
-re-checked; on any difference the gateway is stopped (``docker stop`` on the same id). Stopping is the only containment: nothing here
-cancels orders, and protective stops live at the broker, not in this container.
+The action is exactly ``docker start <verified 64-hex gateway id>``. A zero or non-zero return of that command is NOT trusted: the
+container's actual state is read back by id. Success is only ``started_verified``: the container is running, its process is in the SAME
+kernel network namespace as the verified holder's process (``/proc/<pid>/ns/net`` identity, not the HostConfig intent), and the holder
+and both ids are unchanged. Every other outcome is a non-zero exit with its own status: ``refused`` (nothing started), ``start_failed``
+(confirmed not running), ``exited_after_start`` (confirmed stopped, for example the locked command), ``contained`` (drift found, the
+same container stopped and CONFIRMED not running) and ``containment_unverified`` (a stop failed, timed out or could not be confirmed:
+treat the container as possibly running). Stopping is the only containment: nothing here cancels orders, and protective stops live at
+the broker, not in this container. Unexpected errors (a failing read or action) are contained the same way and never escape as a
+crash after an action was attempted.
 """
 from __future__ import annotations
 
@@ -41,12 +49,15 @@ ACTIVATION_FILE = "/etc/olbos/gateway-activation"
 MAX_VALIDITY_SECONDS = 3600
 _FULL = re.compile(r"[0-9a-f]{64}")
 _HEX = re.compile(r"[0-9a-f]{64}")
-PINNED_KEYS = ("gateway_id", "holder_id", "holder_pid", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg", "command")
+PINNED_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
+               "command")
+DIGEST_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
+               "command")
 
 
 def activation_digest(pinned: dict, expires: int) -> str:
     """What the owner's activation file must bind: every identity and digest the gate verified, and the expiry."""
-    parts = [str(pinned[k]) for k in ("gateway_id", "holder_id", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg", "command")]
+    parts = [str(pinned[k]) for k in DIGEST_KEYS]
     return hashlib.sha256(("activate|" + "|".join(parts) + f"|{expires}").encode()).hexdigest()
 
 
@@ -80,9 +91,17 @@ def _act(argv):
         return subprocess.CompletedProcess(argv, 124, "", "")
 
 
+STATUSES = ("refused", "started_verified", "start_failed", "exited_after_start", "contained", "containment_unverified")
+
+
 class Outcome:
     def __init__(self):
-        self.lines, self.started = [], False
+        self.lines, self.status = [], "refused"
+
+    @property
+    def started(self):
+        """True only for a start that was verified to be running in the holder's namespace."""
+        return self.status == "started_verified"
 
     def say(self, text):
         self.lines.append(text)
@@ -93,61 +112,153 @@ def _problems(res):
     return sorted(k for k, ok in res.results.items() if not ok and k != gate.START_LABEL)
 
 
+def _netns(readlink, pid):
+    """Kernel network-namespace identity of a process (``net:[inode]``), or None when it cannot be read."""
+    if not (isinstance(pid, str) and re.fullmatch(r"[1-9][0-9]{1,6}", pid)):
+        return None
+    try:
+        value = readlink(f"/proc/{pid}/ns/net")
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, str) and re.fullmatch(r"net:\[[0-9]+\]", value) else None
+
+
+def _verified(read, gate_kw, owner_uid, lstat, readlink):
+    """One full verification pass: the gate (twice inside gate_stable) plus the holder's kernel namespace identity. Returns
+    (labels of failed checks, pinned dict)."""
+    res = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
+    pinned = dict(res.pinned)
+    pinned["holder_netns"] = _netns(readlink, str(pinned.get("holder_pid") or ""))
+    bad = _problems(res)
+    if not all(isinstance(pinned.get(k), str) and pinned[k] for k in PINNED_KEYS) or not _FULL.fullmatch(str(pinned.get("gateway_id"))):
+        bad = bad + ["verified identities incomplete"]
+    return bad, pinned
+
+
+def _inspect(read, fmt, cid):
+    r = read(gate.DOCKER + ["inspect", "-f", fmt, cid])
+    return r.stdout.strip() if r is not None and r.returncode == 0 else None
+
+
+def _state(read, cid):
+    """(status, pid) of the verified container, each None when unreadable."""
+    return _inspect(read, "{{.State.Status}}", cid), _inspect(read, "{{.State.Pid}}", cid)
+
+
+def _stop_confirmed(read, act, cid):
+    """Stop the verified container and CONFIRM it is not running. The stop's return value alone proves nothing."""
+    try:
+        act(gate.DOCKER + ["stop", cid])
+    except Exception:                                           # noqa: BLE001 - a failed stop is judged by the state read below
+        pass
+    try:
+        status, _ = _state(read, cid)
+    except Exception:                                           # noqa: BLE001
+        return False
+    return status in ("exited", "created", "dead")
+
+
 def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time, owner_uid=0, lstat=os.lstat,
-          activation_file=ACTIVATION_FILE, enabled=None, **gate_kw) -> Outcome:
-    """Verify, and (only when every condition holds) start the one verified gateway container. Never raises on bad input."""
+          activation_file=ACTIVATION_FILE, enabled=None, readlink=os.readlink, **gate_kw) -> Outcome:
+    """Verify, and (only when every condition holds) start the one verified gateway container. A failing read or action is contained,
+    never an escaping exception after an action was attempted."""
     out = Outcome()
-    enabled = START_ENABLED if enabled is None else enabled
-    first = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
-    bad = _problems(first)
-    if bad:
-        out.say(f"REFUSED: {len(bad)} gate check(s) failed")
-        out.lines.extend(f"  [FAIL] {label}" for label in bad)
+    attempted, cid = False, None
+    try:
+        enabled = START_ENABLED if enabled is None else enabled
+        bad, pinned = _verified(read, gate_kw, owner_uid, lstat, readlink)
+        if bad:
+            out.say(f"REFUSED: {len(bad)} gate check(s) failed")
+            out.lines.extend(f"  [FAIL] {label}" for label in bad)
+            return out
+        cid = pinned["gateway_id"]
+        out.say("gate checks passed (all but the gate's own unconditional last check), twice, with identical identities and digests")
+
+        def authorised(state, label):
+            digest, expires = _activation(activation_file, owner_uid, lstat)
+            now = clock()
+            if digest is None:
+                out.say(f"REFUSED ({label}): no valid owner activation file (root-owned, 0400/0600, two exact lines)")
+            elif not now < expires <= now + MAX_VALIDITY_SECONDS:
+                out.say(f"REFUSED ({label}): the activation has expired, or is valid for more than one hour")
+            elif digest != activation_digest(state, expires):
+                out.say(f"REFUSED ({label}): the activation does not bind what the gate just verified (drift, or written for another state)")
+            else:
+                return True
+            return False
+
+        if not authorised(pinned, "first check"):
+            return out
+        out.say("owner activation matches the verified state")
+        if not execute:
+            out.say("DRY RUN: nothing was started. Use --execute with --confirm <first 12 characters of the gateway id> to start.")
+            return out
+        if not enabled:
+            out.say("REFUSED: starting is disabled in this revision (START_ENABLED is False); it needs the owner's separate activation approval")
+            return out
+        if confirm != cid[:12]:
+            out.say("REFUSED: --confirm does not match the verified gateway id")
+            return out
+        bad2, pinned2 = _verified(read, gate_kw, owner_uid, lstat, readlink)
+        if bad2 or pinned2 != pinned:
+            out.say("REFUSED: the verified state changed between the first check and the moment of starting")
+            return out
+        # The second pass can take long: re-read the activation file and the clock IMMEDIATELY before acting.
+        if not authorised(pinned2, "immediately before the start"):
+            return out
+        attempted = True
+        result = act(gate.DOCKER + ["start", cid])
+        ok = result is not None and result.returncode == 0
+        # The start command's return is not proof either way (a timeout can still leave the container running): read the state back.
+        status, gpid = _state(read, cid)
+        if status != "running":
+            if not ok and status in ("created", None) and status is not None:
+                out.status = "start_failed"
+                out.say("START FAILED: docker did not start the verified container, and it is confirmed not running")
+                return out
+            if status in ("exited", "dead"):
+                out.status = "exited_after_start"
+                out.say(f"the container started and is no longer running (state: {status}); nothing is running")
+                return out
+            # unreadable or unexpected state, or a failed start whose state cannot be confirmed: contain
+            return _contain(out, read, act, cid, "the container's state after the start could not be confirmed")
+        gateway_ns = _netns(readlink, gpid or "")
+        after_bad, after = _verified_after(read, gate_kw, owner_uid, lstat, readlink)
+        drift = [k for k in PINNED_KEYS if after.get(k) != pinned[k]]
+        if not ok:
+            return _contain(out, read, act, cid, "docker reported a failed start but the container is running")
+        if gateway_ns is None or gateway_ns != pinned["holder_netns"]:
+            return _contain(out, read, act, cid, "the running container is not in the holder's kernel network namespace")
+        if after_bad or drift:
+            return _contain(out, read, act, cid, "the verified state changed after the start")
+        out.status = "started_verified"
+        out.say("started the verified gateway container: running, in the holder's kernel network namespace, identities unchanged")
         return out
-    pinned = dict(first.pinned)
-    if not all(isinstance(pinned.get(k), str) and pinned[k] for k in PINNED_KEYS) or not _FULL.fullmatch(pinned["gateway_id"]):
-        out.say("REFUSED: verified identities incomplete")
+    except Exception as exc:                                    # noqa: BLE001 - never escape after an action was attempted
+        out.say(f"ERROR: {type(exc).__name__}")
+        if attempted and cid:
+            return _contain(out, read, act, cid, "an unexpected error after the start was attempted")
         return out
-    out.say("gate checks passed (all but the gate's own unconditional last check), twice, with identical identities and digests")
-    digest, expires = _activation(activation_file, owner_uid, lstat)
-    now = clock()
-    if digest is None:
-        out.say("REFUSED: no valid owner activation file (root-owned, 0400/0600, two exact lines)")
-        return out
-    if not now < expires <= now + MAX_VALIDITY_SECONDS:
-        out.say("REFUSED: the activation has expired, or is valid for more than one hour")
-        return out
-    if digest != activation_digest(pinned, expires):
-        out.say("REFUSED: the activation does not bind what the gate just verified (something drifted, or it was written for another state)")
-        return out
-    out.say("owner activation matches the verified state")
-    if not execute:
-        out.say("DRY RUN: nothing was started. Use --execute with --confirm <first 12 characters of the gateway id> to start.")
-        return out
-    if not enabled:
-        out.say("REFUSED: starting is disabled in this revision (START_ENABLED is False); it needs the owner's separate activation approval")
-        return out
-    if confirm != pinned["gateway_id"][:12]:
-        out.say("REFUSED: --confirm does not match the verified gateway id")
-        return out
-    second = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
-    if _problems(second) or second.pinned != pinned:
-        out.say("REFUSED: the verified state changed between the first check and the moment of starting")
-        return out
-    result = act(gate.DOCKER + ["start", pinned["gateway_id"]])
-    if result is None or result.returncode != 0:
-        out.say("START FAILED: docker did not start the verified container")
-        return out
-    out.started = True
-    out.say("started the verified gateway container")
-    after = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
-    # The gateway is no longer `created`; every other verified identity and digest must be unchanged.
-    allowed_changes = {"{}".format("gateway container is 'created' (never started)"), gate.START_LABEL}
-    drift = [k for k, ok in after.results.items() if not ok and k not in allowed_changes and not k.startswith("first pass failed")]
-    moved = {k for k in pinned if after.pinned.get(k) != pinned[k]}
-    if drift or moved:
-        act(gate.DOCKER + ["stop", pinned["gateway_id"]])
-        out.say("CONTAINED: the state changed after the start; the gateway container was stopped")
+
+
+def _verified_after(read, gate_kw, owner_uid, lstat, readlink):
+    """Re-verification after the start. The gateway is no longer `created`, which is the one expected difference."""
+    res = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
+    expected = {"gateway container is 'created' (never started)", gate.START_LABEL}
+    bad = [k for k, ok in res.results.items() if not ok and k not in expected and not k.startswith("first pass failed")]
+    pinned = dict(res.pinned)
+    pinned["holder_netns"] = _netns(readlink, str(pinned.get("holder_pid") or ""))
+    return bad, pinned
+
+
+def _contain(out, read, act, cid, why):
+    if _stop_confirmed(read, act, cid):
+        out.status = "contained"
+        out.say(f"CONTAINED: {why}; the same container was stopped and is confirmed not running")
+    else:
+        out.status = "containment_unverified"
+        out.say(f"CONTAINMENT UNVERIFIED: {why}; the stop failed or could not be confirmed. Treat the gateway container as possibly RUNNING and "
+                "check it by hand (docker ps). Nothing here cancels orders; protective stops are at the broker.")
     return out
 
 
@@ -169,7 +280,7 @@ def main(argv=None) -> int:
     finally:
         os.close(fd)
     print("\n".join(outcome.lines))
-    return 0 if outcome.started else 1
+    return 0 if outcome.status == "started_verified" else 1
 
 
 if __name__ == "__main__":

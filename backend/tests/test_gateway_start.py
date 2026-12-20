@@ -12,22 +12,30 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from test_gateway_startup_gate import CID_GW, HOLD_FULL, UID, World, files, g  # noqa: E402
+from test_gateway_startup_gate import CID_GW, CID_HOLD, HOLD_FULL, UID, World, files, g  # noqa: E402
 
 import gateway_start as gs  # noqa: E402  (deploy/contabo is on sys.path via the gate test import)
 
 NOW = 1_800_000_000
 GW_FULL = "a" * 64
+HOLDER_NS, OTHER_NS = "net:[4026531840]", "net:[4026599999]"
 
 
-def gate_kw(f):
-    return {k: v for k, v in f.items()}
+def make_readlink(**overrides):
+    table = {"/proc/4242/ns/net": HOLDER_NS, "/proc/5555/ns/net": HOLDER_NS}
+    table.update(overrides)
+
+    def readlink(path):
+        if path not in table:
+            raise FileNotFoundError(path)
+        return table[path]
+    return readlink
 
 
-def verified(w, f):
-    res = g.gate_stable(w, **f, owner_uid=UID)
-    assert not gs._problems(res), gs._problems(res)
-    return dict(res.pinned)
+def verified(w, f, readlink=None):
+    bad, pinned = gs._verified(w, f, UID, os.lstat, readlink or make_readlink())
+    assert not bad, bad
+    return pinned
 
 
 def write_activation(tmp_path, w, f, *, expires=NOW + 600, digest=None, mode=0o600, text=None):
@@ -39,19 +47,44 @@ def write_activation(tmp_path, w, f, *, expires=NOW + 600, digest=None, mode=0o6
 
 
 class Actor:
-    def __init__(self, world=None, rc=0):
+    """Recording fake for the two mutating commands. `after_start` / `after_stop` script what the daemon would report next."""
+    def __init__(self, world=None, rc=0, after_start="running", stop_rc=0, after_stop="exited", on_start=None):
         self.calls, self.world, self.rc = [], world, rc
+        self.after_start, self.stop_rc, self.after_stop, self.on_start = after_start, stop_rc, after_stop, on_start
 
     def __call__(self, argv):
         self.calls.append(argv[3:])
-        if self.world is not None and argv[3] == "start":
-            self.world.inspect[(CID_GW, "{{.State.Status}}")] = "running"
-        return SimpleNamespace(returncode=self.rc, stdout="", stderr="")
+        w = self.world
+        if argv[3] == "start":
+            if w is not None and self.after_start:
+                w.inspect[(CID_GW, "{{.State.Status}}")] = self.after_start
+                w.inspect[(CID_GW, "{{.State.Pid}}")] = "5555" if self.after_start == "running" else "0"
+            if self.on_start:
+                self.on_start()
+            return SimpleNamespace(returncode=self.rc, stdout="", stderr="")
+        if w is not None and self.stop_rc == 0:
+            w.inspect[(CID_GW, "{{.State.Status}}")] = self.after_stop
+        return SimpleNamespace(returncode=self.stop_rc, stdout="", stderr="")
 
 
-def run(tmp_path, w, f, act, *, execute=True, confirm=GW_FULL[:12], enabled=True, activation=None, clock=lambda: NOW, **kw):
+def run(tmp_path, w, f, act, *, execute=True, confirm=GW_FULL[:12], enabled=True, activation=None, clock=lambda: NOW, readlink=None, **kw):
     return gs.start(w, act, execute=execute, confirm=confirm, clock=clock, owner_uid=UID, enabled=enabled,
-                    activation_file=activation or str(tmp_path / "activation"), **f, **kw)
+                    activation_file=activation or str(tmp_path / "activation"), readlink=readlink or make_readlink(), **f, **kw)
+
+
+class FullIdWorld(World):
+    """Docker accepts a full id where the gate's scripted world keys on the short one."""
+    def __call__(self, argv):
+        if argv[:3] == g.DOCKER and argv[3] == "inspect" and len(argv[-1]) == 64:
+            argv = argv[:-1] + [argv[-1][:12]]
+        return super().__call__(argv)
+
+
+def world(tmp_path):
+    w = FullIdWorld(tmp_path)
+    w.inspect[(CID_GW, "{{.State.Pid}}")] = "0"
+    f = files(tmp_path, w)
+    return w, f
 
 
 def text(out):
@@ -65,40 +98,35 @@ def test_the_module_ships_disabled_and_the_gate_still_never_authorises():
     assert g.START_LABEL in g.gate.__code__.co_consts or "START_LABEL" in g.gate.__code__.co_names
 
 
-def test_the_full_path_starts_exactly_the_verified_container_once(tmp_path):
-    w, = (World(tmp_path),)
-    f = files(tmp_path, w)
+def test_the_full_path_starts_exactly_the_verified_container_once_and_verifies_it(tmp_path):
+    w, f = world(tmp_path)
     act = Actor(w)
-    path = write_activation(tmp_path, w, f)
-    out = run(tmp_path, w, f, act, activation=path)
-    assert out.started, text(out)
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "started_verified" and out.started, text(out)
     assert act.calls == [["start", GW_FULL]]
 
 
 def test_a_dry_run_verifies_but_never_acts(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+    w, f = world(tmp_path)
     act = Actor(w)
     out = run(tmp_path, w, f, act, execute=False, activation=write_activation(tmp_path, w, f))
-    assert not out.started and act.calls == [] and "DRY RUN" in text(out)
+    assert out.status == "refused" and act.calls == [] and "DRY RUN" in text(out)
 
 
 def test_disabled_in_this_revision_even_with_everything_else_valid(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+    w, f = world(tmp_path)
     act = Actor(w)
-    out = gs.start(w, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID,
+    out = gs.start(w, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, readlink=make_readlink(),
                    activation_file=write_activation(tmp_path, w, f), **f)           # enabled=None -> START_ENABLED (False)
-    assert not out.started and act.calls == [] and "disabled in this revision" in text(out)
+    assert out.status == "refused" and act.calls == [] and "disabled in this revision" in text(out)
 
 
 def test_confirmation_must_match_the_verified_id(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+    w, f = world(tmp_path)
     for confirm in ("", "bbbbbbbbbbbb", GW_FULL[:11], GW_FULL):
         act = Actor(w)
         out = run(tmp_path, w, f, act, confirm=confirm, activation=write_activation(tmp_path, w, f))
-        assert not out.started and act.calls == [], confirm
+        assert out.status == "refused" and act.calls == [], confirm
 
 
 @pytest.mark.parametrize("make", [
@@ -117,36 +145,47 @@ def test_confirmation_must_match_the_verified_id(tmp_path):
     lambda t, w, f: write_activation(t, w, f, text=""),
 ])
 def test_a_missing_expired_malformed_or_exposed_activation_never_starts(tmp_path, make):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+    w, f = world(tmp_path)
     path = make(tmp_path, w, f)
     act = Actor(w)
     out = run(tmp_path, w, f, act, activation=path)
-    assert not out.started and act.calls == []
+    assert out.status == "refused" and act.calls == []
 
 
 def test_an_activation_file_that_is_a_symlink_or_foreign_owned_is_refused(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+    w, f = world(tmp_path)
     real = write_activation(tmp_path, w, f)
     link = tmp_path / "link"
     link.symlink_to(real)
     act = Actor(w)
-    assert not run(tmp_path, w, f, act, activation=str(link)).started
+    assert run(tmp_path, w, f, act, activation=str(link)).status == "refused"
     assert gs._activation(real, UID + 1, os.lstat) == (None, None)
     assert gs._activation(real, UID, os.lstat)[0]
     assert act.calls == []
 
 
-def test_the_activation_is_bound_to_every_verified_value(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+def test_the_activation_is_bound_to_every_verified_value_including_holder_pid_and_kernel_namespace(tmp_path):
+    w, f = world(tmp_path)
     pinned = verified(w, f)
     base = gs.activation_digest(pinned, NOW + 5)
     assert gs.activation_digest(pinned, NOW + 6) != base
-    for key in ("gateway_id", "holder_id", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg", "command"):
+    assert {"holder_pid", "holder_netns"} <= set(gs.DIGEST_KEYS)
+    for key in gs.DIGEST_KEYS:
         changed = dict(pinned, **{key: "x" + pinned[key]})
         assert gs.activation_digest(changed, NOW + 5) != base, key
+
+
+def test_a_different_holder_kernel_namespace_or_pid_voids_the_activation(tmp_path):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    act = Actor(w)
+    out = run(tmp_path, w, f, act, activation=path, readlink=make_readlink(**{"/proc/4242/ns/net": OTHER_NS}))
+    assert out.status == "refused" and act.calls == [] and "does not bind" in text(out)
+    out = run(tmp_path, w, f, act, activation=path, readlink=lambda p: (_ for _ in ()).throw(OSError()))   # unreadable namespace
+    assert out.status == "refused" and act.calls == []
+    w.inspect[(CID_HOLD, "{{.State.Pid}}")] = "4243"                                                         # a different holder process
+    out = run(tmp_path, w, f, act, activation=path, readlink=make_readlink(**{"/proc/4243/ns/net": HOLDER_NS}))
+    assert out.status == "refused" and act.calls == []
 
 
 def test_every_gate_defect_blocks_a_start(tmp_path):
@@ -156,27 +195,24 @@ def test_every_gate_defect_blocks_a_start(tmp_path):
         "gateway privileged": lambda w, f: w.inspect.__setitem__((CID_GW, "{{.HostConfig.Privileged}}"), "true"),
         "wrong network": lambda w, f: w.inspect.__setitem__((CID_GW, "{{.HostConfig.NetworkMode}}"), "host"),
         "restart policy": lambda w, f: w.inspect.__setitem__((CID_GW, "{{json .HostConfig.RestartPolicy}}"), json.dumps({"Name": "always"})),
-        "holder unhealthy": lambda w, f: w.inspect.__setitem__((pathlib.Path and "b" * 12, "{{.State.Running}} {{.State.Health.Status}}"), "true unhealthy"),
+        "holder unhealthy": lambda w, f: w.inspect.__setitem__(("b" * 12, "{{.State.Running}} {{.State.Health.Status}}"), "true unhealthy"),
         "policy drift": lambda w, f: setattr(w, "nft", {"nftables": [{"table": {"family": "inet", "name": "olbos_ibkr_guard", "handle": 1}}]}),
         "approval missing": lambda w, f: os.remove(f["start_approval"]),
         "docker unreadable": lambda w, f: setattr(w, "docker_ps_fails", True),
     }
     for name, defect in defects.items():
-        w = World(tmp_path / name.replace(" ", "_")) if False else World(tmp_path)
-        f = files(tmp_path, w)
+        w, f = world(tmp_path)
         path = write_activation(tmp_path, w, f)
         defect(w, f)
         act = Actor(w)
         out = run(tmp_path, w, f, act, activation=path)
-        assert not out.started and act.calls == [], name
+        assert out.status == "refused" and act.calls == [], name
 
 
 def test_drift_between_the_first_check_and_the_start_refuses(tmp_path, monkeypatch):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+    w, f = world(tmp_path)
     path = write_activation(tmp_path, w, f)
-    real = g.gate_stable
-    calls = {"n": 0}
+    real, calls = g.gate_stable, {"n": 0}
 
     def drifting(*a, **k):
         res = real(*a, **k)
@@ -187,8 +223,7 @@ def test_drift_between_the_first_check_and_the_start_refuses(tmp_path, monkeypat
     monkeypatch.setattr(gs.gate, "gate_stable", drifting)
     act = Actor(w)
     out = run(tmp_path, w, f, act, activation=path)
-    assert calls["n"] == 2 and not out.started and act.calls == [] and "changed between" in text(out)
-    # a failing re-check (not just a changed id) refuses as well
+    assert calls["n"] == 2 and out.status == "refused" and act.calls == [] and "changed between" in text(out)
     calls["n"] = 0
 
     def failing(*a, **k):
@@ -198,39 +233,195 @@ def test_drift_between_the_first_check_and_the_start_refuses(tmp_path, monkeypat
             res.check("holder gone", False)
         return res
     monkeypatch.setattr(gs.gate, "gate_stable", failing)
+    assert run(tmp_path, w, f, act, activation=path).status == "refused" and act.calls == []
+
+
+def test_expiry_during_the_second_gate_pass_stops_the_start(tmp_path, monkeypatch):
+    # The second verification can be slow: the clock is read again immediately before acting.
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f, expires=NOW + 60)
+    ticks = {"t": NOW}
+    real = g.gate_stable
+
+    def slow(*a, **k):
+        res = real(*a, **k)
+        if ticks["second"]:
+            ticks["t"] = NOW + 3600                            # an hour passes during the second pass
+        return res
+    ticks["second"] = False
+    calls = {"n": 0}
+
+    def counting(*a, **k):
+        calls["n"] += 1
+        ticks["second"] = calls["n"] >= 2
+        return slow(*a, **k)
+    monkeypatch.setattr(gs.gate, "gate_stable", counting)
+    act = Actor(w)
+    out = run(tmp_path, w, f, act, activation=path, clock=lambda: ticks["t"])
+    assert out.status == "refused" and act.calls == [] and "immediately before the start" in text(out) and "expired" in text(out)
+
+
+@pytest.mark.parametrize("how", ["revoked", "replaced", "loosened"])
+def test_revocation_or_replacement_of_the_activation_during_the_second_pass_stops_the_start(tmp_path, monkeypatch, how):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    real, calls = g.gate_stable, {"n": 0}
+
+    def tamper(*a, **k):
+        res = real(*a, **k)
+        calls["n"] += 1
+        if calls["n"] == 2:
+            if how == "revoked":
+                os.remove(path)
+            elif how == "replaced":
+                pathlib.Path(path).write_text(f"activate={'f' * 64}\nexpires={NOW + 600}\n")
+            else:
+                os.chmod(path, 0o644)
+        return res
+    monkeypatch.setattr(gs.gate, "gate_stable", tamper)
+    act = Actor(w)
     out = run(tmp_path, w, f, act, activation=path)
-    assert not out.started and act.calls == []
+    assert out.status == "refused" and act.calls == [] and "immediately before the start" in text(out)
 
 
-def test_a_failed_docker_start_is_reported_and_not_contained_as_started(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
-    act = Actor(w, rc=1)
-    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
-    assert not out.started and act.calls == [["start", GW_FULL]] and "START FAILED" in text(out)
+def test_the_holder_kernel_namespace_changing_between_the_passes_refuses(tmp_path):
+    w, f = world(tmp_path)
+    path = write_activation(tmp_path, w, f)
+    seen = {"n": 0}
+    base = make_readlink()
 
-
-def test_state_change_after_the_start_stops_that_same_container(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
-
-    class Moving(Actor):
-        def __call__(self, argv):
-            res = super().__call__(argv)
-            if argv[3] == "start":
-                w.inspect[(CID_GW, "{{.HostConfig.NetworkMode}}")] = "bridge"
-            return res
-    act = Moving(w)
-    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
-    assert out.started and act.calls == [["start", GW_FULL], ["stop", GW_FULL]] and "CONTAINED" in text(out)
+    def flipping(p):
+        if p == "/proc/4242/ns/net":
+            seen["n"] += 1
+            if seen["n"] >= 2:
+                return OTHER_NS
+        return base(p)
+    act = Actor(w)
+    out = run(tmp_path, w, f, act, activation=path, readlink=flipping)
+    assert out.status == "refused" and act.calls == []
 
 
 def test_a_clean_start_is_not_stopped(tmp_path):
-    w = World(tmp_path)
-    f = files(tmp_path, w)
+    w, f = world(tmp_path)
     act = Actor(w)
     out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
-    assert out.started and [c[0] for c in act.calls] == ["start"] and "CONTAINED" not in text(out)
+    assert out.status == "started_verified" and [c[0] for c in act.calls] == ["start"]
+
+
+def test_a_failed_start_that_left_the_container_created_is_confirmed_and_reported(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, rc=1, after_start=None)                     # docker failed and the state is still `created`
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "start_failed" and act.calls == [["start", GW_FULL]] and not out.started
+
+
+def test_a_start_timeout_that_actually_started_the_container_is_contained_not_trusted(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, rc=124, after_start="running")              # the command "timed out" but the container is running
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "contained" and not out.started
+    assert act.calls == [["start", GW_FULL], ["stop", GW_FULL]] and "docker reported a failed start" in text(out)
+
+
+def test_an_unreadable_state_after_the_start_is_contained(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, after_start=None, on_start=lambda: w.inspect.pop((CID_GW, "{{.State.Status}}")))
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status in ("contained", "containment_unverified") and not out.started
+    assert ["stop", GW_FULL] in act.calls
+
+
+def test_a_container_that_exited_after_the_start_is_reported_as_stopped_and_is_not_success(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, after_start="exited")                       # for example the locked command, which exits at once
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "exited_after_start" and not out.started and act.calls == [["start", GW_FULL]]
+
+
+def test_a_running_container_in_the_wrong_kernel_namespace_is_stopped_and_confirmed(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w)
+    wrong = make_readlink(**{"/proc/5555/ns/net": OTHER_NS})   # HostConfig says container:<holder>, the process is elsewhere
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f), readlink=wrong)
+    assert out.status == "contained" and act.calls == [["start", GW_FULL], ["stop", GW_FULL]] and "kernel network namespace" in text(out)
+
+
+def test_a_running_container_whose_namespace_cannot_be_read_is_contained(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w)
+    base = make_readlink()
+
+    def unreadable(p):
+        if p == "/proc/5555/ns/net":
+            raise FileNotFoundError(p)
+        return base(p)
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f), readlink=unreadable)
+    assert out.status == "contained" and not out.started
+
+
+def test_state_change_after_the_start_stops_that_same_container(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, on_start=lambda: w.inspect.__setitem__((CID_GW, "{{.HostConfig.NetworkMode}}"), "bridge"))
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "contained" and act.calls == [["start", GW_FULL], ["stop", GW_FULL]] and not out.started
+
+
+def test_a_failed_stop_is_containment_unverified_and_never_success(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, stop_rc=124, on_start=lambda: w.inspect.__setitem__((CID_GW, "{{.HostConfig.NetworkMode}}"), "bridge"))
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "containment_unverified" and not out.started and "possibly RUNNING" in text(out)
+    assert act.calls == [["start", GW_FULL], ["stop", GW_FULL]]
+
+
+def test_a_stop_that_returns_zero_but_leaves_the_container_running_is_unverified(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w, after_stop="running", on_start=lambda: w.inspect.__setitem__((CID_GW, "{{.HostConfig.NetworkMode}}"), "bridge"))
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert out.status == "containment_unverified" and not out.started
+
+
+def test_an_exception_after_the_start_is_contained_and_never_escapes(tmp_path):
+    w, f = world(tmp_path)
+    act = Actor(w)
+    base = make_readlink()
+    calls = {"n": 0}
+
+    def exploding(p):
+        calls["n"] += 1
+        if p == "/proc/5555/ns/net":
+            raise RuntimeError("boom")                          # not an OSError: must still be contained
+        return base(p)
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f), readlink=exploding)
+    assert out.status in ("contained", "containment_unverified") and not out.started and "ERROR: RuntimeError" in text(out)
+    assert ["stop", GW_FULL] in act.calls
+
+
+def test_an_exception_before_any_action_is_reported_and_nothing_is_started(tmp_path):
+    w, f = world(tmp_path)
+
+    def broken(argv):
+        raise RuntimeError("docker exploded")
+    act = Actor(w)
+    out = gs.start(broken, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, enabled=True,
+                   activation_file=str(tmp_path / "x"), readlink=make_readlink(), **f)
+    assert out.status == "refused" and act.calls == [] and "ERROR: RuntimeError" in text(out)
+
+
+def test_an_act_that_raises_is_contained_and_not_success(tmp_path):
+    w, f = world(tmp_path)
+
+    class Raising(Actor):
+        def __call__(self, argv):
+            if argv[3] == "start":
+                self.calls.append(argv[3:])
+                raise TimeoutError("ambiguous")
+            return super().__call__(argv)
+    act = Raising(w)
+    w.inspect[(CID_GW, "{{.State.Status}}")] = "created"
+    out = run(tmp_path, w, f, act, activation=write_activation(tmp_path, w, f))
+    assert not out.started and out.status in ("contained", "containment_unverified")
+    assert ["stop", GW_FULL] in act.calls
 
 
 def test_only_start_and_stop_on_a_full_id_can_be_executed():
@@ -248,24 +439,30 @@ def test_only_start_and_stop_on_a_full_id_can_be_executed():
         assert gs._act(ok).returncode == 124
 
 
-def test_main_requires_root_and_the_lock_and_never_starts_when_disabled(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("status,code", [("started_verified", 0), ("refused", 1), ("start_failed", 1), ("exited_after_start", 1),
+                                         ("contained", 1), ("containment_unverified", 1)])
+def test_only_a_verified_running_start_exits_zero(tmp_path, monkeypatch, status, code):
+    monkeypatch.setattr(gs.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(gs.gate, "locked", lambda: os.open(tmp_path / "lock", os.O_CREAT | os.O_RDWR))
+    out = gs.Outcome()
+    out.status = status
+    monkeypatch.setattr(gs, "start", lambda **kw: out)
+    assert gs.main([]) == code
+    assert set(gs.STATUSES) >= {status}
+
+
+def test_main_requires_root_and_the_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(gs.os, "geteuid", lambda: 1000)
     assert gs.main([]) == 2
     monkeypatch.setattr(gs.os, "geteuid", lambda: 0)
     monkeypatch.setattr(gs.gate, "locked", lambda: (_ for _ in ()).throw(gs.gate.GateBusy()))
     assert gs.main([]) == 2
-    monkeypatch.setattr(gs.gate, "locked", lambda: os.open(tmp_path / "lock", os.O_CREAT | os.O_RDWR))
-    out = gs.Outcome()
-    out.say("x")
-    monkeypatch.setattr(gs, "start", lambda **kw: out)
-    assert gs.main(["--execute", "--confirm", "abc"]) == 1
-    out.started = True
-    assert gs.main([]) == 0
 
 
 def test_source_has_exactly_one_mutating_call_site_and_no_unlock_or_broker_code():
     src = pathlib.Path(gs.__file__).read_text()
     assert src.count("subprocess.run(") == 1
     code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+    body = re.sub(r'"[^"\n]*"', '""', code.split('"""', 2)[2])      # code, with string literals (messages) blanked
     for banned in ("run.sh", "compose", "os.remove", "unlink", "rmtree", "write_text", "open(", "ib_insync", "kill_switch", "cancel"):
-        assert banned not in code.split('"""', 2)[2], banned
+        assert banned not in body, banned
