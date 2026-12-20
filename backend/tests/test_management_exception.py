@@ -153,10 +153,17 @@ def test_the_accepted_set_is_part_of_the_verified_state_and_the_activation(tmp_p
     rows = approved(w)
     with_exc = g.gate(w, **f, owner_uid=UID, management=me, management_approved=rows)
     assert with_exc.pinned["management"] == me.digest(rows) != "none"
-    pinned = dict(with_exc.pinned, holder_netns="net:[1]")
+    # gate() verifies the management state; gateway_start._verified() adds the
+    # namespace identity and the fresh seed receipt before activation.
+    gate_only = dict(with_exc.pinned, holder_netns="net:[1]")
+    with pytest.raises(KeyError, match="seed"):
+        gs.activation_digest(gate_only, NOW)
+    pinned = dict(gate_only, seed="1" * 64)
     other = dict(pinned, management="0" * 64)
     assert gs.activation_digest(pinned, NOW) != gs.activation_digest(other, NOW)
+    assert gs.activation_digest(pinned, NOW) != gs.activation_digest(dict(pinned, seed="2" * 64), NOW)
     assert "management" in gs.DIGEST_KEYS and "management" in gs.PINNED_KEYS
+    assert "seed" in gs.DIGEST_KEYS
 
 
 # ── the approval file ───────────────────────────────────────────────────────────────────────────────────────────────────
