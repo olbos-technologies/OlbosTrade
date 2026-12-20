@@ -56,7 +56,9 @@ class World:
     def __init__(self, tmp_path):
         self.tmp = tmp_path
         self.containers = {CID_GW: "ibkr-gateway", CID_HOLD: "ibkr-namespace-holder", CID_OTHER: "caddy"}
+        self.volume = json.dumps(["local", None, MOUNTS[0]["Source"]])
         self.inspect = {
+            (CID_OTHER, "{{json .Mounts}}"): "[]",
             (CID_GW, "{{.Id}}"): "a" * 64,
             (CID_GW, "{{json .HostConfig.RestartPolicy}}"): json.dumps({"Name": "no", "MaximumRetryCount": 0}),
             (CID_GW, "{{json .Config.Labels}}"): json.dumps({"com.docker.compose.project": "ibkr"}),
@@ -84,6 +86,8 @@ class World:
         self.calls.append(argv)
         if argv[0] == "docker":
             rest = argv[3:]
+            if rest[0] == "volume":
+                return out(self.volume)
             if rest[0] == "ps":
                 return out(rc=1) if self.docker_ps_fails else out("".join(f"{c} {n}\n" for c, n in self.containers.items()))
             key = (rest[3], rest[2])
@@ -119,7 +123,7 @@ def files(tmp_path, world, *, approved=True, approval=True):
     pol.write_text(f"host={host}\nnamespace={ns}\n")
     os.chmod(pol, 0o644)
     appr = d / "approval"
-    gcfg = g.config_digest(HOSTCFG, CFG, MOUNTS)
+    gcfg = g.config_digest(HOSTCFG, CFG, [{"mount": MOUNTS[0], "volume": ["local", None, MOUNTS[0]["Source"]]}])
     hcfg = g.config_digest(HOLD_HOSTCFG, dict(CFG, Cmd=["sleep", "infinity"]), [])
     appr.write_text(g.approval_value(host, ns, DIGEST, g.command_digest(EP, CMD), gcfg, hcfg))
     os.chmod(appr, 0o644)
@@ -505,7 +509,7 @@ def test_an_approval_minted_for_another_image_or_policy_does_not_match(tmp_path)
     f = files(tmp_path, w)
     cmd = g.command_digest(EP, CMD)
     host, ns = g.installed_policy_fingerprint(w), g.namespace_policy_fingerprint(w, "4242")
-    gcfg, hcfg = g.config_digest(HOSTCFG, CFG, MOUNTS), g.config_digest(HOLD_HOSTCFG, dict(CFG, Cmd=["sleep", "infinity"]), [])
+    gcfg, hcfg = g.config_digest(HOSTCFG, CFG, [{"mount": MOUNTS[0], "volume": ["local", None, MOUNTS[0]["Source"]]}]), g.config_digest(HOLD_HOSTCFG, dict(CFG, Cmd=["sleep", "infinity"]), [])
     for wrong in (g.approval_value("0" * 64, ns, DIGEST, cmd, gcfg, hcfg), g.approval_value(host, "0" * 64, DIGEST, cmd, gcfg, hcfg),
                   g.approval_value(host, ns, "sha256:" + "1" * 64, cmd, gcfg, hcfg), g.approval_value(host, ns, DIGEST, "2" * 64, gcfg, hcfg),
                   g.approval_value(host, ns, DIGEST, cmd, "3" * 64, hcfg), g.approval_value(host, ns, DIGEST, cmd, gcfg, "4" * 64), "junk"):
@@ -575,6 +579,9 @@ def _gw(mutate):
 
 
 ISOLATION = [
+    ("seccomp", {"SecurityOpt": ["no-new-privileges:true", "seccomp=unconfined"]}),
+    ("apparmor", {"SecurityOpt": ["no-new-privileges:true", "apparmor=unconfined"]}),
+    ("label", {"SecurityOpt": ["no-new-privileges:true", "label=disable"]}),
     ("misleading option", {"SecurityOpt": ["label=no-new-privileges"]}),
     ("conflicting options", {"SecurityOpt": ["no-new-privileges:true", "no-new-privileges:false"]}),
     ("bad options type", {"SecurityOpt": 1}),
@@ -805,3 +812,33 @@ def test_same_short_gateway_id_different_full_identity_fails(tmp_path):
         return result
     result = g.gate_stable(replaced, **f, owner_uid=UID)
     assert not result.results["identities and digests are identical across two consecutive runs"]
+
+@pytest.mark.parametrize("volume", [["local", {"device": "/", "o": "bind"}], ["local", {"device": "/"}], ["external", None]])
+def test_disguised_volume_or_other_driver_refuses(tmp_path, volume):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    w.volume = json.dumps(volume + [MOUNTS[0]["Source"]])
+    assert not run_gate(w, f).results[SECOND]
+
+
+def test_mount_metadata_is_bound_and_only_exact_volume_inspect_allowed(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    w.volume = json.dumps(["local", {}, MOUNTS[0]["Source"]])
+    assert not run_gate(w, f).results[SECOND]
+    for name in ("--help", "../outside", "name with spaces", ""):
+        assert not g.allowed(g.DOCKER + ["volume", "inspect", "-f", g.VOLUME_FORMAT, name])
+
+
+def test_socket_alias_in_peer_and_symlinked_gateway_bind_are_refused(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    alias = tmp_path / "alias"
+    alias.symlink_to("/")
+    bind = dict(Type="bind", Source=str(alias), Destination="/alias")
+    w.inspect[CID_OTHER, "{{json .Mounts}}"] = json.dumps([bind])
+    assert run_audit(w, f["marker"]).failed
+    w.inspect[CID_GW, "{{json .Mounts}}"] = json.dumps([bind])
+    assert not run_gate(w, f).results[SECOND]
+    alias.unlink()
+    assert run_audit(w, f["marker"]).failed
