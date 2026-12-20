@@ -28,8 +28,12 @@ spec.loader.exec_module(g)
 
 UID = os.getuid()
 CID_GW, CID_HOLD, CID_OTHER = "a" * 12, "b" * 12, "c" * 12
+HOLD_FULL = "b" * 64
+EP, CMD = ["/bin/sh", "-ec"], ["echo locked"]
 PIN = g.compose_pin()
 DIGEST = PIN.split("@", 1)[1]
+NS_DOC = {"nftables": [{"metainfo": {"v": 1}}, {"table": {"family": "inet", "name": "olbos_ibkr_namespace", "handle": 5}},
+                       {"rule": {"family": "inet", "table": "olbos_ibkr_namespace", "chain": "c", "handle": 6, "expr": [{"drop": None}]}}]}
 NFT_DOC = {"nftables": [{"metainfo": {"v": 1}}, {"table": {"family": "inet", "name": "olbos_ibkr_guard", "handle": 1}},
                         {"rule": {"family": "inet", "table": "olbos_ibkr_guard", "chain": "c", "handle": 2, "expr": [{"drop": None}]}}]}
 GOOD_ENV = [f"{k}={v}" for k, v in g.REQUIRED_ENV.items()] + ["TWS_USERID=x"]
@@ -48,11 +52,18 @@ class World:
             (CID_GW, "{{json .HostConfig.RestartPolicy}}"): json.dumps({"Name": "no", "MaximumRetryCount": 0}),
             (CID_GW, "{{json .Config.Labels}}"): json.dumps({"com.docker.compose.project": "ibkr"}),
             (CID_GW, "{{.State.Status}}"): "created", (CID_GW, "{{.Config.Image}}"): PIN, (CID_GW, "{{json .Config.Env}}"): json.dumps(GOOD_ENV),
+            (CID_GW, "{{.HostConfig.NetworkMode}}"): f"container:{HOLD_FULL}", (CID_GW, "{{.HostConfig.Privileged}}"): "false",
+            (CID_GW, "{{json .HostConfig.CapAdd}}"): "null", (CID_GW, "{{json .HostConfig.CapDrop}}"): json.dumps(["NET_ADMIN", "NET_RAW"]),
+            (CID_GW, "{{json .HostConfig.PortBindings}}"): "{}", (CID_GW, "{{json .Config.Entrypoint}}"): json.dumps(EP),
+            (CID_GW, "{{json .Config.Cmd}}"): json.dumps(CMD),
+            (CID_HOLD, "{{.Config.Image}}"): "alpine:3.20", (CID_HOLD, "{{.Id}}"): HOLD_FULL, (CID_HOLD, "{{.State.Pid}}"): "4242",
+            (CID_OTHER, "{{.Config.Image}}"): "caddy:2", (CID_OTHER, "{{json .Config.Labels}}"): "{}",
             (CID_HOLD, "{{json .HostConfig.RestartPolicy}}"): json.dumps({"Name": "no", "MaximumRetryCount": 0}),
             (CID_HOLD, "{{json .Config.Labels}}"): json.dumps({}), (CID_HOLD, "{{.State.Running}} {{.State.Health.Status}}"): "true healthy",
         }
         self.units, self.crontab, self.timers, self.nft = "ssh.service enabled\nops46-lab.service disabled\n", out("0 3 * * * /x/backup.sh\n"), "", NFT_DOC
-        self.docker_ps_fails = self.nft_fails = False
+        self.ns_nft = NS_DOC
+        self.docker_ps_fails = self.nft_fails = self.ns_fails = False
         self.calls = []
 
     def __call__(self, argv):
@@ -64,6 +75,8 @@ class World:
                 return out(rc=1) if self.docker_ps_fails else out("".join(f"{c} {n}\n" for c, n in self.containers.items()))
             key = (rest[3], rest[2])
             return out(self.inspect[key]) if key in self.inspect else out(rc=1)
+        if argv[0] == "nsenter":
+            return out(rc=1) if self.ns_fails else out(json.dumps(self.ns_nft))
         if argv[0] == "nft":
             return out(rc=1) if self.nft_fails else out(json.dumps(self.nft))
         if argv[0] == "systemctl":
@@ -80,30 +93,36 @@ def mk(tmp_path, content="", mode=0o644):
 
 def files(tmp_path, world, *, approved=True, approval=True):
     d = tmp_path
-    marker = d / "marker"
+    marker = d / "etc" / "gateway-manual-start"
+    marker.parent.mkdir(exist_ok=True)
+    os.chmod(marker.parent, 0o755)
     marker.write_text("")
     os.chmod(marker, 0o644)
-    fp = g.installed_policy_fingerprint(world)
+    host = g.installed_policy_fingerprint(world)
+    ns = g.namespace_policy_fingerprint(world, "4242")
     pol = d / "policy"
-    pol.write_text(fp)
+    pol.write_text(f"host={host}\nnamespace={ns}\n")
     os.chmod(pol, 0o644)
     appr = d / "approval"
-    appr.write_text(hashlib.sha256(f"{fp}|{DIGEST}".encode()).hexdigest())
+    appr.write_text(g.approval_value(host, ns, DIGEST, g.command_digest(EP, CMD)))
     os.chmod(appr, 0o644)
     return {"marker": str(marker), "approved_policy": str(pol if approved else d / "nopolicy"),
-            "start_approval": str(appr if approval else d / "noapproval")}
+            "start_approval": str(appr if approval else d / "noapproval"), "cron_dirs": (), "crontab_file": str(d / "no-crontab")}
 
 
 def labels(res):
     return res.results
 
 
-def run_audit(w, marker):
-    return g.audit(w, marker, owner_uid=UID)
+def run_audit(w, marker, **kw):
+    return g.audit(w, marker, owner_uid=UID, cron_dirs=kw.get("cron_dirs", ()), crontab_file=kw.get("crontab_file", str(pathlib.Path(marker).parent / "none")))
 
 
 def run_gate(w, f):
     return g.gate(w, **f, owner_uid=UID)
+
+
+SIGN = "a start is authorisable in this change (isolation design wired, owner activation approval)"
 
 
 # ── the exact-template allowlist ────────────────────────────────────────────
@@ -175,12 +194,17 @@ def test_a_coolify_owned_gateway_container_fails(tmp_path):
     assert not labels(run_audit(w, files(tmp_path, w)["marker"]))["container #1 is not owned by Coolify"]
 
 
+MARKER_LABEL = "manual-start marker is a regular file (not a symlink), root-owned, not group/other writable"
+PARENT_LABEL = "marker's parent directory is a real directory, root-owned, not group/other writable"
+
+
 def test_every_defect_in_the_inventory_fails_the_audit(tmp_path):
     for mutate, label in [
         (lambda w: setattr(w, "units", "ops46-lab.service enabled\n"), "no ops46/ibkr/gateway systemd unit is enabled"),
         (lambda w: setattr(w, "units", "ibkr-gateway.service enabled-runtime\n"), "no ops46/ibkr/gateway systemd unit is enabled"),
-        (lambda w: setattr(w, "crontab", out("@reboot docker start ibkr-gateway\n")), "no gateway/ibkr crontab entry"),
-        (lambda w: setattr(w, "crontab", out("*/5 * * * * /opt/olbostrade/deploy/hetzner/ibkr_watchdog.sh\n")), "no gateway/ibkr crontab entry"),
+        (lambda w: setattr(w, "crontab", out("@reboot docker start ibkr-gateway\n")), "no gateway/ibkr/@reboot entry in the invoking user's crontab"),
+        (lambda w: setattr(w, "crontab", out("*/5 * * * * /opt/olbostrade/deploy/hetzner/ibkr_watchdog.sh\n")),
+         "no gateway/ibkr/@reboot entry in the invoking user's crontab"),
         (lambda w: setattr(w, "timers", "x ibkr-start.timer y\n"), "no gateway/ibkr systemd timer"),
     ]:
         w = World(tmp_path)
@@ -202,15 +226,12 @@ def test_a_failed_read_is_a_fail_never_a_pass(tmp_path, what):
     marker = files(tmp_path, w)["marker"]
     if what == "docker":
         w.docker_ps_fails = True
-    elif what == "units":
-        w.units = None
-        original = w.__call__
-        w.__class__ = type("W", (World,), {"__call__": lambda self, argv: out(rc=1) if argv[:2] == ["systemctl", "list-unit-files"] else original(argv)})
     elif what == "crontab":
         w.crontab = out("", rc=2, stderr="boom")
     else:
         original = w.__call__
-        w.__class__ = type("W", (World,), {"__call__": lambda self, argv: out(rc=1) if argv[:2] == ["systemctl", "list-timers"] else original(argv)})
+        which = "list-unit-files" if what == "units" else "list-timers"
+        w.__class__ = type("W", (World,), {"__call__": lambda self, argv: out(rc=1) if argv[:2] == ["systemctl", which] else original(argv)})
     assert run_audit(w, marker).failed
 
 
@@ -220,64 +241,161 @@ def test_a_malformed_container_list_fails(tmp_path):
     assert run_audit(w, files(tmp_path, w)["marker"]).failed
 
 
-@pytest.mark.parametrize("setup", ["missing", "world_writable", "directory"])
-def test_a_missing_or_loose_marker_fails(tmp_path, setup):
+def test_the_audit_is_never_an_all_clear_it_lists_what_it_cannot_check(tmp_path):
     w = World(tmp_path)
-    marker = files(tmp_path, w)["marker"]
+    res = run_audit(w, files(tmp_path, w)["marker"])
+    manual = [ln for ln in res.lines if ln.startswith("[MANUAL]")]
+    assert not res.failed and len(manual) == len(g.MANUAL_CHECKS) >= 4
+    assert any("renamed wrapper" in m for m in manual) and any("other users" in m for m in manual)
+
+
+# ── identification, marker and cron coverage ────────────────────────────────
+
+def test_a_gateway_renamed_to_something_innocent_is_still_found_by_its_image_or_label(tmp_path):
+    for image, labels_json in [("ghcr.io/gnzsnz/ib-gateway@sha256:" + "1" * 64, "{}"), ("alpine", json.dumps({"app": "ibkr-bridge"}))]:
+        w = World(tmp_path)
+        w.containers = {CID_OTHER: "totally-innocent"}
+        w.inspect[(CID_OTHER, "{{.Config.Image}}")] = image
+        w.inspect[(CID_OTHER, "{{json .Config.Labels}}")] = labels_json
+        w.inspect[(CID_OTHER, "{{json .HostConfig.RestartPolicy}}")] = json.dumps({"Name": "unless-stopped"})
+        res = run_audit(w, files(tmp_path, w)["marker"])
+        assert res.failed and not labels(res)["container #1 restart policy is exactly 'no'"], image
+
+
+def test_an_innocent_container_with_no_gateway_trace_is_not_flagged(tmp_path):
+    w = World(tmp_path)
+    w.containers = {CID_OTHER: "caddy"}
+    res = run_audit(w, files(tmp_path, w)["marker"])
+    assert not res.failed and labels(res)["gateway-like containers (by name, image or label) found; none is also fine"]
+
+
+def test_an_unreadable_image_or_labels_read_fails(tmp_path):
+    w = World(tmp_path)
+    del w.inspect[(CID_OTHER, "{{.Config.Image}}")]
+    assert labels(run_audit(w, files(tmp_path, w)["marker"]))["container image and labels readable"] is False
+
+
+@pytest.mark.parametrize("setup", ["missing", "world_writable", "directory", "symlink", "parent_world_writable", "parent_is_symlink"])
+def test_a_missing_loose_or_symlinked_marker_or_parent_fails(tmp_path, setup):
+    w = World(tmp_path)
+    marker = pathlib.Path(files(tmp_path, w)["marker"])
     if setup == "missing":
-        marker = str(tmp_path / "nope")
+        marker = tmp_path / "etc" / "nope"
     elif setup == "world_writable":
         os.chmod(marker, 0o666)
+    elif setup == "directory":
+        marker = tmp_path / "etc"
+    elif setup == "symlink":
+        link = tmp_path / "etc" / "link"
+        link.symlink_to(marker)
+        marker = link
+    elif setup == "parent_world_writable":
+        os.chmod(marker.parent, 0o777)
     else:
-        marker = str(tmp_path)
-    assert not labels(run_audit(w, marker))["manual-start marker present, root-owned, not group/other writable"]
+        real = tmp_path / "realetc"
+        real.mkdir()
+        (real / "gateway-manual-start").write_text("")
+        os.chmod(real / "gateway-manual-start", 0o644)
+        os.chmod(real, 0o755)
+        (tmp_path / "linketc").symlink_to(real)
+        marker = tmp_path / "linketc" / "gateway-manual-start"
+    res = run_audit(w, str(marker))
+    assert res.failed and not (labels(res)[MARKER_LABEL] and labels(res)[PARENT_LABEL])
 
 
 def test_a_marker_owned_by_someone_else_fails(tmp_path):
     w = World(tmp_path)
     marker = files(tmp_path, w)["marker"]
-    assert not labels(g.audit(w, marker, owner_uid=UID + 1))["manual-start marker present, root-owned, not group/other writable"]
+    res = g.audit(w, marker, owner_uid=UID + 1, cron_dirs=(), crontab_file=str(tmp_path / "x"))
+    assert not labels(res)[MARKER_LABEL] and not labels(res)[PARENT_LABEL]
 
 
-def test_cron_directories_are_scanned(tmp_path, monkeypatch):
+def test_the_system_crontab_and_cron_and_spool_directories_are_scanned(tmp_path):
     w = World(tmp_path)
-    marker = files(tmp_path, w)["marker"]
+    f = files(tmp_path, w)
     d = tmp_path / "cron.d"
     d.mkdir()
-    (d / "x").write_text("@reboot root docker start ibkr-gateway\n")
-    real = pathlib.Path
-    monkeypatch.setattr(g, "Path", lambda p: real(str(d)) if p == "/etc/cron.d" else real(p))
-    assert not labels(run_audit(w, marker))["no gateway/ibkr entry in /etc/cron.d"]
+    (d / "x").write_text("# fine\n@reboot root docker start ibkr-gateway\n")
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    (spool / "alice").write_text("*/5 * * * * /opt/ibkr_watchdog.sh\n")
+    etc_crontab = tmp_path / "crontab"
+    etc_crontab.write_text("17 * * * * root run-parts /etc/cron.hourly\n@reboot root /usr/local/bin/gw-up\n")
+    res = run_audit(w, f["marker"], cron_dirs=(str(d), str(spool)), crontab_file=str(etc_crontab))
+    assert not labels(res)[f"no gateway/ibkr/@reboot entry in {d}"]
+    assert not labels(res)[f"no gateway/ibkr/@reboot entry in {spool}"]
+    assert not labels(res)[f"no gateway/ibkr/@reboot entry in {etc_crontab}"]
 
 
-# ── the gate ────────────────────────────────────────────────────────────────
-
-def test_with_every_precondition_but_no_approval_the_gate_refuses_and_with_all_of_them_it_would_permit_one_command(tmp_path):
+def test_a_commented_or_clean_cron_directory_passes_and_an_unreadable_entry_fails(tmp_path):
     w = World(tmp_path)
-    assert run_gate(w, files(tmp_path, w, approval=False)).failed
+    f = files(tmp_path, w)
+    d = tmp_path / "cron.d"
+    d.mkdir()
+    (d / "ok").write_text("# @reboot ibkr is only a comment\n0 3 * * * root /x/backup\n")
+    assert labels(run_audit(w, f["marker"], cron_dirs=(str(d),)))[f"no gateway/ibkr/@reboot entry in {d}"]
+    if os.geteuid() != 0:
+        (d / "locked").write_text("x")
+        os.chmod(d / "locked", 0)
+        assert not labels(run_audit(w, f["marker"], cron_dirs=(str(d),)))[f"no gateway/ibkr/@reboot entry in {d}"]
+
+
+# ── the gate: it reports, and in this change it always refuses ──────────────
+
+def only_the_authorisation_fails(res):
+    failing = [k for k, v in res.results.items() if not v]
+    return failing == [SIGN]
+
+
+def test_a_perfect_world_passes_every_check_but_the_gate_still_refuses_and_prints_no_start_command(tmp_path):
     w = World(tmp_path)
     res = run_gate(w, files(tmp_path, w))
-    assert not res.failed, res.lines
-    assert not any(a[:4] == g.DOCKER + ["start"] for a in w.calls)              # it never runs anything that starts
+    assert only_the_authorisation_fails(res), [k for k, v in res.results.items() if not v]
+    assert res.failed
+    text = "\n".join(res.lines)
+    assert "docker start" not in text
+    assert not any(a[:4] == g.DOCKER + ["start"] for a in w.calls)
 
 
-@pytest.mark.parametrize("name,mutate,label", [
-    ("policy drift", lambda w: setattr(w, "nft", {"nftables": NFT_DOC["nftables"] + [{"rule": {"table": "olbos_ibkr_guard", "expr": [{"accept": None}]}}]}),
-     "installed policy fingerprint equals the approved fingerprint"),
-    ("policy unreadable", lambda w: setattr(w, "nft_fails", True), "installed nft policy readable"),
+def test_main_exits_one_and_prints_refused_even_for_a_perfect_world(tmp_path, monkeypatch, capsys):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    monkeypatch.setattr(g.os, "geteuid", lambda: 0)
+    result = run_gate(w, f)
+    monkeypatch.setattr(g, "gate", lambda: result)
+    assert g.main(["gate"]) == 1
+    printed = capsys.readouterr().out
+    assert "GATE: REFUSED" in printed and "docker start" not in printed
+
+
+def test_main_audit_says_it_is_not_an_all_clear(tmp_path, monkeypatch, capsys):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    monkeypatch.setattr(g.os, "geteuid", lambda: 0)
+    result = run_audit(w, f["marker"])
+    monkeypatch.setattr(g, "audit", lambda: result)
+    assert g.main(["audit"]) == 0
+    assert "NOT AN ALL-CLEAR" in capsys.readouterr().out
+
+
+DRIFTS = [
+    ("host policy drift", lambda w: setattr(w, "nft", {"nftables": NFT_DOC["nftables"] + [{"rule": {"table": "olbos_ibkr_guard", "expr": [{"accept": None}]}}]}),
+     "installed host policy fingerprint equals the approved one"),
+    ("host policy unreadable", lambda w: setattr(w, "nft_fails", True), "installed host nft policy readable"),
+    ("namespace policy drift", lambda w: setattr(w, "ns_nft", {"nftables": NS_DOC["nftables"] + [{"rule": {"table": "olbos_ibkr_namespace", "expr": [{"accept": None}]}}]}),
+     "namespace-local policy fingerprint equals the approved one"),
+    ("namespace policy missing", lambda w: setattr(w, "ns_fails", True), "namespace-local nft policy readable inside the holder"),
     ("holder missing", lambda w: w.containers.pop(CID_HOLD), "exactly one idle namespace-holder container"),
     ("holder unhealthy", lambda w: w.inspect.__setitem__((CID_HOLD, "{{.State.Running}} {{.State.Health.Status}}"), "true unhealthy"),
      "namespace holder running and healthy"),
-    ("holder stopped", lambda w: w.inspect.__setitem__((CID_HOLD, "{{.State.Running}} {{.State.Health.Status}}"), "false healthy"),
-     "namespace holder running and healthy"),
     ("holder restarts", lambda w: w.inspect.__setitem__((CID_HOLD, "{{json .HostConfig.RestartPolicy}}"), json.dumps({"Name": "always"})),
      "namespace holder restart policy is exactly 'no'"),
+    ("holder pid unreadable", lambda w: w.inspect.__setitem__((CID_HOLD, "{{.State.Pid}}"), "abc"), "holder identity and process id readable"),
     ("gateway missing", lambda w: w.containers.pop(CID_GW), "exactly one gateway container, created and not running"),
     ("gateway already running", lambda w: w.inspect.__setitem__((CID_GW, "{{.State.Status}}"), "running"), "gateway container is 'created' (never started)"),
     ("image drift", lambda w: w.inspect.__setitem__((CID_GW, "{{.Config.Image}}"), "ghcr.io/gnzsnz/ib-gateway@sha256:" + "0" * 64),
      "gateway image equals the Compose digest pin"),
-    ("tag not digest", lambda w: w.inspect.__setitem__((CID_GW, "{{.Config.Image}}"), "ghcr.io/gnzsnz/ib-gateway:latest"),
-     "gateway image equals the Compose digest pin"),
+    ("tag not digest", lambda w: w.inspect.__setitem__((CID_GW, "{{.Config.Image}}"), "ghcr.io/gnzsnz/ib-gateway:latest"), "gateway image equals the Compose digest pin"),
     ("live trading", lambda w: w.inspect.__setitem__((CID_GW, "{{json .Config.Env}}"), json.dumps([e.replace("TRADING_MODE=paper", "TRADING_MODE=live") for e in GOOD_ENV])),
      "gateway environment is paper, read-only, secondary-session, no blind trading"),
     ("primary override", lambda w: w.inspect.__setitem__((CID_GW, "{{json .Config.Env}}"), json.dumps([e.replace("=secondary", "=primaryoverride") for e in GOOD_ENV])),
@@ -286,8 +404,26 @@ def test_with_every_precondition_but_no_approval_the_gate_refuses_and_with_all_o
      "gateway environment is paper, read-only, secondary-session, no blind trading"),
     ("restart always on the gateway", lambda w: w.inspect.__setitem__((CID_GW, "{{json .HostConfig.RestartPolicy}}"), json.dumps({"Name": "always"})),
      "startup-bypass audit passes"),
-], ids=lambda x: x if isinstance(x, str) and " " in x else "")
-def test_every_drift_refuses_the_gate(tmp_path, name, mutate, label):
+    ("host network", lambda w: w.inspect.__setitem__((CID_GW, "{{.HostConfig.NetworkMode}}"), "host"), "gateway joins exactly the holder's network namespace (container:<holder id>)"),
+    ("bridge network (the current compose)", lambda w: w.inspect.__setitem__((CID_GW, "{{.HostConfig.NetworkMode}}"), "ibkr_broker"),
+     "gateway joins exactly the holder's network namespace (container:<holder id>)"),
+    ("another container's namespace", lambda w: w.inspect.__setitem__((CID_GW, "{{.HostConfig.NetworkMode}}"), "container:" + "d" * 64),
+     "gateway joins exactly the holder's network namespace (container:<holder id>)"),
+    ("privileged", lambda w: w.inspect.__setitem__((CID_GW, "{{.HostConfig.Privileged}}"), "true"), "gateway is not privileged"),
+    ("NET_ADMIN added", lambda w: w.inspect.__setitem__((CID_GW, "{{json .HostConfig.CapAdd}}"), json.dumps(["NET_ADMIN"])), "gateway has no added capabilities"),
+    ("NET_RAW not dropped", lambda w: w.inspect.__setitem__((CID_GW, "{{json .HostConfig.CapDrop}}"), json.dumps(["NET_ADMIN"])), "gateway drops NET_ADMIN and NET_RAW"),
+    ("no caps dropped", lambda w: w.inspect.__setitem__((CID_GW, "{{json .HostConfig.CapDrop}}"), "null"), "gateway drops NET_ADMIN and NET_RAW"),
+    ("published port", lambda w: w.inspect.__setitem__((CID_GW, "{{json .HostConfig.PortBindings}}"), json.dumps({"4004/tcp": [{"HostPort": "4004"}]})),
+     "gateway publishes no ports"),
+    ("different command", lambda w: w.inspect.__setitem__((CID_GW, "{{json .Config.Cmd}}"), json.dumps(["run.sh"])),
+     "root-owned start approval binds the policies, image digest and command"),
+    ("different entrypoint", lambda w: w.inspect.__setitem__((CID_GW, "{{json .Config.Entrypoint}}"), json.dumps(["/home/ibgateway/scripts/run.sh"])),
+     "root-owned start approval binds the policies, image digest and command"),
+]
+
+
+@pytest.mark.parametrize("name,mutate,label", DRIFTS, ids=[d[0] for d in DRIFTS])
+def test_every_drift_is_reported_and_refuses(tmp_path, name, mutate, label):
     w = World(tmp_path)
     f = files(tmp_path, w)                           # approvals were minted for the GOOD state
     mutate(w)
@@ -295,33 +431,44 @@ def test_every_drift_refuses_the_gate(tmp_path, name, mutate, label):
     assert res.failed and not labels(res)[label], (name, res.lines)
 
 
-def test_a_missing_marker_or_policy_file_or_approval_each_refuse(tmp_path):
+def test_a_missing_marker_policy_file_or_approval_each_refuse(tmp_path):
     w = World(tmp_path)
     f = files(tmp_path, w)
-    assert run_gate(w, dict(f, marker=str(tmp_path / "nomarker"))).failed
-    assert not labels(run_gate(w, dict(f, approved_policy=str(tmp_path / "x"))))["approved policy fingerprint file present (root-owned)"]
-    assert not labels(run_gate(w, dict(f, start_approval=str(tmp_path / "x"))))["root-owned start approval binds this exact policy and image"]
+    assert run_gate(w, dict(f, marker=str(tmp_path / "etc" / "nomarker"))).failed
+    assert not labels(run_gate(w, dict(f, approved_policy=str(tmp_path / "x"))))["approved policy fingerprint file present (root-owned, host= and namespace= lines)"]
+    assert not labels(run_gate(w, dict(f, start_approval=str(tmp_path / "x"))))["root-owned start approval binds the policies, image digest and command"]
 
 
-def test_an_approval_minted_for_another_image_or_policy_does_not_permit(tmp_path):
+def test_a_malformed_policy_file_is_no_approval(tmp_path):
     w = World(tmp_path)
     f = files(tmp_path, w)
-    pathlib.Path(f["start_approval"]).write_text(hashlib.sha256(f"{'0' * 64}|{DIGEST}".encode()).hexdigest())
-    assert not labels(run_gate(w, f))["root-owned start approval binds this exact policy and image"]
-    pathlib.Path(f["start_approval"]).write_text(hashlib.sha256(f"x|sha256:{'1' * 64}".encode()).hexdigest())
-    assert run_gate(w, f).failed
+    for text in ["", "host=abc\nnamespace=def\n", "host=" + "a" * 64 + "\n", "x=" + "a" * 64 + "\nnamespace=" + "b" * 64, "a" * 64]:
+        pathlib.Path(f["approved_policy"]).write_text(text)
+        assert not labels(run_gate(w, f))["approved policy fingerprint file present (root-owned, host= and namespace= lines)"], text
+
+
+def test_an_approval_minted_for_another_image_or_policy_does_not_match(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    cmd = g.command_digest(EP, CMD)
+    host, ns = g.installed_policy_fingerprint(w), g.namespace_policy_fingerprint(w, "4242")
+    for wrong in (g.approval_value("0" * 64, ns, DIGEST, cmd), g.approval_value(host, "0" * 64, DIGEST, cmd),
+                  g.approval_value(host, ns, "sha256:" + "1" * 64, cmd), g.approval_value(host, ns, DIGEST, "2" * 64), "junk"):
+        pathlib.Path(f["start_approval"]).write_text(wrong)
+        assert not labels(run_gate(w, f))["root-owned start approval binds the policies, image digest and command"]
 
 
 def test_a_group_writable_or_symlinked_approval_is_not_trusted(tmp_path):
     w = World(tmp_path)
     f = files(tmp_path, w)
+    key = "root-owned start approval binds the policies, image digest and command"
+    assert labels(run_gate(w, f))[key] is True
     os.chmod(f["start_approval"], 0o664)
-    assert run_gate(w, f).failed
+    assert not labels(run_gate(w, f))[key]
     os.chmod(f["start_approval"], 0o644)
     link = tmp_path / "link"
     link.symlink_to(f["start_approval"])
-    assert not labels(run_gate(w, dict(f, start_approval=str(link))))["root-owned start approval binds this exact policy and image"]
-    assert labels(run_gate(w, f))["root-owned start approval binds this exact policy and image"] is True      # the real file, 0644
+    assert not labels(run_gate(w, dict(f, start_approval=str(link))))[key]
 
 
 def test_the_compose_pin_is_a_digest_and_the_container_is_locked_by_default():
@@ -329,11 +476,16 @@ def test_the_compose_pin_is_a_digest_and_the_container_is_locked_by_default():
     assert PIN and "@sha256:" in PIN and 'restart: "no"' in text
 
 
+def test_the_current_pinned_compose_does_not_share_the_holders_namespace_which_is_why_the_gate_must_refuse():
+    text = (REPO / "docker-compose.coolify.ibkr.yml").read_text()
+    assert "network_mode" not in text and "gateway_egress" in text           # the isolation design is not wired yet
+
+
 def test_output_contains_only_fixed_labels_no_ids_or_env_values(tmp_path):
     w = World(tmp_path)
     w.inspect[(CID_GW, "{{json .Config.Env}}")] = json.dumps(GOOD_ENV + ["TWS_PASSWORD=sk-super-secret"])
     text = "\n".join(run_gate(w, files(tmp_path, w)).lines)
-    for secret in ("sk-super-secret", CID_GW, CID_HOLD, "TWS_USERID"):
+    for secret in ("sk-super-secret", CID_GW, CID_HOLD, HOLD_FULL, "TWS_USERID"):
         assert secret not in text
 
 
@@ -344,6 +496,16 @@ def test_the_module_contains_no_way_to_start_or_change_anything():
     strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     assert not {s for s in strings if s in ("start", "run", "create", "restart", "update", "stop", "rm", "kill", "exec", "enable", "add", "flush")}
     assert 'add_argument("--execute"' not in src and "args.execute" not in src
+
+
+@pytest.mark.parametrize("argv", [
+    ["nsenter", "-t", "4242", "-n", "nft", "-j", "list", "table", "inet", "olbos_ibkr_namespace"],
+])
+def test_the_namespace_read_is_allowed_and_variants_are_not(argv):
+    assert g.allowed(argv)
+    for bad in (argv[:2] + ["0"] + argv[3:], argv[:2] + ["x"] + argv[3:], argv[:3] + ["-m"] + argv[4:], argv[:9] + ["other"],
+                argv + ["extra"], argv[:4] + ["sh"], ["nsenter", "-t", "4242", "-n", "ss", "-K"]):
+        assert not g.allowed(bad), bad
 
 
 # ── isolated runtime: the real script with fake system programs ─────────────
@@ -368,6 +530,7 @@ def fake_bin(tmp_path, world_json):
         else:
             sys.exit(99)
     """))
+    (b / "nsenter").write_text(f"#!{sys.executable}\nimport json,sys\nprint(json.dumps(json.load(open({str(world_json)!r}))['nft']))\n")
     (b / "nft").write_text(f"#!{sys.executable}\nimport json,sys\nprint(json.dumps(json.load(open({str(world_json)!r}))['nft']))\n")
     (b / "systemctl").write_text(f"#!{sys.executable}\nimport json,sys\nW=json.load(open({str(world_json)!r}))\nprint(W['units'] if sys.argv[1]=='list-unit-files' else W['timers'])\n")
     (b / "crontab").write_text(f"#!{sys.executable}\nimport json,sys\nsys.stdout.write(json.load(open({str(world_json)!r}))['crontab'])\n")
@@ -401,7 +564,7 @@ def test_isolated_runtime_the_real_script_audits_and_refuses_with_fake_system_pr
         wrapped = f"mount --bind {b} /usr/local/sbin && exec {sys.executable} {SCRIPT} {cmd}"
         return subprocess.run(prefix + ["unshare", "--mount", "--propagation", "private", "sh", "-c", wrapped], capture_output=True, text=True, timeout=60)
     audit = real("audit")
-    assert audit.returncode == 1 and "AUDIT FAILED" in audit.stdout and "[FAIL] manual-start marker present" in audit.stdout
+    assert audit.returncode == 1 and "AUDIT FAILED" in audit.stdout and "[MANUAL]" in audit.stdout and "[FAIL] manual-start marker is a regular file" in audit.stdout
     assert "container #1 restart policy is exactly 'no'" in audit.stdout and "[FAIL] container #1 restart" in audit.stdout
     gate = real("gate")
     assert gate.returncode == 1 and "GATE: REFUSED" in gate.stdout and "docker start" not in gate.stdout
