@@ -809,23 +809,93 @@ def _client_send_methods():
 
 MUTATING_CLIENT_METHODS = {"placeOrder": 3, "cancelOrder": 4, "reqAutoOpenOrders": 15, "replaceFA": 19, "exerciseOptions": 21,
                            "reqGlobalCancel": 58}
-# Reviewed as NON-mutating (market data, account/position/order READS, subscriptions, handshake, logging level, display groups).
-# A new or renamed Client method after an ib_insync upgrade fails this test until a reviewer classifies it.
-REVIEWED_NON_MUTATING = set(['reqMktData', 'cancelMktData', 'reqOpenOrders', 'reqAccountUpdates', 'reqExecutions', 'reqIds', 'reqContractDetails', 'reqMktDepth', 'cancelMktDepth', 'reqNewsBulletins', 'cancelNewsBulletins', 'setServerLogLevel', 'reqAllOpenOrders', 'reqManagedAccts', 'requestFA', 'reqHistoricalData', 'reqScannerSubscription', 'cancelScannerSubscription', 'reqScannerParameters', 'cancelHistoricalData', 'reqCurrentTime', 'reqRealTimeBars', 'cancelRealTimeBars', 'reqFundamentalData', 'cancelFundamentalData', 'calculateImpliedVolatility', 'calculateOptionPrice', 'cancelCalculateImpliedVolatility', 'cancelCalculateOptionPrice', 'reqMarketDataType', 'reqPositions', 'reqAccountSummary', 'cancelAccountSummary', 'cancelPositions', 'verifyRequest', 'verifyMessage', 'queryDisplayGroups', 'subscribeToGroupEvents', 'updateDisplayGroup', 'unsubscribeFromGroupEvents', 'startApi', 'verifyAndAuthRequest', 'verifyAndAuthMessage', 'reqPositionsMulti', 'cancelPositionsMulti', 'reqAccountUpdatesMulti', 'cancelAccountUpdatesMulti', 'reqSecDefOptParams', 'reqSoftDollarTiers', 'reqFamilyCodes', 'reqMatchingSymbols', 'reqMktDepthExchanges', 'reqSmartComponents', 'reqNewsArticle', 'reqNewsProviders', 'reqHistoricalNews', 'reqHeadTimeStamp', 'reqHistogramData', 'cancelHistogramData', 'cancelHeadTimeStamp', 'reqMarketRule', 'reqPnL', 'cancelPnL', 'reqPnLSingle', 'cancelPnLSingle', 'reqHistoricalTicks', 'reqTickByTickData', 'cancelTickByTickData', 'reqCompletedOrders', 'reqWshMetaData', 'cancelWshMetaData', 'reqWshEventData', 'cancelWshEventData', 'reqUserInfo'])
+# Reviewed READ methods (market data, reference data, account/position/order READS, subscription cancels, handshake): the
+# only messages allowed to reach the Gateway while writes are off. See the allowlist comment in write_guard.py.
+ALLOWED_READ_METHODS = set(['calculateImpliedVolatility', 'calculateOptionPrice', 'cancelAccountSummary', 'cancelAccountUpdatesMulti', 'cancelCalculateImpliedVolatility', 'cancelCalculateOptionPrice', 'cancelFundamentalData', 'cancelHeadTimeStamp', 'cancelHistogramData', 'cancelHistoricalData', 'cancelMktData', 'cancelMktDepth', 'cancelPnL', 'cancelPnLSingle', 'cancelPositions', 'cancelPositionsMulti', 'cancelRealTimeBars', 'cancelScannerSubscription', 'cancelTickByTickData', 'reqAccountSummary', 'reqAccountUpdates', 'reqAccountUpdatesMulti', 'reqAllOpenOrders', 'reqCompletedOrders', 'reqContractDetails', 'reqCurrentTime', 'reqExecutions', 'reqFamilyCodes', 'reqFundamentalData', 'reqHeadTimeStamp', 'reqHistogramData', 'reqHistoricalData', 'reqHistoricalNews', 'reqHistoricalTicks', 'reqIds', 'reqManagedAccts', 'reqMarketDataType', 'reqMarketRule', 'reqMatchingSymbols', 'reqMktData', 'reqMktDepth', 'reqMktDepthExchanges', 'reqNewsArticle', 'reqNewsProviders', 'reqOpenOrders', 'reqPnL', 'reqPnLSingle', 'reqPositions', 'reqPositionsMulti', 'reqRealTimeBars', 'reqScannerParameters', 'reqScannerSubscription', 'reqSecDefOptParams', 'reqSmartComponents', 'reqSoftDollarTiers', 'reqTickByTickData', 'startApi'])
+# Not mutating, but NOT allowlisted: configuration, authentication, UI state, or unused by this application. Refused while
+# writes are off; adding one is a reviewed change. A new or renamed Client method after an ib_insync upgrade belongs to none
+# of the three sets and fails the test below until a reviewer classifies it.
+REFUSED_NOT_ALLOWLISTED_METHODS = set(['cancelNewsBulletins', 'cancelWshEventData', 'cancelWshMetaData', 'queryDisplayGroups', 'reqNewsBulletins', 'reqUserInfo', 'reqWshEventData', 'reqWshMetaData', 'requestFA', 'setServerLogLevel', 'subscribeToGroupEvents', 'unsubscribeFromGroupEvents', 'updateDisplayGroup', 'verifyAndAuthMessage', 'verifyAndAuthRequest', 'verifyMessage', 'verifyRequest'])
 
 
-def test_the_wire_guard_covers_exactly_the_mutating_client_methods_of_the_pinned_ib_insync():
+def test_every_client_request_method_is_classified_once_for_the_pinned_ib_insync():
     import importlib.metadata as md
     assert md.version("ib_insync") == "0.9.86", "ib_insync changed: re-review every Client request method before activation"
     table = _client_send_methods()
-    assert {n: ids for n, ids in table.items() if n in MUTATING_CLIENT_METHODS} == {n: {i} for n, i in MUTATING_CLIENT_METHODS.items()}
+    mutating = set(MUTATING_CLIENT_METHODS)
+    assert {n: ids for n, ids in table.items() if n in mutating} == {n: {i} for n, i in MUTATING_CLIENT_METHODS.items()}
     assert wg._IB_MUTATING_MSG_IDS == frozenset(MUTATING_CLIENT_METHODS.values())
-    unclassified = set(table) - set(MUTATING_CLIENT_METHODS) - REVIEWED_NON_MUTATING
-    assert unclassified == set(), f"unreviewed Client methods: {sorted(unclassified)}"
-    assert REVIEWED_NON_MUTATING <= set(table), sorted(REVIEWED_NON_MUTATING - set(table))
-    # no non-mutating method shares a message id with a mutating one
-    other_ids = {i for n, ids in table.items() if n in REVIEWED_NON_MUTATING for i in ids}
-    assert other_ids.isdisjoint(wg._IB_MUTATING_MSG_IDS)
+    assert mutating.isdisjoint(ALLOWED_READ_METHODS) and mutating.isdisjoint(REFUSED_NOT_ALLOWLISTED_METHODS)
+    assert ALLOWED_READ_METHODS.isdisjoint(REFUSED_NOT_ALLOWLISTED_METHODS)
+    assert set(table) == mutating | ALLOWED_READ_METHODS | REFUSED_NOT_ALLOWLISTED_METHODS, \
+        sorted(set(table) ^ (mutating | ALLOWED_READ_METHODS | REFUSED_NOT_ALLOWLISTED_METHODS))
+    allowed_ids = {i for n in ALLOWED_READ_METHODS for i in table[n]}
+    assert allowed_ids == set(wg._IB_READ_MSG_IDS)
+    refused_ids = {i for n in REFUSED_NOT_ALLOWLISTED_METHODS for i in table[n]}
+    assert refused_ids.isdisjoint(wg._IB_READ_MSG_IDS) and wg._IB_MUTATING_MSG_IDS.isdisjoint(wg._IB_READ_MSG_IDS)
+    # no allowlisted method name looks like a write (order/cancel of ORDERS), and the approved names are all reads or
+    # cancellations of data subscriptions
+    for name in ALLOWED_READ_METHODS:
+        assert not any(w in name for w in ("placeOrder", "cancelOrder", "GlobalCancel", "exercise", "replace", "modify")), name
+
+
+@pytest.mark.parametrize("msg_id", sorted(wg._IB_READ_MSG_IDS))
+def test_every_allowlisted_message_reaches_the_wire_when_writes_are_off(monkeypatch, msg_id):
+    from ib_insync import IB
+    _off(monkeypatch)
+    ib = IB()
+    wire = _wired(ib)
+    ib.client.sendMsg(f"{msg_id}\0x\0")
+    assert _sent_ids(wire) == [msg_id] and wg.refused_count() == 0
+
+
+def test_every_other_numeric_id_is_refused_when_writes_are_off(monkeypatch):
+    from ib_insync import IB
+    _off(monkeypatch)
+    ib = IB()
+    wire = _wired(ib)
+    others = [i for i in list(range(-5, 400)) + [10**6, 2**31] if i not in wg._IB_READ_MSG_IDS]
+    for msg_id in others:
+        with pytest.raises(BrokerWritesDisabledError):
+            ib.client.sendMsg(f"{msg_id}\0x\0")
+    assert wire.sent == [] and wg.refused_count() == len(others)
+
+
+@pytest.mark.parametrize("msg", ["", "abc", "3x", " 71", "71 ", "\0", "1.5\0", "٣\0", "99999999999999999999\0", "-1\0", "+71\0", "071\0", "0\0"])
+def test_unparsable_or_oddly_formed_messages_do_not_slip_through_the_allowlist(monkeypatch, msg):
+    # Only an empty queue-flush and exactly-formed allowlisted ids pass; Python's int() accepts " 71", "+71" and unicode
+    # digits, so those are checked explicitly rather than assumed.
+    _off(monkeypatch)
+    ok = wg._ib_message_is_allowlisted_read(msg)
+    if msg == "":
+        assert ok is True
+    else:
+        head = msg.split("\0", 1)[0]
+        assert ok is False, msg
+
+
+def test_with_writes_on_every_message_passes_exactly_as_before_including_unknown_ids(monkeypatch):
+    from ib_insync import IB
+    ib = IB()
+    wire = _wired(ib)
+    ids = [3, 4, 15, 19, 21, 58, 71, 5, 999, 123456]
+    for i in ids:
+        ib.client.sendMsg(f"{i}\0x\0")
+    assert _sent_ids(wire) == ids and wg.refused_count() == 0
+
+
+def test_a_connect_with_client_id_zero_cannot_succeed_while_writes_are_off(monkeypatch):
+    """ib_insync's connect() sends reqAutoOpenOrders (id 15) when clientId == 0; the allowlist refuses it, so clientId 0 is
+    unusable on a writes-off deployment. The application's default is 1."""
+    from ib_insync import IB
+    _off(monkeypatch)
+    ib = IB()
+    wire = _wired(ib)
+    with pytest.raises(BrokerWritesDisabledError):
+        ib.reqAutoOpenOrders(True)
+    assert wire.sent == []
+    from app.core.config import settings
+    assert settings.ibkr_client_id != 0
 
 
 def test_a_missing_wire_guard_is_a_startup_failure_when_ib_insync_is_present(monkeypatch):
@@ -833,3 +903,46 @@ def test_a_missing_wire_guard_is_a_startup_failure_when_ib_insync_is_present(mon
     monkeypatch.delenv(wg.ENV_MARKER_DIR, raising=False)
     with pytest.raises(wg.WriteGuardStartupError):
         wg.check_startup()
+
+
+# ── oversized / hostile message heads never raise a parser error ─────────────
+
+@pytest.mark.parametrize("digits", [4299, 4300, 4301, 5000, 100_000])
+def test_an_oversized_numeric_head_is_a_typed_refusal_with_writes_off_and_untouched_with_writes_on(monkeypatch, digits):
+    from ib_insync import IB
+    msg = "9" * digits + "\0x\0"
+    _off(monkeypatch)
+    ib = IB()
+    wire = _wired(ib)
+    with pytest.raises(BrokerWritesDisabledError):          # never a ValueError from int()
+        ib.client.sendMsg(msg)
+    assert wire.sent == [] and wg.refused_count() == 1
+    monkeypatch.setenv(wg.ENV_FLAG, "true")
+    ib.client.sendMsg(msg)                                   # writes on: handed to the original transport, no parser involved
+    assert len(wire.sent) == 1
+
+
+def test_the_allowlist_check_is_pure_string_membership_and_cannot_raise():
+    import sys
+    old = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+    try:
+        if old is not None:
+            sys.set_int_max_str_digits(640)                  # the strictest setting Python permits
+        for head in ["9" * 100_000, "٣" * 50, "-" * 10, "1" * 700, "\u2460", "71\u0000".strip("\u0000")]:
+            assert isinstance(wg._ib_message_is_allowlisted_read(head + "\0x"), bool)
+    finally:
+        if old is not None:
+            sys.set_int_max_str_digits(old)
+    assert wg._ib_message_is_allowlisted_read("71\0") is True and wg._ib_message_is_allowlisted_read("") is True
+    assert "int(" not in ast.unparse(next(n for n in ast.walk(ast.parse((APP / "broker" / "write_guard.py").read_text()))
+                                          if isinstance(n, ast.FunctionDef) and n.name == "_ib_message_is_allowlisted_read"))
+
+
+def test_with_writes_on_the_guard_does_not_parse_the_message_at_all(monkeypatch):
+    calls = []
+    monkeypatch.setattr(wg, "_ib_message_is_allowlisted_read", lambda m: calls.append(m) or True)
+    from ib_insync import IB
+    ib = IB()
+    _wired(ib)
+    ib.client.sendMsg("3\0x\0")
+    assert calls == []                                       # short-circuited by writes_enabled()
