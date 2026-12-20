@@ -30,6 +30,14 @@ UID = os.getuid()
 CID_GW, CID_HOLD, CID_OTHER = "a" * 12, "b" * 12, "c" * 12
 HOLD_FULL = "b" * 64
 EP, CMD = ["/bin/sh", "-ec"], ["echo locked"]
+HOSTCFG = {"NetworkMode": f"container:{HOLD_FULL}", "Privileged": False, "CapAdd": None, "CapDrop": ["NET_ADMIN", "NET_RAW"], "PortBindings": {},
+           "PidMode": "", "IpcMode": "private", "UsernsMode": "", "SecurityOpt": ["no-new-privileges:true"], "Devices": [], "Binds": None,
+           "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0}}
+HOLD_HOSTCFG = {"NetworkMode": "none", "Privileged": False, "CapAdd": None, "CapDrop": ["ALL"], "PortBindings": {}, "PidMode": "", "IpcMode": "private",
+                "UsernsMode": "", "SecurityOpt": ["no-new-privileges:true"], "Devices": [], "Binds": None, "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0}}
+CFG = {"Image": PIN if False else "image", "Env": GOOD_ENV if False else ["A=1"], "Entrypoint": EP, "Cmd": CMD, "User": "", "ExposedPorts": None, "Volumes": None,
+       "WorkingDir": "", "Healthcheck": None}
+MOUNTS = [{"Type": "volume", "Name": "gateway_settings", "Source": "/var/lib/docker/volumes/gateway_settings/_data", "Destination": "/home/ibgateway/Jts"}]
 PIN = g.compose_pin()
 DIGEST = PIN.split("@", 1)[1]
 NS_DOC = {"nftables": [{"metainfo": {"v": 1}}, {"table": {"family": "inet", "name": "olbos_ibkr_namespace", "handle": 5}},
@@ -56,6 +64,9 @@ class World:
             (CID_GW, "{{json .HostConfig.CapAdd}}"): "null", (CID_GW, "{{json .HostConfig.CapDrop}}"): json.dumps(["NET_ADMIN", "NET_RAW"]),
             (CID_GW, "{{json .HostConfig.PortBindings}}"): "{}", (CID_GW, "{{json .Config.Entrypoint}}"): json.dumps(EP),
             (CID_GW, "{{json .Config.Cmd}}"): json.dumps(CMD),
+            (CID_GW, "{{json .HostConfig}}"): json.dumps(HOSTCFG), (CID_GW, "{{json .Config}}"): json.dumps(CFG), (CID_GW, "{{json .Mounts}}"): json.dumps(MOUNTS),
+            (CID_HOLD, "{{json .HostConfig}}"): json.dumps(HOLD_HOSTCFG), (CID_HOLD, "{{json .Config}}"): json.dumps(dict(CFG, Cmd=["sleep", "infinity"])),
+            (CID_HOLD, "{{json .Mounts}}"): "[]",
             (CID_HOLD, "{{.Config.Image}}"): "alpine:3.20", (CID_HOLD, "{{.Id}}"): HOLD_FULL, (CID_HOLD, "{{.State.Pid}}"): "4242",
             (CID_OTHER, "{{.Config.Image}}"): "caddy:2", (CID_OTHER, "{{json .Config.Labels}}"): "{}",
             (CID_HOLD, "{{json .HostConfig.RestartPolicy}}"): json.dumps({"Name": "no", "MaximumRetryCount": 0}),
@@ -63,6 +74,7 @@ class World:
         }
         self.units, self.crontab, self.timers, self.nft = "ssh.service enabled\nops46-lab.service disabled\n", out("0 3 * * * /x/backup.sh\n"), "", NFT_DOC
         self.ns_nft = NS_DOC
+        self.atq = out("")
         self.docker_ps_fails = self.nft_fails = self.ns_fails = False
         self.calls = []
 
@@ -75,6 +87,8 @@ class World:
                 return out(rc=1) if self.docker_ps_fails else out("".join(f"{c} {n}\n" for c, n in self.containers.items()))
             key = (rest[3], rest[2])
             return out(self.inspect[key]) if key in self.inspect else out(rc=1)
+        if argv == ["atq"]:
+            return self.atq
         if argv[0] == "nsenter":
             return out(rc=1) if self.ns_fails else out(json.dumps(self.ns_nft))
         if argv[0] == "nft":
@@ -104,10 +118,13 @@ def files(tmp_path, world, *, approved=True, approval=True):
     pol.write_text(f"host={host}\nnamespace={ns}\n")
     os.chmod(pol, 0o644)
     appr = d / "approval"
-    appr.write_text(g.approval_value(host, ns, DIGEST, g.command_digest(EP, CMD)))
+    gcfg = g.config_digest(HOSTCFG, CFG, MOUNTS)
+    hcfg = g.config_digest(HOLD_HOSTCFG, dict(CFG, Cmd=["sleep", "infinity"]), [])
+    appr.write_text(g.approval_value(host, ns, DIGEST, g.command_digest(EP, CMD), gcfg, hcfg))
     os.chmod(appr, 0o644)
     return {"marker": str(marker), "approved_policy": str(pol if approved else d / "nopolicy"),
-            "start_approval": str(appr if approval else d / "noapproval"), "cron_dirs": (), "crontab_file": str(d / "no-crontab")}
+            "start_approval": str(appr if approval else d / "noapproval"), "cron_dirs": (), "crontab_file": str(d / "no-crontab"),
+            "boot_paths": (), "linger_dir": str(d / "no-linger"), "context_dirs": ()}
 
 
 def labels(res):
@@ -115,7 +132,9 @@ def labels(res):
 
 
 def run_audit(w, marker, **kw):
-    return g.audit(w, marker, owner_uid=UID, cron_dirs=kw.get("cron_dirs", ()), crontab_file=kw.get("crontab_file", str(pathlib.Path(marker).parent / "none")))
+    return g.audit(w, marker, owner_uid=UID, cron_dirs=kw.get("cron_dirs", ()), crontab_file=kw.get("crontab_file", str(pathlib.Path(marker).parent / "none")),
+                   boot_paths=kw.get("boot_paths", ()), linger_dir=kw.get("linger_dir", str(pathlib.Path(marker).parent / "no-linger")),
+                   context_dirs=kw.get("context_dirs", ()))
 
 
 def run_gate(w, f):
@@ -139,7 +158,7 @@ def test_the_commands_it_uses_are_allowed(argv):
 @pytest.mark.parametrize("argv", [
     g.DOCKER + ["start", "ibkr-gateway"], g.DOCKER + ["run", "x"], g.DOCKER + ["stop", CID_GW], g.DOCKER + ["rm", "-f", CID_GW],
     g.DOCKER + ["update", "--restart=no", CID_GW], g.DOCKER + ["exec", CID_GW, "sh"], g.DOCKER + ["inspect", "-f", "{{.State.Status}}", "x; rm"],
-    g.DOCKER + ["inspect", "-f", "{{json .Config}}", CID_GW], g.DOCKER + ["inspect", "-f", "{{.State.Status}}", "NOTHEX"],
+    g.DOCKER + ["inspect", "-f", "{{json .NetworkSettings}}", CID_GW], g.DOCKER + ["inspect", "-f", "{{.State.Status}}", "NOTHEX"],
     ["docker", "ps", "-a", "--format", "{{.ID}} {{.Names}}"], ["docker", "--host", "tcp://x:2375", "ps"],
     ["nft", "add", "rule", "x"], ["nft", "flush", "ruleset"], ["nft", "-j", "list", "table", "inet", "other"], ["nft", "-j", "list", "ruleset"],
     ["systemctl", "enable", "x"], ["systemctl", "start", "x"], ["crontab", "-r"], ["crontab", "-e"], ["rm", "-rf", "/"], [],
@@ -362,10 +381,43 @@ def test_main_exits_one_and_prints_refused_even_for_a_perfect_world(tmp_path, mo
     f = files(tmp_path, w)
     monkeypatch.setattr(g.os, "geteuid", lambda: 0)
     result = run_gate(w, f)
-    monkeypatch.setattr(g, "gate", lambda: result)
+    monkeypatch.setattr(g, "gate_stable", lambda: result)
     assert g.main(["gate"]) == 1
     printed = capsys.readouterr().out
     assert "GATE: REFUSED" in printed and "docker start" not in printed
+
+
+def test_main_refuses_when_another_run_holds_the_lock(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(g.os, "geteuid", lambda: 0)
+    lock = str(tmp_path / "lock")
+    real_locked = g.locked
+    first = real_locked(lock)
+    try:
+        monkeypatch.setattr(g, "locked", lambda path=lock: real_locked(lock))
+        assert g.main(["gate"]) == 2 and "holds the lock" in capsys.readouterr().err
+        with pytest.raises(g.GateBusy):
+            real_locked(lock)
+    finally:
+        os.close(first)
+    os.close(real_locked(lock))                                           # free again once released
+
+
+def test_a_second_consecutive_gate_run_must_see_identical_ids_and_digests(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    assert not [k for k, v in g.gate_stable(w, **f, owner_uid=UID).results.items() if not v and k != SIGN]
+
+    class Drifting(World):
+        n = 0
+
+        def __call__(self, argv):
+            if argv[0] == "docker" and argv[3:5] == ["inspect", "-f"] and argv[5] == "{{.Id}}" and argv[6] == CID_HOLD:
+                Drifting.n += 1
+                return out(("b" if Drifting.n == 1 else "e") * 64)             # the holder was replaced between the two runs
+            return super().__call__(argv)
+    d = Drifting(tmp_path)
+    res = g.gate_stable(d, **f, owner_uid=UID)
+    assert not res.results["identities and digests are identical across two consecutive runs"]
 
 
 def test_main_audit_says_it_is_not_an_all_clear(tmp_path, monkeypatch, capsys):
@@ -416,9 +468,9 @@ DRIFTS = [
     ("published port", lambda w: w.inspect.__setitem__((CID_GW, "{{json .HostConfig.PortBindings}}"), json.dumps({"4004/tcp": [{"HostPort": "4004"}]})),
      "gateway publishes no ports"),
     ("different command", lambda w: w.inspect.__setitem__((CID_GW, "{{json .Config.Cmd}}"), json.dumps(["run.sh"])),
-     "root-owned start approval binds the policies, image digest and command"),
+     "root-owned start approval binds the policies, image digest, command and both effective configurations"),
     ("different entrypoint", lambda w: w.inspect.__setitem__((CID_GW, "{{json .Config.Entrypoint}}"), json.dumps(["/home/ibgateway/scripts/run.sh"])),
-     "root-owned start approval binds the policies, image digest and command"),
+     "root-owned start approval binds the policies, image digest, command and both effective configurations"),
 ]
 
 
@@ -436,7 +488,7 @@ def test_a_missing_marker_policy_file_or_approval_each_refuse(tmp_path):
     f = files(tmp_path, w)
     assert run_gate(w, dict(f, marker=str(tmp_path / "etc" / "nomarker"))).failed
     assert not labels(run_gate(w, dict(f, approved_policy=str(tmp_path / "x"))))["approved policy fingerprint file present (root-owned, host= and namespace= lines)"]
-    assert not labels(run_gate(w, dict(f, start_approval=str(tmp_path / "x"))))["root-owned start approval binds the policies, image digest and command"]
+    assert not labels(run_gate(w, dict(f, start_approval=str(tmp_path / "x"))))["root-owned start approval binds the policies, image digest, command and both effective configurations"]
 
 
 def test_a_malformed_policy_file_is_no_approval(tmp_path):
@@ -452,16 +504,18 @@ def test_an_approval_minted_for_another_image_or_policy_does_not_match(tmp_path)
     f = files(tmp_path, w)
     cmd = g.command_digest(EP, CMD)
     host, ns = g.installed_policy_fingerprint(w), g.namespace_policy_fingerprint(w, "4242")
-    for wrong in (g.approval_value("0" * 64, ns, DIGEST, cmd), g.approval_value(host, "0" * 64, DIGEST, cmd),
-                  g.approval_value(host, ns, "sha256:" + "1" * 64, cmd), g.approval_value(host, ns, DIGEST, "2" * 64), "junk"):
+    gcfg, hcfg = g.config_digest(HOSTCFG, CFG, MOUNTS), g.config_digest(HOLD_HOSTCFG, dict(CFG, Cmd=["sleep", "infinity"]), [])
+    for wrong in (g.approval_value("0" * 64, ns, DIGEST, cmd, gcfg, hcfg), g.approval_value(host, "0" * 64, DIGEST, cmd, gcfg, hcfg),
+                  g.approval_value(host, ns, "sha256:" + "1" * 64, cmd, gcfg, hcfg), g.approval_value(host, ns, DIGEST, "2" * 64, gcfg, hcfg),
+                  g.approval_value(host, ns, DIGEST, cmd, "3" * 64, hcfg), g.approval_value(host, ns, DIGEST, cmd, gcfg, "4" * 64), "junk"):
         pathlib.Path(f["start_approval"]).write_text(wrong)
-        assert not labels(run_gate(w, f))["root-owned start approval binds the policies, image digest and command"]
+        assert not labels(run_gate(w, f))["root-owned start approval binds the policies, image digest, command and both effective configurations"]
 
 
 def test_a_group_writable_or_symlinked_approval_is_not_trusted(tmp_path):
     w = World(tmp_path)
     f = files(tmp_path, w)
-    key = "root-owned start approval binds the policies, image digest and command"
+    key = "root-owned start approval binds the policies, image digest, command and both effective configurations"
     assert labels(run_gate(w, f))[key] is True
     os.chmod(f["start_approval"], 0o664)
     assert not labels(run_gate(w, f))[key]
@@ -506,6 +560,132 @@ def test_the_namespace_read_is_allowed_and_variants_are_not(argv):
     for bad in (argv[:2] + ["0"] + argv[3:], argv[:2] + ["x"] + argv[3:], argv[:3] + ["-m"] + argv[4:], argv[:9] + ["other"],
                 argv + ["extra"], argv[:4] + ["sh"], ["nsenter", "-t", "4242", "-n", "ss", "-K"]):
         assert not g.allowed(bad), bad
+
+
+SECOND = "root-owned start approval binds the policies, image digest, command and both effective configurations"
+
+
+def _gw(mutate):
+    def go(w):
+        cfg = json.loads(w.inspect[(CID_GW, "{{json .HostConfig}}")])
+        mutate(cfg)
+        w.inspect[(CID_GW, "{{json .HostConfig}}")] = json.dumps(cfg)
+    return go
+
+
+ISOLATION = [
+    ("pid host", {"PidMode": "host"}), ("ipc host", {"IpcMode": "host"}), ("ipc another container", {"IpcMode": "container:" + "d" * 64}),
+    ("userns host", {"UsernsMode": "host"}), ("no-new-privileges missing", {"SecurityOpt": []}), ("no-new-privileges false", {"SecurityOpt": ["no-new-privileges:false"]}),
+    ("device attached", {"Devices": [{"PathOnHost": "/dev/net/tun"}]}), ("privileged in HostConfig", {"Privileged": True}),
+    ("docker socket bind", {"Binds": ["/var/run/docker.sock:/var/run/docker.sock"]}), ("host root bind", {"Binds": ["/:/host:ro"]}),
+    ("etc bind", {"Binds": ["/etc:/hostetc"]}),
+]
+
+
+@pytest.mark.parametrize("name,change", ISOLATION, ids=[i[0] for i in ISOLATION])
+def test_container_configuration_that_could_defeat_the_isolation_is_reported_and_refuses(tmp_path, name, change):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    _gw(lambda cfg: cfg.update(change))(w)
+    res = run_gate(w, f)
+    assert not labels(res)["gateway effective configuration cannot defeat the isolation"], name
+    assert not labels(res)[SECOND]                                     # and it no longer matches the approved configuration either
+
+
+def test_a_mounted_docker_socket_or_dangerous_source_is_found_in_resolved_mounts_too(tmp_path):
+    for bad in ({"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock"},
+                {"Type": "bind", "Source": "/", "Destination": "/host"}, {"Type": "bind", "Source": "/srv/x", "Destination": "/run/docker.sock"}):
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        w.inspect[(CID_GW, "{{json .Mounts}}")] = json.dumps(MOUNTS + [bad])
+        assert not labels(run_gate(w, f))["gateway effective configuration cannot defeat the isolation"], bad
+
+
+def test_any_change_to_the_gateways_effective_configuration_breaks_the_approval(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    assert labels(run_gate(w, f))[SECOND] is True
+    _gw(lambda cfg: cfg.update(ExtraHosts=["x:1.2.3.4"]))(w)                    # a field no individual check looks at
+    assert labels(run_gate(w, f))[SECOND] is False
+
+
+def test_the_holders_effective_configuration_is_verified_and_bound_too(tmp_path):
+    for mutate in (lambda c: c.update(Privileged=True), lambda c: c.update(Binds=["/var/run/docker.sock:/s"]), lambda c: c.update(PidMode="host"),
+                   lambda c: c.update(SecurityOpt=[])):
+        w = World(tmp_path)
+        f = files(tmp_path, w)
+        cfg = json.loads(w.inspect[(CID_HOLD, "{{json .HostConfig}}")])
+        mutate(cfg)
+        w.inspect[(CID_HOLD, "{{json .HostConfig}}")] = json.dumps(cfg)
+        res = run_gate(w, f)
+        assert not labels(res)["holder effective configuration cannot defeat the isolation"] and not labels(res)[SECOND]
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    w.inspect[(CID_HOLD, "{{json .Config}}")] = json.dumps(dict(CFG, Cmd=["sleep", "60"], Image="evil"))      # the holder's command or image changed
+    assert not labels(run_gate(w, f))[SECOND]
+
+
+@pytest.mark.parametrize("key", ["{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"])
+def test_an_unreadable_effective_configuration_fails_closed(tmp_path, key):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    del w.inspect[(CID_GW, key)]
+    res = run_gate(w, f)
+    assert not labels(res)["gateway effective configuration readable"] and not labels(res)[SECOND]
+
+
+def test_config_digest_rejects_wrong_shapes():
+    assert g.config_digest(None, {}, []) is None and g.config_digest({}, [], []) is None and g.config_digest({}, {}, {}) is None
+    assert g.config_digest({}, {}, []) is not None
+
+
+# ── audit: the extra inventory rows ─────────────────────────────────────────
+
+def test_a_queued_at_job_fails_and_an_unavailable_atq_fails(tmp_path):
+    w = World(tmp_path)
+    marker = files(tmp_path, w)["marker"]
+    assert labels(run_audit(w, marker))["no queued `at` job"] is True
+    w.atq = out("3\tSat Dec 20 03:00:00 2026 a root\n")
+    assert labels(run_audit(w, marker))["no queued `at` job"] is False
+    w.atq = out("", rc=127, stderr="not found")
+    assert labels(run_audit(w, marker))["no queued `at` job"] is False
+
+
+def test_boot_scripts_units_and_wants_links_naming_the_gateway_or_a_docker_start_fail(tmp_path):
+    w = World(tmp_path)
+    marker = files(tmp_path, w)["marker"]
+    cases = {"rc.local": "#!/bin/sh\ndocker start ibkr-gateway\n", "init.d/x": "#!/bin/sh\ndocker run -d something\n",
+             "system/foo.service": "[Service]\nExecStart=/usr/bin/docker compose up\n", "system/ok.service": "[Service]\nExecStart=/bin/true\n"}
+    for rel, text in cases.items():
+        root = tmp_path / ("tree_" + rel.replace("/", "_"))
+        (root / pathlib.Path(rel).parent).mkdir(parents=True)
+        (root / rel).write_text(text)
+        res = run_audit(w, marker, boot_paths=(str(root),))
+        failing = not labels(res)[f"no gateway/ibkr/docker-start content in {root}"]
+        assert failing == (rel != "system/ok.service"), rel
+    wants = tmp_path / "wants" / "multi-user.target.wants"
+    wants.mkdir(parents=True)
+    (wants / "ibkr-up.service").symlink_to("/nonexistent")
+    assert not labels(run_audit(w, marker, boot_paths=(str(tmp_path / "wants"),)))[f"no gateway/ibkr/docker-start content in {tmp_path / 'wants'}"]
+    commented = tmp_path / "commented"
+    commented.mkdir()
+    (commented / "x").write_text("# docker start ibkr-gateway (old note)\n")
+    assert labels(run_audit(w, marker, boot_paths=(str(commented),)))[f"no gateway/ibkr/docker-start content in {commented}"]
+    assert labels(run_audit(w, marker, boot_paths=(str(tmp_path / "absent"),)))[f"no gateway/ibkr/docker-start content in {tmp_path / 'absent'}"]
+
+
+def test_lingering_users_and_extra_docker_contexts_fail(tmp_path):
+    w = World(tmp_path)
+    marker = files(tmp_path, w)["marker"]
+    linger = tmp_path / "linger"
+    ctx = tmp_path / "ctx"
+    linger.mkdir()
+    ctx.mkdir()
+    assert not run_audit(w, marker, linger_dir=str(linger), context_dirs=(str(ctx),)).failed
+    (linger / "alice").write_text("")
+    (ctx / "abc123").write_text("{}")
+    res = run_audit(w, marker, linger_dir=str(linger), context_dirs=(str(ctx),))
+    assert not labels(res)["no lingering systemd user (user units could start at boot)"] and not labels(res)["no second Docker context"]
 
 
 # ── isolated runtime: the real script with fake system programs ─────────────
@@ -594,5 +774,5 @@ def test_missing_inspection_is_distinct_from_valid_json_null(tmp_path, field, la
     result = run_gate(w, files(tmp_path, w))
     assert result.failed and result.results[label] is False
     if field.startswith("Config."):
-        assert not result.results["root-owned start approval binds the policies, image digest and command"]
+        assert not result.results["root-owned start approval binds the policies, image digest, command and both effective configurations"]
     assert sum(call[-2:] == list(reversed(key)) for call in w.calls) == 1

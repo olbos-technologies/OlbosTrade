@@ -8,7 +8,8 @@ it" must be demonstrated, not assumed, so this module has two subcommands and ne
          (lstat, root-owned, not group/other-writable, parent directory root-owned and not writable by others), no gateway container
          (identified by NAME, by IMAGE, or by being named in a Coolify label) with a restart policy other than exactly `no`, no
          Coolify-owned gateway, no enabled ops46/ibkr/gateway systemd unit, no gateway/ibkr cron or timer (the invoking user's
-         crontab, /etc/crontab, /etc/cron.*, /var/spool/cron). Any command that fails, times out or prints something unexpected is a
+         crontab, /etc/crontab, /etc/cron.*, /var/spool/cron), no queued `at` job, no gateway/docker-start content in rc.local, init.d,
+         profile.d or the systemd system/user trees (including *.wants links), no lingering systemd user, no second Docker context. Any command that fails, times out or prints something unexpected is a
          FAIL. The audit is NOT an all-clear: it prints the checks it cannot perform (renamed wrapper scripts, other deployment
          mechanisms, Coolify's own scheduler, anything not matching the keywords) as MANUAL lines.
 
@@ -21,7 +22,12 @@ it" must be demonstrated, not assumed, so this module has two subcommands and ne
          the approved ones; the holder is running, healthy, `restart=no`; the gateway joins exactly the holder's network namespace,
          is `created` and never started, unprivileged, no added capabilities, NET_ADMIN and NET_RAW dropped, no published ports, a
          digest-pinned image equal to the Compose pin, the paper/read-only/secondary environment; and a root-owned approval binds the
-         policy fingerprints, image digest and the entrypoint/command digest together.
+         policy fingerprints, image digest, entrypoint/command digest AND a digest of the whole effective configuration (HostConfig,
+         the defining parts of Config, resolved mounts) of both the gateway and the holder, so a field no individual check looks at
+         still breaks the approval. Explicit checks also reject a shared pid/ipc/user namespace, devices, a missing
+         no-new-privileges and a mounted Docker socket or system path, for the holder as well as the gateway. `gate_stable` runs the
+         gate twice and refuses on any difference in verified ids or digests; both subcommands hold an exclusive lock so a second
+         operator cannot run concurrently. A later start tool must re-run all of this immediately before acting, on the verified ids.
 
 Every command is matched against exact argv templates before it runs (no free-form flags, no shell), with a fixed environment.
 Output contains only fixed labels and booleans: no container ids, environment values, secrets or raw command output.
@@ -58,13 +64,16 @@ INSPECT_FORMATS = frozenset({
     "{{json .HostConfig.RestartPolicy}}", "{{json .Config.Labels}}", "{{.State.Running}} {{.State.Health.Status}}", "{{.Config.Image}}",
     "{{json .Config.Env}}", "{{.State.Status}}", "{{.Id}}", "{{.State.Pid}}", "{{.HostConfig.NetworkMode}}", "{{.HostConfig.Privileged}}",
     "{{json .HostConfig.CapAdd}}", "{{json .HostConfig.CapDrop}}", "{{json .HostConfig.PortBindings}}", "{{json .Config.Entrypoint}}",
-    "{{json .Config.Cmd}}"})
+    "{{json .Config.Cmd}}", "{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"})
 CRON_DIRS = ("/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly",
              "/var/spool/cron", "/var/spool/cron/crontabs")
+BOOT_SCRIPT_PATHS = ("/etc/rc.local", "/etc/init.d", "/etc/rc.d", "/etc/profile.d", "/etc/systemd/system", "/etc/systemd/user")
+LINGER_DIR = "/var/lib/systemd/linger"
+DOCKER_CONTEXT_DIRS = ("/root/.docker/contexts/meta",)
 MANUAL_CHECKS = (
     "a renamed wrapper script, unit or container that does not contain 'gateway' or 'ibkr' in its name, image or content",
-    "other deployment mechanisms (Coolify's own scheduler or redeploy hooks, any orchestrator, a second Docker context)",
-    "scheduled jobs of other users that this process cannot read, and anything started from a login shell or profile",
+    "other deployment mechanisms (Coolify's own scheduler or redeploy hooks, any orchestrator)",
+    "scheduled jobs of other users that this process cannot read, and anything started from a user's own login shell files",
     "that the host marker survives an operator mistake: its presence only blocks the repository's own scripts, not a manual docker start",
 )
 
@@ -85,7 +94,7 @@ def allowed(argv: list) -> bool:
     if argv[0] == "nsenter":
         return (len(argv) == 10 and argv[1] == "-t" and re.fullmatch(r"[1-9][0-9]{1,6}", argv[2]) is not None and argv[3] == "-n"
                 and argv[4:8] == ["nft", "-j", "list", "table"] and (argv[8], argv[9]) == NS_TABLE)
-    return argv in (["systemctl", "list-unit-files", "--no-legend", "--no-pager"],
+    return argv in (["atq"], ["systemctl", "list-unit-files", "--no-legend", "--no-pager"],
                     ["systemctl", "list-timers", "--all", "--no-legend", "--no-pager"], ["crontab", "-l"])
 
 
@@ -160,7 +169,8 @@ def _trusted_dir(path: str, owner_uid: int, lstat=os.lstat) -> bool:
     return st.st_uid == owner_uid and statmod.S_ISDIR(st.st_mode) and not st.st_mode & 0o022
 
 
-def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab") -> Result:
+def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab",
+          boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR, context_dirs=DOCKER_CONTEXT_DIRS) -> Result:
     res = Result()
     res.check("manual-start marker is a regular file (not a symlink), root-owned, not group/other writable",
               _trusted_file(marker, owner_uid, lstat))
@@ -212,9 +222,52 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
             except OSError:
                 unreadable = True
         res.check(f"no gateway/ibkr/@reboot entry in {target}", not found and not unreadable, "unreadable" if unreadable else "")
+    at = runner(["atq"])
+    res.check("no queued `at` job", _ok(at) and not at.stdout.strip(), "atq unavailable or non-empty" if not (_ok(at) and not at.stdout.strip()) else "")
+    for target in boot_paths:
+        found, unreadable = _scan_tree(Path(target))
+        res.check(f"no gateway/ibkr/docker-start content in {target}", not found and not unreadable, "unreadable" if unreadable else "")
+    res.check("no lingering systemd user (user units could start at boot)", _empty_dir(linger_dir))
+    res.check("no second Docker context", all(_empty_dir(d) for d in context_dirs))
     for text in MANUAL_CHECKS:
         res.manual(text)
     return res
+
+
+_START_WORDS = re.compile(r"gateway|ibkr|docker\s+(?:start|run|compose|restart)", re.I)
+
+
+def _scan_tree(path: Path):
+    """(files whose non-comment content names the gateway or a docker start, whether anything was unreadable). Symlinks are
+    followed one level by name only: a *.wants link whose own name matches counts, and its target is read."""
+    found, unreadable = [], False
+    try:
+        if not path.exists() and not path.is_symlink():
+            return found, unreadable
+        entries = [path] if path.is_file() else sorted(path.rglob("*"))
+    except OSError:
+        return found, True
+    for entry in entries:
+        try:
+            if entry.is_symlink() and _START_WORDS.search(entry.name):
+                found.append(entry.name)
+                continue
+            if entry.is_file():
+                text = "\n".join(ln for ln in entry.read_text(errors="replace").splitlines() if not ln.lstrip().startswith("#"))
+                if _START_WORDS.search(text):
+                    found.append(entry.name)
+        except OSError:
+            unreadable = True
+    return found, unreadable
+
+
+def _empty_dir(path: str) -> bool:
+    try:
+        return not any(Path(path).iterdir())
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def _read_text(path: str, owner_uid: int = 0, lstat=os.lstat) -> str | None:
@@ -273,14 +326,64 @@ def command_digest(entrypoint, cmd) -> str:
     return hashlib.sha256(json.dumps([entrypoint, cmd], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def approval_value(host: str, namespace: str, image_digest: str, cmd_digest: str) -> str:
-    return hashlib.sha256(f"{host}|{namespace}|{image_digest}|{cmd_digest}".encode()).hexdigest()
+def approval_value(host: str, namespace: str, image_digest: str, cmd_digest: str, gateway_cfg: str, holder_cfg: str) -> str:
+    return hashlib.sha256(f"{host}|{namespace}|{image_digest}|{cmd_digest}|{gateway_cfg}|{holder_cfg}".encode()).hexdigest()
+
+
+_DANGEROUS_ROOTS = ("/etc", "/proc", "/sys", "/dev", "/root", "/var/lib/docker", "/var/run", "/run", "/boot", "/usr", "/bin", "/sbin", "/lib")
+
+
+def _dangerous_source(src: str) -> bool:
+    """A HOST path (never a named volume) that is the filesystem root, the Docker socket or a system directory or anything under one."""
+    if not src.startswith("/"):
+        return False
+    norm = os.path.normpath(src)
+    return norm == "/" or any(norm == r or norm.startswith(r + "/") for r in _DANGEROUS_ROOTS)
+
+
+def config_digest(host_config, config, mounts) -> str | None:
+    """Digest of the whole effective container configuration: HostConfig, the parts of Config that define what runs and how it is
+    wired, and the resolved mounts. Printed nowhere; compared with the digest the root-owned approval binds."""
+    if not (isinstance(host_config, dict) and isinstance(config, dict) and isinstance(mounts, list)):
+        return None
+    keep = {k: config.get(k) for k in ("Image", "Env", "Entrypoint", "Cmd", "User", "ExposedPorts", "Volumes", "WorkingDir", "Healthcheck")}
+    blob = json.dumps({"host": host_config, "config": keep, "mounts": mounts}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def _isolation_problems(host_config, mounts) -> list[str]:
+    """Reasons the effective configuration could defeat the isolation (empty when none found). Not a substitute for the digest."""
+    if not isinstance(host_config, dict) or not isinstance(mounts, list):
+        return ["configuration unreadable"]
+    problems = []
+    if host_config.get("PidMode") not in ("", None):
+        problems.append("pid namespace is not private")
+    if host_config.get("IpcMode") not in ("", None, "private", "shareable"):
+        problems.append("ipc namespace is shared with another container or the host")
+    if host_config.get("UsernsMode") not in ("", None):
+        problems.append("user namespace mode set")
+    if not any("no-new-privileges" in str(o) and "false" not in str(o) for o in (host_config.get("SecurityOpt") or [])):
+        problems.append("no-new-privileges is not set")
+    if host_config.get("Devices"):
+        problems.append("devices are attached")
+    if host_config.get("Privileged") is not False:
+        problems.append("privileged or unreadable")
+    sources = [str(m.get("Source", "")) for m in mounts if isinstance(m, dict) and m.get("Type") != "volume"] + [
+        str(b).split(":", 1)[0] for b in (host_config.get("Binds") or [])]
+    targets = [str(m.get("Destination", "")) for m in mounts if isinstance(m, dict)]
+    if any(_dangerous_source(src) for src in sources):
+        problems.append("a host path that exposes the system or the Docker socket is mounted")
+    if any("docker.sock" in t for t in targets):
+        problems.append("the Docker socket is mounted")
+    return problems
 
 
 def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_approval=START_APPROVAL, compose=COMPOSE, lstat=os.lstat,
-         owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab") -> Result:
+         owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab", boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR,
+         context_dirs=DOCKER_CONTEXT_DIRS) -> Result:
     res = Result()
-    audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file)
+    res.pinned = {}                                   # identities and digests this run verified, for drift detection
+    audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs)
     res.check("startup-bypass audit passes", not audit_res.failed, f"{sum(1 for l in audit_res.lines if l.startswith('[FAIL]'))} failing")
     rows = _containers(runner) or []
     approved = _approved(_read_text(approved_policy, owner_uid, lstat))
@@ -300,6 +403,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         holder_id = ident.stdout.strip() if _ok(ident) and _FULL_ID.match(ident.stdout.strip()) else None
         holder_pid = pid.stdout.strip() if _ok(pid) else None
         res.check("holder identity and process id readable", holder_id is not None and re.fullmatch(r"[1-9][0-9]{1,6}", holder_pid or "") is not None)
+        res.pinned.update(holder_id=holder_id, holder_pid=holder_pid)
     ns_installed = namespace_policy_fingerprint(runner, holder_pid) if holder_pid else None
     res.check("namespace-local nft policy readable inside the holder", ns_installed is not None)
     res.check("namespace-local policy fingerprint equals the approved one", bool(approved and ns_installed and approved["namespace"] == ns_installed))
@@ -307,7 +411,14 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
     res.check("exactly one gateway container, created and not running", len(gw) == 1)
     pin = compose_pin(compose)
     res.check("Compose image is digest-pinned", pin is not None)
-    cmd_digest = None
+    cmd_digest = gateway_cfg = holder_cfg = None
+    if len(holder) == 1:
+        h = holder[0]
+        hc, cf, mt = (_json(_inspect(runner, f, h), _UNREADABLE) for f in ("{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"))
+        holder_cfg = config_digest(hc, cf, mt)
+        res.check("holder effective configuration readable", holder_cfg is not None)
+        problems = _isolation_problems(hc, mt) if holder_cfg else ["configuration unreadable"]
+        res.check("holder effective configuration cannot defeat the isolation", not problems, "; ".join(problems))
     if len(gw) == 1:
         g = gw[0]
         status = _inspect(runner, "{{.State.Status}}", g)
@@ -334,14 +445,48 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
                     for v in (ep, cmd)) and bool(ep or cmd)
         res.check("entrypoint and command readable", valid)
         cmd_digest = command_digest(ep, cmd) if valid else None
+        hc, cf, mt = (_json(_inspect(runner, f, g), _UNREADABLE) for f in ("{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"))
+        gateway_cfg = config_digest(hc, cf, mt)
+        res.check("gateway effective configuration readable", gateway_cfg is not None)
+        problems = _isolation_problems(hc, mt) if gateway_cfg else ["configuration unreadable"]
+        res.check("gateway effective configuration cannot defeat the isolation", not problems, "; ".join(problems))
+        res.pinned.update(gateway_id=g)
     approval = _read_text(start_approval, owner_uid, lstat)
     digest = pin.split("@", 1)[1] if pin else None
-    expected = approval_value(approved["host"], approved["namespace"], digest, cmd_digest) if approved and digest and cmd_digest else None
-    res.check("root-owned start approval binds the policies, image digest and command", bool(expected and approval == expected))
+    expected = (approval_value(approved["host"], approved["namespace"], digest, cmd_digest, gateway_cfg, holder_cfg)
+                if approved and digest and cmd_digest and gateway_cfg and holder_cfg else None)
+    res.check("root-owned start approval binds the policies, image digest, command and both effective configurations",
+              bool(expected and approval == expected))
+    res.pinned.update(installed_host=installed, installed_namespace=ns_installed, gateway_cfg=gateway_cfg, holder_cfg=holder_cfg, command=cmd_digest)
     # Unconditional in this change (see the module docstring): the isolation design is not wired and no start is authorised.
     res.check("a start is authorisable in this change (isolation design wired, owner activation approval)", False,
               "not implemented: this gate only reports; it never authorises")
     return res
+
+
+def gate_stable(runner=run, **kw) -> Result:
+    """Run the gate twice and refuse if any verified identity or digest differs between the runs (check/start drift): a later start
+    tool must do this immediately before acting, on the ids this returns, never on names."""
+    first, second = gate(runner, **kw), gate(runner, **kw)
+    stable = first.pinned == second.pinned and all(v for v in first.pinned.values())
+    second.check("identities and digests are identical across two consecutive runs", stable)
+    return second
+
+
+class GateBusy(Exception):
+    pass
+
+
+def locked(path: str = "/run/olbos-gateway-gate.lock"):
+    """Exclusive, non-blocking lock so a second operator (or a second invocation) cannot run the gate concurrently."""
+    import fcntl
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise GateBusy from None
+    return fd
 
 
 def main(argv=None) -> int:
@@ -351,7 +496,15 @@ def main(argv=None) -> int:
     if os.geteuid() != 0:
         print("refused: run as root (it reads /etc/olbos and the Docker socket).", file=sys.stderr)
         return 2
-    res = audit() if args.command == "audit" else gate()
+    try:
+        fd = locked()
+    except (GateBusy, OSError):
+        print("refused: another gateway gate or audit run holds the lock (or it cannot be taken).", file=sys.stderr)
+        return 2
+    try:
+        res = audit() if args.command == "audit" else gate_stable()
+    finally:
+        os.close(fd)
     print("\n".join(res.lines))
     if args.command == "audit":
         print("\nAUDIT " + ("FAILED" if res.failed else "AUTOMATED CHECKS PASSED — NOT AN ALL-CLEAR; the MANUAL lines above still need a person")
