@@ -38,7 +38,9 @@ def order(symbol="AAA", action="SELL", otype="STP", qty=100.0, remaining=None, s
            "action": action, "order_type": otype, "quantity": qty, "remaining": qty if remaining is None else remaining,
            "limit_price": None, "stop_price": 9.0, "status": status, "tif": "GTC", "oca_group": None, "oca_type": None,
            "transmit": True, "conditions_count": 0, "good_after_time": None, "good_till_date": None, "outside_rth": False,
-           "hidden": False, "why_held": "", "algo_strategy": None, "trail_stop_price": None, "trailing_percent": None}
+           "hidden": False, "why_held": "", "algo_strategy": None, "trail_stop_price": None, "trailing_percent": None,
+           "active_start_time": None, "active_stop_time": None, "adjusted_order_type": None, "trigger_price": None,
+           "adjusted_stop_price": None, "trigger_method": 0, "lmt_price_offset": None, "fa_group": None, "fa_profile": None}
     if sec in ("OPT", "FOP"):
         row.update(expiry="20270115", strike=100.0, right="C")
     row.update(kw)
@@ -109,6 +111,63 @@ def test_unverified_protection_remains_visible_but_never_covers(change):
     assert v.authoritative and v.resting_orders == 1
     assert v.unprotected_positions[0]["covered_quantity"] == 0
     assert v.fingerprint != ar.assess(snap([pos()], [order()]), ACCT).fingerprint
+
+
+RESTRICTED = [
+    {"active_start_time": "20271231 09:30:00 US/Eastern"}, {"active_stop_time": "20200101 09:30:00 US/Eastern"},
+    {"adjusted_order_type": "LMT"}, {"adjusted_order_type": "TRAIL"}, {"trigger_price": 9.5}, {"adjusted_stop_price": 9.4},
+    {"lmt_price_offset": 0.1}, {"trigger_method": 2}, {"trigger_method": 8}, {"fa_group": "g"}, {"fa_profile": "p"},
+]
+
+
+@pytest.mark.parametrize("change", RESTRICTED, ids=lambda c: next(iter(c)) + "=" + str(next(iter(c.values()))))
+def test_a_stop_with_a_scheduled_window_a_mutation_a_trigger_method_or_an_allocation_never_covers(change):
+    v = ar.assess(snap([pos()], [order(**change)]), ACCT)
+    assert v.authoritative and v.unprotected_positions[0]["covered_quantity"] == 0.0 and v.unprotected_positions[0]["uncounted_stop_orders"] == 1
+    assert v.fingerprint != ar.assess(snap([pos()], [order()]), ACCT).fingerprint
+
+
+def test_a_default_trigger_method_none_or_zero_still_covers():
+    assert unprotected([pos()], [order(trigger_method=0)]) == [] and unprotected([pos()], [order(trigger_method=None)]) == []
+
+
+@pytest.mark.parametrize("name,row", [
+    ("active start a list", {"active_start_time": ["x"]}), ("active stop too long", {"active_stop_time": "x" * 49}),
+    ("adjusted type a number", {"adjusted_order_type": 5}), ("trigger price nan", {"trigger_price": float("nan")}),
+    ("adjusted stop negative", {"adjusted_stop_price": -1.0}), ("offset string", {"lmt_price_offset": "1"}),
+    ("trigger method bool", {"trigger_method": True}), ("trigger method negative", {"trigger_method": -1}),
+    ("fa group a dict", {"fa_group": {}}), ("fa profile number", {"fa_profile": 3}),
+])
+def test_malformed_restriction_fields_make_the_snapshot_non_authoritative(name, row):
+    v = ar.assess(snap([pos()], [order(**row)]), ACCT)
+    assert v.authoritative is False and "malformed_order_row" in v.reasons, name
+
+
+def _real_trade(**order_kw):
+    from ib_insync import Contract, Order, OrderStatus, Trade
+    o = Order(action="SELL", orderType="STP", totalQuantity=100, auxPrice=9.0, tif="GTC", orderId=3, permId=33, account=ACCT, **order_kw)
+    return Trade(contract=Contract(conId=7, symbol="AAA", secType="STK"), order=o, orderStatus=OrderStatus(status="Submitted", remaining=100))
+
+
+def _assess_real(**order_kw):
+    ib = FakeIB(positions=[ib_position("AAA", 100, con_id=7)], trades=[_real_trade(**order_kw)])
+    return ar.assess(read(ib), ACCT)
+
+
+def test_a_real_ib_insync_plain_stop_is_still_protection_with_every_default_field():
+    v = _assess_real()
+    assert v.authoritative and v.unprotected_positions == [] and v.ignored_protective_orders == 0
+
+
+@pytest.mark.parametrize("kw", [
+    {"activeStartTime": "20271231 09:30:00 US/Eastern"}, {"activeStopTime": "20200101 09:30:00 US/Eastern"},
+    {"adjustedOrderType": "LMT", "triggerPrice": 9.5, "adjustedStopPrice": 9.4}, {"adjustedOrderType": "TRAIL"},
+    {"triggerMethod": 2}, {"lmtPriceOffset": 0.1}, {"faGroup": "g"}, {"faProfile": "p"},
+], ids=lambda c: "+".join(c))
+def test_real_ib_insync_stops_with_those_fields_are_read_by_the_adapter_and_never_counted(kw):
+    """Codex's offline reproductions, as tests: these used to report authoritative=True, unprotected=0."""
+    v = _assess_real(**kw)
+    assert v.authoritative and len(v.unprotected_positions) == 1 and v.ignored_protective_orders == 1
 
 
 def test_adapter_preserves_hold_reason():

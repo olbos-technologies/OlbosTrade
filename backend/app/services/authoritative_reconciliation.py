@@ -16,7 +16,7 @@ transmitted, unconditional, a stop-type order with a valid trigger, on the closi
 child still waiting on a resting parent. Orders in one OCA group are mutually exclusive, so a group counts once (its largest
 remaining quantity). Inactive, PendingCancel, pending-submit and unknown orders never count. Anything that can delay, expire, hide or
 reroute a stop — a good-after time, any good-till date, a non-GTC/DAY time in force, a hidden or algorithmic order — is
-UNCERTAIN protection and is not counted. An OCA group that spans more than one contract is not credited to any of them.
+UNCERTAIN protection and is not counted, as is a scheduled activation or stop time, a stop that mutates when triggered, a price offset and an allocation group. An OCA group that spans more than one contract is not credited to any of them.
 
 LIMITS. The two requests are sequential, not atomic. Two snapshots with equal fingerprints prove an unchanged account as
 observed, not that nothing happened between them. A True ``flat`` means "this snapshot, at this time".
@@ -148,7 +148,11 @@ def _order_problem(row: Any, account: str) -> Optional[str]:
           and isinstance(row.get("transmit"), bool) and _is_int(row.get("conditions_count"), 0)
           and _opt_text(row.get("good_after_time"), 32) and _opt_text(row.get("good_till_date"), 32) and _opt_text(row.get("algo_strategy"))
           and isinstance(row.get("outside_rth"), bool) and isinstance(row.get("hidden"), bool)
-          and _opt_text(row.get("why_held"), 256) and _price_ok(row.get("trail_stop_price")) and _price_ok(row.get("trailing_percent")))
+          and _opt_text(row.get("why_held"), 256) and _price_ok(row.get("trail_stop_price")) and _price_ok(row.get("trailing_percent"))
+          and _opt_text(row.get("active_start_time"), 48) and _opt_text(row.get("active_stop_time"), 48)
+          and _opt_text(row.get("adjusted_order_type"), 24) and _price_ok(row.get("trigger_price")) and _price_ok(row.get("adjusted_stop_price"))
+          and _price_ok(row.get("lmt_price_offset")) and (row.get("trigger_method") is None or _is_int(row.get("trigger_method"), 0))
+          and _opt_text(row.get("fa_group")) and _opt_text(row.get("fa_profile")))
     if not ok:
         return "malformed_order_row"
     if row["status"] not in RESTING_STATUSES | DONE_STATUSES:
@@ -239,7 +243,12 @@ _SAFE_TIF = frozenset({"GTC", "DAY"})
 def _unrestricted(order: dict) -> bool:
     """No execution restriction that could delay, expire, hide or reroute the stop. Unknown means NOT unrestricted."""
     return (not order.get("good_after_time") and not order.get("good_till_date") and not order.get("algo_strategy")
-            and order.get("hidden") is False and order.get("tif") in _SAFE_TIF)
+            and order.get("hidden") is False and order.get("tif") in _SAFE_TIF
+            # a scheduled window, a stop that mutates into another order type when triggered, a non-default trigger method,
+            # a price offset or an allocation group: the cover may not exist when it is needed
+            and not order.get("active_start_time") and not order.get("active_stop_time") and not order.get("adjusted_order_type")
+            and order.get("trigger_price") is None and order.get("adjusted_stop_price") is None and order.get("lmt_price_offset") is None
+            and order.get("trigger_method") in (None, 0) and not order.get("fa_group") and not order.get("fa_profile"))
 
 
 def _counts_as_protection(order: dict, resting_order_ids: set) -> bool:
@@ -297,7 +306,10 @@ def fingerprint(snap: dict, expected_account: str) -> str:
          _dec(r.get("limit_price")), _dec(r.get("stop_price")), r["status"], r.get("order_id") or 0, r.get("perm_id") or 0,
          r.get("parent_id") or 0, r.get("oca_group") or "", r.get("oca_type") if r.get("oca_type") is not None else -1,
          r.get("tif") or "", r["transmit"], r["conditions_count"], r.get("good_after_time") or "", r.get("good_till_date") or "",
-         r["outside_rth"], r["hidden"], r.get("algo_strategy") or "", _dec(r.get("trail_stop_price")), _dec(r.get("trailing_percent")), r.get("why_held"))
+         r["outside_rth"], r["hidden"], r.get("algo_strategy") or "", _dec(r.get("trail_stop_price")), _dec(r.get("trailing_percent")), r.get("why_held"),
+         r.get("active_start_time") or "", r.get("active_stop_time") or "", r.get("adjusted_order_type") or "", _dec(r.get("trigger_price")),
+         _dec(r.get("adjusted_stop_price")), r.get("trigger_method") if r.get("trigger_method") is not None else -1,
+         _dec(r.get("lmt_price_offset")), r.get("fa_group") or "", r.get("fa_profile") or "")
         for r in snap["orders"] if r["status"] in RESTING_STATUSES)
     blob = json.dumps({"account": expected_account, "positions": pos, "orders": orders}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()

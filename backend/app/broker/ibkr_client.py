@@ -1614,6 +1614,12 @@ class IBKRClient(BrokerInterface):
                     "outside_rth": bool(getattr(o, "outsideRth", False)), "hidden": bool(getattr(o, "hidden", False)),
                     "algo_strategy": getattr(o, "algoStrategy", "") or None,
                     "why_held": getattr(st, "whyHeld", None),
+                    # scheduled activation/expiry windows, triggered mutation and allocation: any of them makes a stop's cover uncertain
+                    "active_start_time": getattr(o, "activeStartTime", "") or None, "active_stop_time": getattr(o, "activeStopTime", "") or None,
+                    "adjusted_order_type": getattr(o, "adjustedOrderType", "") or None, "trigger_price": _price_or_none(getattr(o, "triggerPrice", None)),
+                    "adjusted_stop_price": _price_or_none(getattr(o, "adjustedStopPrice", None)),
+                    "trigger_method": getattr(o, "triggerMethod", None), "lmt_price_offset": _price_or_none(getattr(o, "lmtPriceOffset", None)),
+                    "fa_group": getattr(o, "faGroup", "") or None, "fa_profile": getattr(o, "faProfile", "") or None,
                     "trail_stop_price": _price_or_none(getattr(o, "trailStopPrice", None)),
                     "trailing_percent": _price_or_none(getattr(o, "trailingPercent", None)),
                 })
