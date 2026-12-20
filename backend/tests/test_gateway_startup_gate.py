@@ -142,7 +142,7 @@ def run_audit(w, marker, **kw):
     return g.audit(w, marker, owner_uid=UID, cron_dirs=kw.get("cron_dirs", ()), crontab_file=kw.get("crontab_file", str(pathlib.Path(marker).parent / "none")),
                    boot_paths=kw.get("boot_paths", ()), linger_dir=kw.get("linger_dir", str(pathlib.Path(marker).parent / "no-linger")),
                    context_dirs=kw.get("context_dirs", ()), docker_daemon_json=kw.get("docker_daemon_json", str(pathlib.Path(marker).parent / "no-daemon.json")),
-                   docker_unit_paths=kw.get("docker_unit_paths", ()))
+                   docker_unit_paths=kw.get("docker_unit_paths", ()), at_spool_dirs=kw.get("at_spool_dirs", ()))
 
 
 def run_gate(w, f):
@@ -660,14 +660,38 @@ def test_config_digest_rejects_wrong_shapes():
 
 # ── audit: the extra inventory rows ─────────────────────────────────────────
 
-def test_a_queued_at_job_fails_and_an_unavailable_atq_fails(tmp_path):
+def test_a_queued_at_job_fails(tmp_path):
     w = World(tmp_path)
     marker = files(tmp_path, w)["marker"]
     assert labels(run_audit(w, marker))["no queued `at` job"] is True
     w.atq = out("3\tSat Dec 20 03:00:00 2026 a root\n")
     assert labels(run_audit(w, marker))["no queued `at` job"] is False
+
+
+def test_an_unavailable_atq_passes_only_when_no_at_spool_can_hold_a_job(tmp_path):
+    w = World(tmp_path)
+    marker = files(tmp_path, w)["marker"]
     w.atq = out("", rc=127, stderr="not found")
-    assert labels(run_audit(w, marker))["no queued `at` job"] is False
+    label = "no queued `at` job"
+    assert labels(run_audit(w, marker, at_spool_dirs=(str(tmp_path / "no-at"),)))[label] is True       # `at` not installed: no spool exists
+    spool = tmp_path / "atjobs"
+    spool.mkdir()
+    (spool / ".SEQ").write_text("0")
+    assert labels(run_audit(w, marker, at_spool_dirs=(str(tmp_path / "no-at"), str(spool))))[label] is True   # installed, empty
+    (spool / "a0000101234567").write_text("job")
+    assert labels(run_audit(w, marker, at_spool_dirs=(str(spool),)))[label] is False                  # a queued job file
+    os.remove(spool / "a0000101234567")
+    notdir = tmp_path / "at-file"
+    notdir.write_text("x")
+    assert labels(run_audit(w, marker, at_spool_dirs=(str(notdir),)))[label] is False
+    os.chmod(spool, 0)
+    if os.geteuid() != 0:                                                                              # root can always read it
+        assert labels(run_audit(w, marker, at_spool_dirs=(str(spool),)))[label] is False
+    os.chmod(spool, 0o755)
+    # a failing atq with a working one is not confused: a successful empty atq never looks at the spool
+    w.atq = out("")
+    (spool / "j").write_text("job")
+    assert labels(run_audit(w, marker, at_spool_dirs=(str(spool),)))[label] is True
 
 
 def test_boot_scripts_units_and_wants_links_naming_the_gateway_or_a_docker_start_fail(tmp_path):
@@ -933,7 +957,7 @@ def test_transient_audit_failure_survives_second_pass(tmp_path):
     w = World(tmp_path)
     f = files(tmp_path, w)
     def unstable(argv):
-        if argv == ["atq"] and not getattr(w, "lost_read", False):
+        if argv[3:4] == ["ps"] and not getattr(w, "lost_read", False):
             w.lost_read = True
             return out(rc=1)
         return w(argv)

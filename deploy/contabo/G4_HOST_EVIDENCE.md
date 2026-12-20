@@ -52,3 +52,12 @@ not judge that the peers are trustworthy and enables nothing; `MANAGEMENT_EXCEPT
 - **A real reboot** with the marker present: no reboot is performed here. It needs a separate owner approval and a disposable or planned window.
 - The `gate` subcommand: it always ends REFUSED until the isolation design (Gateway sharing the holder's namespace) is wired in; it is not run for evidence yet.
 - Anything about Hetzner, IBKR login, or trading.
+
+## Recorded result on the existing Contabo VPS (owner-run, 2026-12-20, `main` at `4fe9192b`)
+
+Owner-pasted output, not verified independently. Nothing was changed or started.
+
+- `audit`: FAILED. Docker socket or host root (2 containers: the Coolify proxy and sentinel), a dangerous host path (1; a read-only bind under `/root` of another application), host PID (1; `coolify-sentinel`), an `@reboot` line in `/etc/cron.d/staticroute` (a network route job, not a container start, but the audit's keyword check refuses any `@reboot`), and `atq` not installed (the check treated "not installed" as failure).
+- `g4_host_netfacts`: `NOT_SHOWN_TO_BLOCK` (no `br_netfilter`, no `/proc/sys/net/bridge`); the dedicated networks and both nft tables are absent, as expected. Must be re-read after the networks exist, because creating bridges can change it.
+- `management_inventory`: 22 reviewable peers, 20 of them labelled only `host_system_mount` although most have no bind mount at all (the classifier read a named volume in `HostConfig.Binds` as a host path), and the Coolify main container, which holds root SSH keys under `/data/coolify/ssh`, was not listed because that path was not recognised as a key directory. Both classifier mistakes and the `atq` check are corrected in the change that adds this section; the inventory and the audit must be re-run after it merges.
+- Old rehearsal containers exist on this host (`olbos_final_441fefb_*`, `olbos_rehearsal_bhrt2pnr-*`, `olbos-rehearsal-202612150827` running, `olbos-restore-test`). They are not management peers; whether they hold restored data, and removing them, is the owner's decision.

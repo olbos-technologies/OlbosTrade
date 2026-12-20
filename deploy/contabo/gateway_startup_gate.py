@@ -77,6 +77,7 @@ CRON_DIRS = ("/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.we
              "/var/spool/cron", "/var/spool/cron/crontabs")
 BOOT_SCRIPT_PATHS = ("/etc/rc.local", "/etc/init.d", "/etc/rc.d", "/etc/profile.d", "/etc/systemd/system", "/etc/systemd/user")
 LINGER_DIR = "/var/lib/systemd/linger"
+AT_SPOOL_DIRS = ("/var/spool/cron/atjobs", "/var/spool/at", "/var/spool/atjobs")      # where `at` keeps queued jobs (absent when `at` is not installed)
 DOCKER_CONTEXT_DIRS = ("/root/.docker/contexts/meta",)
 MANUAL_CHECKS = (
     "a renamed wrapper script, unit or container that does not contain 'gateway' or 'ibkr' in its name, image or content",
@@ -340,9 +341,30 @@ def _trusted_dir(path: str, owner_uid: int, lstat=os.lstat) -> bool:
     return st.st_uid == owner_uid and statmod.S_ISDIR(st.st_mode) and not st.st_mode & 0o022
 
 
+def _at_spool_problem(dirs, lstat=os.lstat) -> str | None:
+    """None when no `at` job can be queued (no spool directory, or empty ones), else a fixed reason."""
+    for d in dirs:
+        try:
+            st = lstat(d)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return "atq unavailable and an at spool could not be examined"
+        if not statmod.S_ISDIR(st.st_mode):
+            return "atq unavailable and an at spool is not a directory"
+        try:
+            jobs = [n for n in os.listdir(d) if n != ".SEQ"]
+        except OSError:
+            return "atq unavailable and an at spool could not be read"
+        if jobs:
+            return "atq unavailable and an at spool holds job files"
+    return None
+
+
 def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab",
           boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR, context_dirs=DOCKER_CONTEXT_DIRS,
-          docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS, management=None, management_approved=None) -> Result:
+          docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS, management=None, management_approved=None,
+          at_spool_dirs=AT_SPOOL_DIRS) -> Result:
     """`management` (the management_exception module) and `management_approved` (the owner's reviewed rows) are both None unless the
     exact-identity exception is enabled, in which case a peer that can reach the host is accepted only when its full identity equals a
     reviewed row; every other peer is judged exactly as before."""
@@ -445,7 +467,13 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
                 unreadable = True
         res.check(f"no gateway/ibkr/@reboot entry in {target}", not found and not unreadable, "unreadable" if unreadable else "")
     at = runner(["atq"])
-    res.check("no queued `at` job", _ok(at) and not at.stdout.strip(), "atq unavailable or non-empty" if not (_ok(at) and not at.stdout.strip()) else "")
+    if _ok(at):
+        res.check("no queued `at` job", not at.stdout.strip(), "atq non-empty" if at.stdout.strip() else "")
+    else:
+        # atq missing or failing. `at` not installed means no spool directory exists, hence no queued job; if a spool exists it must be
+        # readable and hold no job file (only the sequence file `.SEQ`). Anything unreadable or non-empty refuses.
+        problem = _at_spool_problem(at_spool_dirs, lstat)
+        res.check("no queued `at` job", problem is None, problem or "")
     for target in boot_paths:
         found, unreadable = _scan_tree(Path(target))
         res.check(f"no gateway/ibkr/docker-start content in {target}", not found and not unreadable, "unreadable" if unreadable else "")
