@@ -1,6 +1,18 @@
-"""OPS-4 item 2 / D1: manually dispatched hosted-runner controls only.
+"""OPS-4 item 2 / G3 / D1: manually dispatched hosted-runner offline DNS lab.
 
-The vendor entrypoint is deliberately unavailable in this revision.
+Two approvals, two workflows, two protected environments:
+
+* ``D1-CONTROLS-ONLY``: namespace and DNS-sink controls. The vendor process is
+  never started.
+* ``D1-OFFLINE-ONCE``: the same controls, then the vendor ``run.sh`` is started
+  ONCE inside the same ``--network=none`` container, with dummy credentials,
+  while an unprivileged loopback DNS sink records every name it resolves. The
+  container (and so the vendor process) is force-removed at the end of a fixed
+  window. Output is the list of observed names; nothing is derived or applied
+  automatically.
+
+Names only: a literal IP address is never resolved, so it is invisible here
+(it is covered by the G2 address allowlist, not by this capture).
 
 Never run on either production server. Never use a real account or credentials.
 The production startup lock is not a caller of this lab.
@@ -13,6 +25,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import time
 
 from ibkr_dns_capture import QUERY, SERVER
 
@@ -20,6 +33,11 @@ IMAGE = "ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b082
 DUMMY = "offline-lab-invalid"
 CONTROL = "ops4-control.invalid"
 CONTROLS_APPROVAL = "D1-CONTROLS-ONLY"
+VENDOR_APPROVAL = "D1-OFFLINE-ONCE"
+VENDOR_CMD = "/home/ibgateway/scripts/run.sh"  # image Cmd; Entrypoint is null
+WINDOW_SECONDS = 150
+POLL_SECONDS = 5
+MAX_CAPTURE_BYTES = 4 * 1024 * 1024
 
 
 def require_runner(env, uid):
@@ -28,8 +46,9 @@ def require_runner(env, uid):
             or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or env.get("GITHUB_REF") != "refs/heads/main"
             or env.get("GITHUB_RUN_ATTEMPT") != "1"
-            or env.get("OPS4_DNS_CAPTURE_APPROVAL") != CONTROLS_APPROVAL):
-        raise RuntimeError("approved hosted manual controls only")
+            or env.get("OPS4_DNS_CAPTURE_APPROVAL") not in (CONTROLS_APPROVAL, VENDOR_APPROVAL)):
+        raise RuntimeError("approved hosted manual run only")
+    return "vendor" if env["OPS4_DNS_CAPTURE_APPROVAL"] == VENDOR_APPROVAL else "controls"
 
 
 def check_container(info, image_id):
@@ -88,12 +107,61 @@ def decode_record(line):
     return proto, name
 
 
+QTYPES = {1: "A", 28: "AAAA", 5: "CNAME", 15: "MX", 16: "TXT", 6: "SOA", 2: "NS", 12: "PTR", 33: "SRV", 65: "HTTPS"}
+
+
+def question_type(line):
+    """Textual QTYPE of a record already accepted by decode_record (unknown types stay numeric)."""
+    code = int.from_bytes(bytes.fromhex(line.split()[1])[-4:-2], "big")
+    return QTYPES.get(code, f"TYPE{code}")
+
+
+def observed_names(capture_text):
+    """Summarise a capture log. Malformed records are counted, never dropped silently."""
+    names, protocols, total, malformed, qtypes = set(), set(), 0, 0, {}
+    for line in capture_text.splitlines():
+        total += 1
+        try:
+            proto, name = decode_record(line)
+            qtype = question_type(line)
+        except (ValueError, UnicodeDecodeError):
+            malformed += 1
+            continue
+        if name != CONTROL:
+            names.add(name)
+            protocols.add(proto)
+            qtypes.setdefault(name, set()).add(qtype)
+    return {"names": sorted(names), "protocols": sorted(protocols), "queries": total, "malformed": malformed,
+            "qtypes": {n: sorted(t) for n, t in sorted(qtypes.items())}}
+
+
+def vendor_window(docker, cid, capture, attest, sink, sleep=time.sleep, clock=time.monotonic):
+    """Start the vendor command once, then watch for a fixed window.
+
+    ``attest`` re-verifies the offline namespace on every poll; any drift, or a
+    dead sink, aborts. The caller removes the container, ending the vendor.
+    """
+    docker("exec", "--detach", cid, VENDOR_CMD)
+    deadline = clock() + WINDOW_SECONDS
+    while clock() < deadline:
+        sleep(POLL_SECONDS)
+        attest()
+        if sink.poll() is not None:
+            raise RuntimeError("sink died during vendor window")
+        if capture.stat().st_size > MAX_CAPTURE_BYTES:
+            raise RuntimeError("capture log exceeded size cap")
+    processes = docker("top", cid, "-eo", "pid,user,comm", capture_output=True).stdout
+    return {**observed_names(capture.read_text()), "window_seconds": WINDOW_SECONDS, "vendor_cmd": VENDOR_CMD,
+            "processes": processes.splitlines()}
+
+
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, timeout=30, **kwargs)
 
 
 def main():
-    require_runner(os.environ, os.geteuid())
+    mode = require_runner(os.environ, os.geteuid())
+    result = None
     docker = ["docker", "--host", "unix:///var/run/docker.sock"]
     def d(*args, **kw):
         return run(*docker, *args, **kw)
@@ -171,15 +239,42 @@ def main():
             if attest() != (prefix, identity) or sink.poll() is not None:
                 raise RuntimeError("final namespace or sink check failed")
             print("PASS offline namespace and TCP/UDP DNS capture controls", flush=True)
-            print("CONTROLS ONLY: vendor entrypoint not invoked", flush=True)
+            if mode == "controls":
+                print("CONTROLS ONLY: vendor entrypoint not invoked", flush=True)
+            else:
+                result = {**vendor_window(d, cid, capture, attest, sink), **provenance(os.environ)}
+                if attest() != (prefix, identity):
+                    raise RuntimeError("namespace changed during vendor window")
         finally:
             try:
                 if cid is not None:
                     d("rm", "-f", "-v", cid, capture_output=True)
+                    if subprocess.run([*docker, "inspect", "--type", "container", cid],
+                                      capture_output=True, timeout=30).returncode == 0:
+                        raise RuntimeError("vendor container still present after removal")
             finally:
                 if sink is not None:
                     sink.terminate()
                     sink.wait(timeout=5)
+    if result is not None:
+        report(result)
+
+
+def provenance(env):
+    """Run identity inside the artifact, so a review can require controls and capture to come from one run."""
+    keys = {"run_id": "GITHUB_RUN_ID", "sha": "GITHUB_SHA", "approval": "OPS4_DNS_CAPTURE_APPROVAL",
+            "attempt": "GITHUB_RUN_ATTEMPT", "ref": "GITHUB_REF"}
+    return {"provenance": {"image": IMAGE, **{k: env.get(v, "") for k, v in keys.items()}}}
+
+
+def report(result):
+    text = json.dumps(result, indent=2, sort_keys=True)
+    print(text, flush=True)
+    path = os.environ.get("OPS4_CAPTURE_OUTPUT")
+    if path:
+        pathlib.Path(path).write_text(text + "\n")
+    if not result["names"]:
+        raise RuntimeError("no vendor DNS observed: capture inconclusive, not evidence of no names")
 
 
 if __name__ == "__main__":

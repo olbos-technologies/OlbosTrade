@@ -1,0 +1,45 @@
+name: OPS-4 G3 offline vendor DNS capture
+# Starts the pinned Gateway's run.sh ONCE, with dummy credentials, inside a
+# --network=none container behind a loopback DNS sink, then force-removes it.
+# Records the DNS names it asks for. Hosted runner only; never a server.
+# Requires the protected environment ops4-offline-capture (required reviewer).
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: "Vendor run once, offline, dummy credentials (D1)"
+        required: true
+        type: choice
+        default: D1-OFFLINE-ONCE
+        options:
+          - D1-OFFLINE-ONCE
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.approval == 'D1-OFFLINE-ONCE'
+    environment: ops4-offline-capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch immutable vendor image before starting offline lab
+        run: docker pull --platform linux/amd64 ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
+      - name: Run offline controls, then the vendor once for a fixed window
+        env:
+          OPS4_DNS_CAPTURE_APPROVAL: ${{ inputs.approval }}
+          OPS4_CAPTURE_OUTPUT: ${{ runner.temp }}/g3-dns-names.json
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ATTEMPT,OPS4_DNS_CAPTURE_APPROVAL,OPS4_CAPTURE_OUTPUT python3 deploy/contabo/ibkr_vendor_dns_lab.py
+      - name: Publish observed names
+        if: always()
+        run: |
+          f="${RUNNER_TEMP}/g3-dns-names.json"
+          if [ -f "$f" ]; then { echo '### G3 observed DNS names'; echo '```json'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g3-dns-names
+          path: ${{ runner.temp }}/g3-dns-names.json
+          if-no-files-found: ignore

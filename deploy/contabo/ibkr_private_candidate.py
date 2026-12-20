@@ -1,48 +1,50 @@
-"""Item 4 B1/B2. Offline only, no Docker access or changes to production Compose.
+"""Offline private Gateway candidate: validates inventories and renders only.
 
-Inputs are reviewed and separately observed endpoint inventories. Gateway is
-the idle holder's private endpoint. No grant to start, attach, or trade.
+Host veth/iflink provenance, namespace-mode observation, host bridge netfilter,
+and exact policy install/verification are separate prerequisites. No activation.
 """
-from ipaddress import IPv4Interface
-from ibkr_egress import BROKER, BRIDGES
+from ipaddress import IPv4Interface, IPv4Network
+from ibkr_egress import BROKER, EGRESS, validate_networks
 from ibkr_namespace_policy import render as namespace_rules
-from ibkr_ops46_endpoint import render as bridge_rules
+from ibkr_private_path import render as bridge_rules
 
 
-def candidate(expected, observed, network, *, mode, interface, writes, execution):
+def candidate(expected, observed, networks, *, mode, interface, writes, execution):
     if writes is not False or execution is not False:
         raise ValueError("read-only rehearsal required")
     if not isinstance(expected, dict) or set(expected) != {"backend", "holder"} or expected != observed:
         raise ValueError("endpoint inventory drift")
-    holder, backend = expected["holder"], expected["backend"]
-    if mode != "container:" + holder["id"]:
-        raise ValueError("gateway must share the idle holder namespace")
-    opts = network["Options"]
-    if (network["Name"] != BROKER or network["Id"] != holder["network"]
-            or network["Driver"] != "bridge" or network["Scope"] != "local"
-            or network["Internal"] is not True or network["EnableIPv6"] is not False
-            or opts["com.docker.network.bridge.name"] != BRIDGES[BROKER]
-            or opts["com.docker.network.bridge.enable_icc"] != "false"):
-        raise ValueError("unexpected bridge configuration")
-    members = network["Containers"]
-    if set(members) != {backend["id"], holder["id"]}:
-        raise ValueError("unexpected bridge members")
-    subnets = set()
-    for endpoint in (backend, holder):
-        member = members[endpoint["id"]]
-        address = IPv4Interface(member["IPv4Address"])
-        subnets.add(address.network)
-        if (str(address.ip) != endpoint["ip"] or address.ip in (address.network.network_address, address.network.broadcast_address)
-                or address.network.prefixlen < 8 or member["MacAddress"] != endpoint["mac"]
-                or member["EndpointID"] != endpoint["endpoint"] or member.get("IPv6Address")):
-            raise ValueError("unexpected private endpoint")
-    if len(subnets) != 1:
-        raise ValueError("subnet drift")
-    def roles(inventory):
-        return {"diag": inventory["backend"], "gateway": inventory["holder"]}
-    plan, seen = roles(expected), roles(observed)
-    # Existing endpoint validator checks immutable identities, IPs, MACs and veths.
-    # Empty external destinations deliberately leave all vendor egress blocked.
-    return {"bridge": bridge_rules(plan, seen, BRIDGES[BROKER]),
-            "namespace": namespace_rules([], expected=plan, actual=seen, interface=interface),
-            "activation": False}
+    try:
+        holder, backend = expected["holder"], expected["backend"]
+        if mode != "container:" + holder["id"]:
+            raise ValueError("gateway must share the idle holder namespace")
+        validate_networks(networks, holder["id"], backend_id=backend["id"])
+        broker, egress = (next(n for n in networks if n["Name"] == name) for name in (BROKER, EGRESS))
+        if (not broker["Id"] or not egress["Id"] or broker["Id"] == egress["Id"]
+                or broker["Id"] != holder["network"] or broker["Id"] != backend["network"]):
+            raise ValueError("network identity drift")
+        subnet = IPv4Network(broker["IPAM"]["Config"][0]["Subnet"])
+        for endpoint in (backend, holder):
+            member = broker["Containers"][endpoint["id"]]
+            address = IPv4Interface(member["IPv4Address"])
+            if (address.network != subnet or str(address.ip) != endpoint["ip"]
+                    or address.ip in (subnet.network_address, subnet.broadcast_address)
+                    or subnet.prefixlen < 8 or member["MacAddress"] != endpoint["mac"]
+                    or member["EndpointID"] != endpoint["endpoint"] or member.get("IPv6Address")):
+                raise ValueError("unexpected private endpoint")
+        remote = egress["Containers"][holder["id"]]
+        remote_addr = IPv4Interface(remote["IPv4Address"])
+        remote_subnet = IPv4Network(egress["IPAM"]["Config"][0]["Subnet"])
+        if (remote_addr.network != remote_subnet or remote_addr.ip in (remote_subnet.network_address, remote_subnet.broadcast_address)
+                or remote.get("IPv6Address") or not remote["EndpointID"] or not remote["MacAddress"]
+                or remote["EndpointID"] in (backend["endpoint"], holder["endpoint"])):
+            raise ValueError("unexpected egress endpoint")
+        def private(items):
+            return {"backend": items["backend"], "gateway": items["holder"]}
+        def namespace(items):
+            return {"diag": items["backend"], "gateway": items["holder"]}
+        return {"bridge": bridge_rules(private(expected), private(observed)),
+                "namespace": namespace_rules([], expected=namespace(expected), actual=namespace(observed), interface=interface),
+                "activation": False}
+    except (KeyError, TypeError, AttributeError, StopIteration) as exc:
+        raise ValueError("incomplete network or endpoint inventory") from exc

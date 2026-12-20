@@ -1,0 +1,49 @@
+# CANDIDATE overlay (not deployed, not referenced by Coolify): the production backend gets ONE extra private interface, on the
+# dedicated internal broker bridge, so it can reach the Gateway's API (TCP 4004) at a fixed IPv4 literal. Use only as
+#   docker compose -f docker-compose.coolify.prod.yml -f docker-compose.coolify.prod-private.yml ...
+# after the owner's separate approval (PRIVATE_PATH_APPROVED=yes), with the host L2 rules from deploy/contabo/ibkr_private_path.py
+# installed and verified. It does NOT turn execution on: BROKER_WRITES_ENABLED stays "false" (inherited, and re-asserted below),
+# the host marker mount stays, and the Gateway startup lock is untouched. Addresses come from the reviewed host inventory; there
+# are no defaults and no hostnames (no DNS dependency). See deploy/contabo/PRIVATE_PATH_DESIGN.md.
+services:
+  backend:
+    environment:
+      IBKR_HOST: "${PRIVATE_GATEWAY_IP:?set the reviewed Gateway broker-bridge IPv4}"
+      IBKR_PORT: "4004"
+      PRIVATE_PATH_APPROVED: "${PRIVATE_PATH_APPROVED:-no}"
+    # Same startup checks as the base command with exactly two differences: three interfaces (lo, isolated, broker) instead of
+    # two, and two extra assertions. The broker bridge is internal, so the no-default-route checks still hold. A test derives
+    # this block from the base file and fails on any other difference.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        set -- /sys/class/net/*
+        test "$$#" -eq 3 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
+        test -d /sys/class/net/lo
+        awk 'NR > 1 && $$2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
+        awk '$$1 == "00000000000000000000000000000000" && $$2 == "00" && $$10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
+        case "$$PROD_DB_PASSWORD" in
+          *[!0-9a-f]*|'') echo "PROD_DB_PASSWORD must be lowercase hex" >&2; exit 1 ;;
+        esac
+        test "$${#PROD_DB_PASSWORD}" -ge 64
+        test "$$EXECUTION_ENABLED" = false
+        test "$$BROKER_WRITES_ENABLED" = false
+        test "$$PRIVATE_PATH_APPROVED" = yes
+        test "$$AUTH_ENABLED" = true
+        test -n "$$SECRET_KEY"
+        test -z "$$BROKER_ENCRYPTION_KEY"
+        test -z "$$ALPACA_API_KEY"
+        test -z "$$ALPACA_SECRET_KEY"
+        test "$$PROD_COMMISSION_APPROVED" = yes
+        python -m alembic upgrade head
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --loop uvloop --access-log
+    networks:
+      isolated:
+        aliases: [olbostrade-backend]
+      broker:
+        ipv4_address: "${PRIVATE_BACKEND_IP:?set the reviewed backend broker-bridge IPv4}"
+networks:
+  broker:
+    external: true
+    name: olbostrade_contabo_broker_private
