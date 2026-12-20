@@ -93,6 +93,8 @@ class PrivatePathRender(unittest.TestCase):
             r = subprocess.run(["unshare", "-n", "nft", "-c", "-f", str(f)], capture_output=True, text=True)
             # Kernel capability gaps ("Protocol error"/"Operation not supported"
             # for ct or ibrname) are not syntax errors; any other error fails.
+            if "unshare failed" in r.stderr:  # unprivileged runner; the CI lab runs nft -c as root
+                self.skipTest("cannot create a network namespace unprivileged")
             errors = [x for x in r.stderr.splitlines() if "Error:" in x]
             if errors and all(("Protocol error" in x or "Operation not supported" in x
                                or "Operation not permitted" in x) for x in errors):
