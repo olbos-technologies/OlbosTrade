@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "contabo"))
-from ibkr_g3_evidence import review_capture, review_primary_capture
+from ibkr_g3_evidence import review_capture, review_primary_capture, review_seed_experiment
 from ibkr_vendor_dns_lab import IMAGE, VENDOR_APPROVAL, VENDOR_CMD, WINDOW_SECONDS, decode_record, seed_summary
 
 PRIMARY = "cdc1.ibllc.com"
@@ -104,3 +104,39 @@ class TestEvidence(unittest.TestCase):
         for wrong in ([], [{"hostname": PRIMARY, "ipv4": "8.17.22.32"}], primary * 2):
             with self.assertRaises(ValueError):
                 review_primary_capture(self.report, wrong, self.records, **kwargs)
+
+
+    def test_seeded_missing_duplicate_or_wrong_readback_refuses(self):
+        self.report["seed"] = seed_summary("seeded", "Communication")
+        for lines in ([], ["Peer=cdc1.ibllc.com:4001"], ["Peer=ndc1.ibllc.com:4001", "Region=usr"],
+                      ["Peer=cdc1.ibllc.com:4001", "Region=usr", "Region=usr"]):
+            self.report["jts_peer_region_after"] = lines
+            with self.assertRaises(ValueError):
+                self.review(seed_peer="seeded", seed_section="Communication")
+
+    def test_regional_experiment_is_not_allowlist_or_live_login(self):
+        seeded = copy.deepcopy(self.report)
+        seeded["seed"] = seed_summary("seeded", "Communication")
+        seeded["jts_peer_region_after"] = ["Peer=cdc1.ibllc.com:4001", "Region=usr"]
+        seeded["provenance"]["run_id"] = "5678"
+        seeded["names"].append("api.ibkr.com")
+        seeded["qtypes"]["api.ibkr.com"] = ["A"]
+        seeded["queries"] += 1
+        self.report["names"] = ["ndc1.ibllc.com"]
+        self.report["qtypes"] = {"ndc1.ibllc.com": ["A", "AAAA"]}
+        kwargs = dict(baseline_run=dict(run_id=RUN, sha=SHA, conclusion="success"),
+                      seeded_run=dict(run_id="5678", sha=SHA, conclusion="success"), capture_code_unchanged=True)
+        primary = [{"hostname": PRIMARY, "ipv4": "8.17.22.31"}]
+        result = review_seed_experiment(self.report, seeded, primary, self.records, **kwargs)
+        self.assertTrue(result["regional_selection_observed"])
+        self.assertFalse(result["activation"])
+        self.assertFalse(result["live_login_verified"])
+        self.assertEqual(result["candidate_hosts"], [])
+        self.assertEqual(result["seeded_unreviewed_names"], ["api.ibkr.com"])
+        with self.assertRaises(ValueError):
+            review_seed_experiment(self.report, seeded, primary, self.records,
+                                   **{**kwargs, "capture_code_unchanged": False})
+        seeded["names"].append("ndc1.ibllc.com")
+        seeded["qtypes"]["ndc1.ibllc.com"] = ["A"]
+        seeded["queries"] += 1
+        self.assertFalse(review_seed_experiment(self.report, seeded, primary, self.records, **kwargs)["regional_selection_observed"])
