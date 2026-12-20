@@ -13,10 +13,28 @@ returns ``attested_protected`` ONLY when all of these hold:
 
 * the snapshot is authoritative and no position is under-covered;
 * the attestation names the CURRENT fingerprint, so any change to a position or a resting order invalidates it;
-* it is fresh (default 15 minutes) and not from the future;
+* it is fresh (at most 15 minutes old, boundary inclusive) and not from the future (at most 60 seconds ahead of this server's clock,
+  to tolerate skew between the operator's clock and the server's; boundary inclusive);
+* the exit configuration is UNAMBIGUOUS (see EXIT CONFIGURATION below);
 * it attests every counted cover order by perm id, and no order that is not a counted cover order;
 * each attested order carries both confirmations as the boolean ``true``;
 * every counted cover order has a positive perm id (without one it cannot be bound to an attestation).
+
+EXIT CONFIGURATION. A counted stop is only as good as the other orders that can cancel or duplicate it. Orders that share an OCA
+group, or are children of the same parent (a bracket), are mutually exclusive: when one fills the rest are cancelled. So a group
+that contains a counted stop is refused when ANY member could fill for less than the whole position (a 1-share take-profit in the
+same group as a 100-share stop would cancel the stop and leave 99 shares uncovered), and a position is refused when its independent
+exit groups together could close more than the position (two separate full-size stops can over-close or flip it). Every closing-side
+resting order on the contract is considered, whatever its type or status. These refusals are deliberately conservative: an
+ambiguous layout is never attested; the operator must simplify it first.
+
+WHAT AN ATTESTATION IS NOT. The fingerprint binds everything the broker read can SEE; it cannot detect a later change to the
+unobservable properties (an activation window added, an order held), so a fingerprint match proves nothing about them: a fresh
+operator inspection is required at each handover and each cutover step, and an old attestation must never be reused. ``attested_by``
+is text the caller typed; it is not authenticated (the operator key protects the route, nothing identifies the person). The result
+is a point-in-time statement: it says nothing about a restart, a DAY order's expiry at the session end, or a market closure. Whether
+a different Gateway session (another client id) sees these orders and their perm ids at all is NOT established here; until real
+cross-session visibility and perm-id continuity are shown, do not rely on this for production.
 
 Anything else is ``cover_observed_unverified`` (or ``unprotected`` / ``not_authoritative``) with stable reason codes. The result is
 point-in-time and rests on a person's attestation, never on observation: ``full_protection_verified`` stays False in the
@@ -60,6 +78,54 @@ def cover_orders(snap: dict, expected_account: str) -> list[dict]:
     return sorted(out, key=lambda r: (r["con_id"], r["perm_id"], r["order_id"] or 0))
 
 
+EPS = 1e-9
+LIMITS = ("point_in_time_only", "fingerprint_cannot_detect_changes_to_unobservable_fields", "attested_by_is_not_authenticated",
+          "fresh_operator_inspection_required_at_each_handover", "day_orders_expire_at_session_end_if_present")
+UNRESOLVED_BLOCKERS = ("cross_session_order_visibility_and_perm_id_continuity_unverified", "separate_owner_approval_required")
+
+
+def _group(o: dict) -> tuple:
+    """Exclusivity group of a resting order: its OCA group, else its parent (bracket children), else itself alone."""
+    if o.get("oca_group"):
+        return ("oca", o["oca_group"])
+    if isinstance(o.get("parent_id"), int) and o["parent_id"] > 0:
+        return ("parent", o["parent_id"])
+    return ("single", o.get("order_id"), o.get("perm_id"))
+
+
+def exit_analysis(snap: dict) -> list[dict]:
+    """Per held position: every closing-side resting order on the contract with its exclusivity group, and the reasons the layout is
+    ambiguous (empty when it is not). Call only on an authoritative snapshot."""
+    resting = [r for r in snap["orders"] if ar._is_resting(r)]
+    resting_ids = {r["order_id"] for r in resting if r.get("order_id") is not None}
+    result = []
+    for p in snap["positions"]:
+        qty = float(p["quantity"])
+        if qty == 0.0:
+            continue
+        size, close = abs(qty), ("SELL" if qty > 0 else "BUY")
+        exits = [o for o in resting if o["account"] == p["account"] and o["con_id"] == p["con_id"] and o["action"] == close]
+        counted = {id(o) for o in exits if o["order_type"] in ar.STOP_ORDER_TYPES and ar._counts_as_protection(o, resting_ids)}
+        groups: dict = {}
+        for o in exits:
+            groups.setdefault(_group(o), []).append(o)
+        problems = []
+        for key, members in groups.items():
+            if len(members) > 1 and any(id(m) in counted for m in members) and any(float(m["remaining"]) + EPS < size for m in members):
+                problems.append("exit_group_member_smaller_than_position")
+        if sum(max(float(m["remaining"]) for m in members) for members in groups.values()) > size + EPS:
+            problems.append("independent_exits_exceed_position")
+        result.append({
+            "symbol": p["symbol"], "sec_type": p["sec_type"], "con_id": p["con_id"], "quantity": qty,
+            "exit_orders": sorted(({"perm_id": o.get("perm_id") or 0, "order_id": o.get("order_id"), "order_type": o["order_type"],
+                                    "remaining": float(o["remaining"]), "stop_price": o.get("stop_price"), "limit_price": o.get("limit_price"),
+                                    "tif": o.get("tif"), "good_till_date": o.get("good_till_date"), "status": o["status"],
+                                    "group": ":".join(str(x) for x in _group(o) if x is not None), "counted_as_cover": id(o) in counted}
+                                   for o in exits), key=lambda r: (r["perm_id"], r["order_id"] or 0)),
+            "ambiguity": sorted(set(problems))})
+    return sorted(result, key=lambda r: r["con_id"])
+
+
 def checklist(snap: Any, verdict: ar.Verdict, expected_account: str) -> dict:
     """What a person must look at. Empty (with a reason) unless the snapshot is authoritative."""
     if not verdict.authoritative:
@@ -68,7 +134,12 @@ def checklist(snap: Any, verdict: ar.Verdict, expected_account: str) -> dict:
         orders = cover_orders(snap, expected_account)
     except Exception:                                           # noqa: BLE001 - never raise
         return {"available": False, "reason": "internal_error", "orders": []}
-    return {"available": True, "fingerprint": verdict.fingerprint, "orders": orders,
+    try:
+        exits = exit_analysis(snap)
+    except Exception:                                           # noqa: BLE001
+        return {"available": False, "reason": "internal_error", "orders": []}
+    return {"available": True, "fingerprint": verdict.fingerprint, "orders": orders, "positions": exits,
+            "limits": list(LIMITS), "open_blockers": list(UNRESOLVED_BLOCKERS),
             "confirm_each": ["transmitted", "no_active_time_window"],
             "attestation_shape": {"fingerprint": "<this fingerprint>", "attested_at": "YYYY-MM-DDTHH:MM:SSZ (UTC)",
                                   "attested_by": "<who looked, 1-64 characters>",
@@ -146,10 +217,14 @@ def verify(snap: Any, verdict: ar.Verdict, expected_account: str, attestation: A
                 reasons.append("cover_order_not_attested")
             if parsed["perm_ids"] - need:
                 reasons.append("attested_order_is_not_a_cover_order")
+        for item in exit_analysis(snap):
+            if item["ambiguity"]:
+                reasons.append("ambiguous_exit_configuration")
+                reasons.extend(item["ambiguity"])
         if reasons:
             return {**base, "reasons": sorted(set(reasons))}
         return {**base, "status": "attested_protected", "reasons": [], "attested_by": parsed["by"],
                 "attested_at": attestation["attested_at"], "fingerprint": verdict.fingerprint,
-                "limits": ["person_attested_not_observed", "point_in_time_only"]}
+                "limits": ["person_attested_not_observed", *LIMITS], "open_blockers": list(UNRESOLVED_BLOCKERS)}
     except Exception as exc:                                    # noqa: BLE001 - doubt is never protection
         return {**base, "reasons": [f"internal_error:{type(exc).__name__}"]}

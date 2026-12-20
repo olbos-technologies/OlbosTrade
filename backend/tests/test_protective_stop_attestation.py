@@ -245,3 +245,116 @@ def test_the_route_returns_a_checklist_and_judges_an_attestation_without_touchin
         assert bad.json()["protection"]["status"] == "cover_observed_unverified"
         no_key = _app().post(URL, json={"expected_account": ACCT, "attestation": good})
         assert no_key.status_code in (401, 403)
+
+
+# ── review of #353: ambiguous exit layouts, time boundaries, documented limits ──────────────────────────────────────────
+
+def refused(s, perm_ids):
+    v = ar.assess(s, ACCT)
+    out = verify(s, v, att(v, perm_ids=perm_ids))
+    assert out["status"] == "cover_observed_unverified", out
+    return v, out
+
+
+def test_a_one_share_order_in_the_same_oca_group_can_cancel_the_stop_so_it_is_never_attested():
+    # 100 long; a 100-share stop and a 1-share stop in one cancel-on-fill OCA group: the 1-share order can fill first and cancel the
+    # 100-share stop. The base verdict credits 100 (max of the group) - the attestation must still refuse.
+    s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=1), order(perm_id=12, order_id=2, qty=1.0, oca_group="g", oca_type=1)])
+    v, out = refused(s, (11,))
+    assert not v.unprotected_positions
+    assert {"ambiguous_exit_configuration", "exit_group_member_smaller_than_position"} <= set(out["reasons"])
+
+
+def test_a_one_share_take_profit_in_the_same_oca_group_is_also_ambiguous_and_visible_in_the_checklist():
+    s = snap([pos()], [order(perm_id=11, oca_group="g"),
+                       order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, qty=1.0, oca_group="g")])
+    v, out = refused(s, (11,))
+    assert "exit_group_member_smaller_than_position" in out["reasons"]
+    exits = psa.checklist(s, v, ACCT)["positions"][0]["exit_orders"]
+    assert {(e["perm_id"], e["order_type"], e["group"], e["counted_as_cover"]) for e in exits} == {
+        (11, "STP", "oca:g", True), (12, "LMT", "oca:g", False)}
+
+
+def test_two_independent_full_size_stops_can_over_close_so_they_are_not_attested():
+    s = snap([pos()], [order(perm_id=11), order(perm_id=12, order_id=2)])
+    v, out = refused(s, (11, 12))
+    assert "independent_exits_exceed_position" in out["reasons"]
+
+
+def test_an_independent_full_size_take_profit_next_to_a_full_size_stop_is_ambiguous_too():
+    s = snap([pos()], [order(perm_id=11), order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0)])
+    v, out = refused(s, (11,))
+    assert "independent_exits_exceed_position" in out["reasons"]
+
+
+def test_an_inactive_closing_order_still_counts_as_possible_over_close():
+    s = snap([pos()], [order(perm_id=11), order(perm_id=12, order_id=2, status="Inactive")])
+    v, out = refused(s, (11,))
+    assert "independent_exits_exceed_position" in out["reasons"]
+
+
+def test_a_normal_bracket_is_attestable_children_of_one_parent_are_one_exclusive_group():
+    stop = order(perm_id=11, order_id=11, parent_id=10)
+    take = order(perm_id=12, order_id=12, otype="LMT", stop_price=None, limit_price=12.0, parent_id=10)
+    s = snap([pos()], [stop, take])
+    v = ar.assess(s, ACCT)
+    assert not v.unprotected_positions
+    assert verify(s, v, att(v))["status"] == "attested_protected"
+    # but a bracket whose take-profit is smaller than the position can cancel the stop: refused
+    small = dict(take, quantity=50.0, remaining=50.0)
+    s2 = snap([pos()], [stop, small])
+    refused(s2, (11,))
+
+
+def test_an_oca_group_whose_members_are_all_full_size_is_attestable():
+    s = snap([pos()], [order(perm_id=11, oca_group="g"), order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g")])
+    v = ar.assess(s, ACCT)
+    assert verify(s, v, att(v))["status"] == "attested_protected"
+
+
+def test_a_short_position_uses_the_buy_side_for_exits():
+    s = snap([pos(qty=-100.0)], [order(action="BUY", perm_id=11), order(action="BUY", perm_id=12, order_id=2, qty=1.0, oca_group="g"),
+                                 order(action="BUY", perm_id=13, order_id=3, oca_group="g")])
+    v = ar.assess(s, ACCT)
+    out = verify(s, v, att(v, perm_ids=(11, 13)))
+    assert out["status"] == "cover_observed_unverified"
+    assert "independent_exits_exceed_position" in out["reasons"] or "exit_group_member_smaller_than_position" in out["reasons"]
+
+
+def test_exits_on_other_contracts_or_the_opening_side_are_not_exit_orders_for_this_position():
+    s = snap([pos(), pos("BBB", con_id=2)], [order(perm_id=11), order("BBB", con_id=2, perm_id=21, order_id=2),
+                                            order(perm_id=12, order_id=3, action="BUY", qty=500.0, otype="LMT", stop_price=None, limit_price=8.0)])
+    v = ar.assess(s, ACCT)
+    assert verify(s, v, att(v, perm_ids=(11, 21)))["status"] == "attested_protected"
+
+
+def test_the_checklist_and_a_positive_result_state_the_limits_and_open_blockers():
+    s, v = covered()
+    c = psa.checklist(s, v, ACCT)
+    assert set(psa.LIMITS) <= set(c["limits"]) and set(psa.UNRESOLVED_BLOCKERS) <= set(c["open_blockers"])
+    out = verify(s, v, att(v))
+    assert out["status"] == "attested_protected" and set(psa.LIMITS) <= set(out["limits"])
+    assert "attested_by_is_not_authenticated" in out["limits"]
+    assert "fingerprint_cannot_detect_changes_to_unobservable_fields" in out["limits"]
+    assert "cross_session_order_visibility_and_perm_id_continuity_unverified" in out["open_blockers"]
+
+
+def test_the_time_boundaries_are_exact_and_match_the_documentation():
+    s, v = covered()
+    doc = psa.__doc__
+    assert "60 seconds ahead" in doc and "15 minutes old" in doc
+    stamp = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    # exactly 15:00 old is accepted, one second more is not
+    assert verify(s, v, att(v, attested_at=stamp(NOW - psa.MAX_AGE)))["status"] == "attested_protected"
+    assert "attestation_stale" in verify(s, v, att(v, attested_at=stamp(NOW - psa.MAX_AGE - timedelta(seconds=1))))["reasons"]
+    # exactly 60 s ahead (clock skew allowance) is accepted, 61 s is not
+    assert verify(s, v, att(v, attested_at=stamp(NOW + psa.MAX_FUTURE)))["status"] == "attested_protected"
+    assert "attestation_from_the_future" in verify(s, v, att(v, attested_at=stamp(NOW + psa.MAX_FUTURE + timedelta(seconds=1))))["reasons"]
+    assert psa.MAX_FUTURE == timedelta(seconds=60) and psa.MAX_AGE == timedelta(minutes=15)
+
+
+def test_the_documentation_names_what_a_fingerprint_match_cannot_show():
+    doc = psa.__doc__
+    for phrase in ("cannot detect a later change to the", "unobservable properties", "fresh\noperator inspection is required at each handover",
+                   "not authenticated", "cross-session", "do not rely on this for production"):
+        assert phrase in doc or phrase.replace("\n", " ") in doc.replace("\n", " "), phrase
