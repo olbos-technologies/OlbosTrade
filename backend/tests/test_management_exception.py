@@ -221,7 +221,8 @@ def test_main_loads_approvals_only_when_enabled(tmp_path, monkeypatch):
     assert g.management_kwargs() == {}
     monkeypatch.setattr(me, "MANAGEMENT_EXCEPTION_ENABLED", True)
     monkeypatch.setattr(me, "load", lambda: {"x": 1})
-    assert g.management_kwargs() == {"management": me, "management_approved": {"x": 1}}
+    monkeypatch.setattr(me, "load_cron", lambda: {"/etc/cron.d/x": "a" * 64})
+    assert g.management_kwargs() == {"management": me, "management_approved": {"x": 1}, "management_cron": {"/etc/cron.d/x": "a" * 64}}
 
 
 def test_source_never_acts_and_is_not_imported_by_the_gate_itself():
@@ -240,3 +241,122 @@ def test_a_peer_whose_mounts_cannot_be_read_refuses_even_with_an_approval(tmp_pa
     w.inspect[(CID_PROXY, "{{json .Mounts}}")] = "not json"
     res = audit(w, f, rows)
     assert EXC in failed(res) and "unreadable" in " ".join(res.lines)
+
+
+# ── reviewed cron files (a boot entry accepted by exact path and content) ────────────────────────────────────────────
+
+import hashlib  # noqa: E402
+
+ROUTE = b"# route fix\n@reboot root ip route replace default via 10.0.0.1 dev eth0\n"
+
+
+def cron_world(tmp_path, content=ROUTE, mode=0o644):
+    w = world(tmp_path)
+    f = files(tmp_path, w)
+    d = tmp_path / "cron.d"
+    d.mkdir(exist_ok=True)
+    entry = d / "staticroute"
+    entry.write_bytes(content)
+    os.chmod(entry, mode)
+    return w, f, d, entry
+
+
+def cron_audit(w, f, d, cron, rows=None):
+    kw = {"management": me, "management_approved": rows, "management_cron": cron}
+    return g.audit(w, f["marker"], owner_uid=UID, cron_dirs=(str(d),), crontab_file=f["crontab_file"], boot_paths=(),
+                   linger_dir=f["linger_dir"], context_dirs=(), docker_daemon_json=f["docker_daemon_json"], docker_unit_paths=(), **kw)
+
+
+def cron_label(d):
+    return f"no gateway/ibkr/@reboot entry in {d}"
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def test_a_boot_entry_is_refused_without_an_approval_and_accepted_with_the_exact_reviewed_file(tmp_path):
+    w, f, d, entry = cron_world(tmp_path)
+    rows = approved(w)
+    assert cron_label(d) in failed(cron_audit(w, f, d, None, rows))                       # the audit's keyword refusal is unchanged
+    assert cron_label(d) in failed(cron_audit(w, f, d, {}, rows))
+    res = cron_audit(w, f, d, {str(entry): sha(ROUTE)}, rows)
+    assert cron_label(d) not in failed(res) and not failed(res), failed(res)
+    assert any("cron file(s) with a boot entry accepted by exact content" in line and line.startswith("[MANUAL]") for line in res.lines)
+    assert res.management == me.digest(rows, {str(entry): sha(ROUTE)}) != me.digest(rows)
+
+
+@pytest.mark.parametrize("change", [
+    lambda e: e.write_bytes(ROUTE + b"# one more comment\n"),                                # any byte changes the digest
+    lambda e: e.write_bytes(ROUTE.replace(b"10.0.0.1", b"10.0.0.2")),
+    lambda e: os.chmod(e, 0o666),                                                           # group/other writable: not a trusted file
+])
+def test_any_change_to_the_reviewed_cron_file_voids_it(tmp_path, change):
+    w, f, d, entry = cron_world(tmp_path)
+    rows, cron = approved(w), {str(entry): sha(ROUTE)}
+    change(entry)
+    assert cron_label(d) in failed(cron_audit(w, f, d, cron, rows))
+
+
+def test_a_reviewed_cron_file_never_covers_the_gateway_words_or_other_files(tmp_path):
+    bad = ROUTE + b"@reboot root docker start ibkr-gateway\n"
+    w, f, d, entry = cron_world(tmp_path, bad)
+    assert cron_label(d) in failed(cron_audit(w, f, d, {str(entry): sha(bad)}, approved(w)))
+    w, f, d, entry = cron_world(tmp_path)
+    other = d / "other"
+    other.write_bytes(ROUTE)
+    os.chmod(other, 0o644)
+    res = cron_audit(w, f, d, {str(entry): sha(ROUTE)}, approved(w))                       # same bytes, different path: not approved
+    assert cron_label(d) in failed(res)
+
+
+def test_a_symlinked_cron_file_is_never_accepted(tmp_path):
+    w, f, d, entry = cron_world(tmp_path)
+    real = tmp_path / "real"
+    real.write_bytes(ROUTE)
+    os.chmod(real, 0o644)
+    entry.unlink()
+    entry.symlink_to(real)
+    assert cron_label(d) in failed(cron_audit(w, f, d, {str(entry): sha(ROUTE)}, approved(w)))
+
+
+def test_an_approved_cron_file_that_is_not_present_refuses(tmp_path):
+    w, f, d, entry = cron_world(tmp_path)
+    ghost = {str(d / "gone"): sha(ROUTE), str(entry): sha(ROUTE)}
+    assert "every approved cron file is present with exactly the reviewed content" in failed(cron_audit(w, f, d, ghost, approved(w)))
+
+
+def test_the_cron_exception_is_part_of_the_verified_state(tmp_path):
+    w, f, d, entry = cron_world(tmp_path)
+    rows = approved(w)
+    a = g.gate(w, **{**f, "cron_dirs": (str(d),)}, owner_uid=UID, management=me, management_approved=rows, management_cron={str(entry): sha(ROUTE)})
+    b = g.gate(w, **{**f, "cron_dirs": (str(d),)}, owner_uid=UID, management=me, management_approved=rows, management_cron=None)
+    assert a.pinned["management"] != b.pinned["management"]
+
+
+def test_the_cron_rows_are_loaded_only_from_the_trusted_approval_file(tmp_path):
+    row = {"path": "/etc/cron.d/staticroute", "sha256": sha(ROUTE)}
+    path = write(tmp_path, doc([good_row()], cron_files=[row]))
+    assert me.load_cron(path, owner_uid=UID, clock=lambda: NOW) == {row["path"]: row["sha256"]}
+    assert load(path)                                                                       # the peers still load
+    assert me.load_cron(write(tmp_path, doc([good_row()])), owner_uid=UID, clock=lambda: NOW) == {}
+    bad = [[], "x", [dict(row, path="/etc/passwd")], [dict(row, path="/etc/cron.d/../shadow")], [dict(row, sha256="zz")],
+           [dict(row, extra=1)], [row, row], [{"path": row["path"]}], [row] * 17]
+    for cron_files in bad:
+        assert me.load_cron(write(tmp_path, doc([good_row()], cron_files=cron_files)), owner_uid=UID, clock=lambda: NOW) is None, cron_files
+    assert me.load_cron(write(tmp_path, doc([good_row()], cron_files=[row]), mode=0o644), owner_uid=UID, clock=lambda: NOW) is None
+    assert me.load_cron(write(tmp_path, doc([good_row()], cron_files=[row], expires=NOW - 1)), owner_uid=UID, clock=lambda: NOW) is None
+
+
+def test_cron_accepts_is_exact_and_never_raises():
+    p = "/etc/cron.d/staticroute"
+    assert me.cron_accepts(p, ROUTE, {p: sha(ROUTE)}) is True
+    assert me.cron_accepts(p, ROUTE, {p: sha(b"x")}) is False and me.cron_accepts(p, ROUTE, {}) is False and me.cron_accepts(p, ROUTE, None) is False
+    assert me.cron_accepts(p, b"\xff\xfe", {p: sha(b"\xff\xfe")}) is False
+    assert me.cron_accepts(p, b"#ibkr only a comment\n@reboot root true\n", {p: sha(b"#ibkr only a comment\n@reboot root true\n")}) is True
+
+
+def test_an_oversized_cron_file_is_never_read_for_acceptance(tmp_path):
+    big = ROUTE + b"# " + b"x" * 70000 + b"\n"
+    w, f, d, entry = cron_world(tmp_path, big)
+    assert cron_label(d) in failed(cron_audit(w, f, d, {str(entry): sha(big)}, approved(w)))

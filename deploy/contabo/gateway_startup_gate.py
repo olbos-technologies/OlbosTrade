@@ -341,6 +341,22 @@ def _trusted_dir(path: str, owner_uid: int, lstat=os.lstat) -> bool:
     return st.st_uid == owner_uid and statmod.S_ISDIR(st.st_mode) and not st.st_mode & 0o022
 
 
+def _cron_bytes(path: str, owner_uid: int, lstat=os.lstat):
+    """The exact bytes of a cron file that is a regular file (never a link), owned by the expected user, not group/other writable and
+    small; None otherwise. Read without following links."""
+    if not _trusted_file(path, owner_uid, lstat):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            data = os.read(fd, 65537)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    return data if len(data) <= 65536 else None
+
+
 def _at_spool_problem(dirs, lstat=os.lstat) -> str | None:
     """None when no `at` job can be queued (no spool directory, or empty ones), else a fixed reason."""
     for d in dirs:
@@ -364,12 +380,13 @@ def _at_spool_problem(dirs, lstat=os.lstat) -> str | None:
 def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab",
           boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR, context_dirs=DOCKER_CONTEXT_DIRS,
           docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS, management=None, management_approved=None,
-          at_spool_dirs=AT_SPOOL_DIRS) -> Result:
+          at_spool_dirs=AT_SPOOL_DIRS, management_cron=None) -> Result:
     """`management` (the management_exception module) and `management_approved` (the owner's reviewed rows) are both None unless the
     exact-identity exception is enabled, in which case a peer that can reach the host is accepted only when its full identity equals a
     reviewed row; every other peer is judged exactly as before."""
     res = Result()
     res.management = "none"
+    accepted_peers, accepted_cron = {}, {}
     res.check("manual-start marker is a regular file (not a symlink), root-owned, not group/other writable",
               _trusted_file(marker, owner_uid, lstat))
     res.check("marker's parent directory is a real directory, root-owned, not group/other writable",
@@ -410,7 +427,8 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
         res.check("container image and labels readable", _ok(image) and isinstance(labels, dict)) if not (_ok(image) and isinstance(labels, dict)) else None
     if management is not None:
         ok_ids, why = management.accepted(live_risky, management_approved)
-        res.management = management.digest({k: v for k, v in (management_approved or {}).items() if k in ok_ids})
+        accepted_peers = {k: v for k, v in (management_approved or {}).items() if k in ok_ids}
+        res.management = management.digest(accepted_peers)
         res.check("every container that can reach the host is a reviewed management peer with exactly the reviewed identity",
                   not why and not unreadable_peers, ", ".join(why) + (f"; {unreadable_peers} unreadable" if unreadable_peers else ""))
         if ok_ids:
@@ -462,10 +480,20 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
             try:
                 if entry.is_file() and re.search(r"gateway|ibkr|@reboot", "\n".join(
                         ln for ln in entry.read_text(errors="replace").splitlines() if not ln.lstrip().startswith("#")), re.I):
-                    found.append(entry.name)
+                    data = _cron_bytes(str(entry), owner_uid, lstat) if management is not None and management_cron else None
+                    if data is not None and management.cron_accepts(str(entry), data, management_cron):
+                        accepted_cron[str(entry)] = management_cron[str(entry)]      # reviewed exactly (path and bytes) by the owner
+                    else:
+                        found.append(entry.name)
             except OSError:
                 unreadable = True
         res.check(f"no gateway/ibkr/@reboot entry in {target}", not found and not unreadable, "unreadable" if unreadable else "")
+    if management is not None and management_cron:
+        res.check("every approved cron file is present with exactly the reviewed content", set(accepted_cron) == set(management_cron),
+                  f"{len(set(management_cron) - set(accepted_cron))} not matched")
+        if accepted_cron:
+            res.manual(f"{len(accepted_cron)} cron file(s) with a boot entry accepted by exact content on the owner's recorded review; what they do is not judged here")
+        res.management = management.digest(accepted_peers, {k: v for k, v in accepted_cron.items()})
     at = runner(["atq"])
     if _ok(at):
         res.check("no queued `at` job", not at.stdout.strip(), "atq non-empty" if at.stdout.strip() else "")
@@ -632,11 +660,11 @@ def _isolation_problems(host_config, mounts, allow_secret=False, owner_uid: int 
 def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_approval=START_APPROVAL, compose=COMPOSE, lstat=os.lstat,
          owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab", boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR,
          context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS,
-         management=None, management_approved=None) -> Result:
+         management=None, management_approved=None, management_cron=None) -> Result:
     res = Result()
     res.pinned = {}                                   # identities and digests this run verified, for drift detection
     audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs,
-                      docker_daemon_json, docker_unit_paths, management, management_approved)
+                      docker_daemon_json, docker_unit_paths, management, management_approved, management_cron=management_cron)
     res.pinned["management"] = audit_res.management          # the accepted management set is part of the verified state ('none' when empty)
     res.check("startup-bypass audit passes", not audit_res.failed, f"{sum(1 for l in audit_res.lines if l.startswith('[FAIL]'))} failing")
     rows = _containers(runner) or []
@@ -756,7 +784,8 @@ def management_kwargs() -> dict:
     import management_exception
     if not management_exception.MANAGEMENT_EXCEPTION_ENABLED:
         return {}
-    return {"management": management_exception, "management_approved": management_exception.load()}
+    return {"management": management_exception, "management_approved": management_exception.load(),
+            "management_cron": management_exception.load_cron()}
 
 
 def main(argv=None) -> int:

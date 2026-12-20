@@ -38,6 +38,8 @@ NONE = "none"
 _HEX = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 ROW_KEYS = {"id", "name", "image_id", "config_sha256", "risks", "role"}
+CRON_FILE = re.compile(r"/etc/(crontab|cron\.(d|hourly|daily|weekly|monthly)/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})")
+CRON_WORDS = re.compile(r"gateway|ibkr", re.I)                  # the intent of the audit's cron check; an exception never covers these
 
 
 def _rows(rows):
@@ -60,22 +62,64 @@ def _rows(rows):
     return out
 
 
-def load(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
-    """The approved rows ({id: row}) from a trusted, current approval file, else None."""
+def _cron_rows(rows):
+    """Validate the optional approved cron files: {path: sha256} (empty when absent) or None when anything is malformed."""
+    if rows is None:
+        return {}
+    if not isinstance(rows, list) or not rows or len(rows) > 16:
+        return None
+    out = {}
+    for r in rows:
+        if not (isinstance(r, dict) and set(r) == {"path", "sha256"} and isinstance(r["path"], str) and CRON_FILE.fullmatch(r["path"])
+                and isinstance(r["sha256"], str) and _HEX.fullmatch(r["sha256"]) and r["path"] not in out):
+            return None
+        out[r["path"]] = r["sha256"]
+    return out
+
+
+def _doc(path, owner_uid, lstat, clock):
+    """The validated approval document from a trusted, current approval file, else None."""
     try:
         st = lstat(path)
         if (st.st_mode & 0o7777) not in (0o400, 0o600) or not gate._trusted_file(path, owner_uid, lstat):
             return None
         text = gate._read_text(path, owner_uid, lstat)
         doc = json.loads(text) if text else None
-        if not (isinstance(doc, dict) and set(doc) == {"decision", "expires", "peers"} and doc["decision"] == DECISION):
+        keys = set(doc) if isinstance(doc, dict) else set()
+        if not (keys in ({"decision", "expires", "peers"}, {"decision", "expires", "peers", "cron_files"}) and doc["decision"] == DECISION):
             return None
         expires, now = doc["expires"], clock()
         if not (isinstance(expires, int) and not isinstance(expires, bool) and now < expires <= now + MAX_VALIDITY_SECONDS):
             return None
-        return _rows(doc["peers"])
+        return doc
     except Exception:                                           # noqa: BLE001 - anything unexpected means "no approval"
         return None
+
+
+def load(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
+    """The approved rows ({id: row}) from a trusted, current approval file, else None."""
+    doc = _doc(path, owner_uid, lstat, clock)
+    return _rows(doc["peers"]) if doc is not None else None
+
+
+def load_cron(path=APPROVAL_FILE, owner_uid: int = 0, lstat=os.lstat, clock=time.time):
+    """The approved cron files ({path: sha256}, empty when none) from the same approval file, else None. A cron file the owner reviewed
+    (for example a network-route job at boot) is accepted only with exactly that content; it never relaxes the gateway/ibkr words."""
+    doc = _doc(path, owner_uid, lstat, clock)
+    if doc is None or _rows(doc["peers"]) is None:
+        return None
+    return _cron_rows(doc.get("cron_files"))
+
+
+def cron_accepts(path: str, data: bytes, approved_cron) -> bool:
+    """True when this exact file (path and bytes) was reviewed and its live lines never mention the gateway or ibkr."""
+    try:
+        want = (approved_cron or {}).get(path)
+        text = data.decode("utf-8")
+        live = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        return want is not None and hashlib.sha256(data).hexdigest() == want and CRON_WORDS.search(live) is None
+    except Exception:                                           # noqa: BLE001
+        return False
 
 
 def identity(cid: str, name: str, image_id: str, host_config, config, mounts):
@@ -107,8 +151,11 @@ def accepted(live, approved):
     return ok, sorted(reasons)
 
 
-def digest(approved) -> str:
-    """The value the gate pins for the accepted set (and so the owner's activation binds): 'none' when nothing is accepted."""
-    if not approved:
+def digest(approved, cron=None) -> str:
+    """The value the gate pins for the accepted set (and so the owner's activation binds): 'none' when nothing is accepted. The accepted
+    cron files are part of it, so approving a different set invalidates an existing activation; without any, the value is unchanged."""
+    if not approved and not cron:
         return NONE
-    return hashlib.sha256(json.dumps(sorted(approved.values(), key=lambda r: r["id"]), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    peers = sorted((approved or {}).values(), key=lambda r: r["id"])
+    body = peers if not cron else {"peers": peers, "cron": sorted(cron.items())}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
