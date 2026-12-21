@@ -4,6 +4,7 @@ Called only by ibkr_isolated_daemon_lab after its private daemon tests.
 No vendor image, external route, credentials or production socket.
 """
 import json
+import ibkr_bridge_layout as filter_layout
 import os
 import select
 import subprocess
@@ -230,10 +231,42 @@ def experiment(run, output, docker, dout):
         # No additional base-chain policy changes are made.
         apply(quarantine())
         chain = rules["owned_chain"]
-        run("iptables", "-N", chain)
+        # Independent canonical rendering in an unreferenced scratch chain.
+        scratch = "BRLAB_EXPECT"
+        run("iptables", "-N", scratch)
         for rule in rules["owned_chain_rules"]:
-            run("iptables", "-A", chain, *rule)
-        run("iptables", "-I", "DOCKER-USER", "1", *rules["docker_user_hook"])
+            run("iptables", "-A", scratch, *rule)
+        canonical = "\n".join(line.replace(scratch, chain, 1)
+                              for line in output("iptables", "-S", scratch).splitlines())
+        run("iptables", "-F", scratch)
+        run("iptables", "-X", scratch)
+        filter_before = output("iptables", "-S")
+        filter_layout.baseline(filter_before)
+
+        def install_candidate():
+            run("iptables", "-N", chain)
+            for rule in rules["owned_chain_rules"]:
+                run("iptables", "-A", chain, *rule)
+            run("iptables", "-I", "DOCKER-USER", "1", *rules["docker_user_hook"])
+            filter_layout.verify_installed(filter_before, output("iptables", "-S"), canonical)
+
+        install_candidate()
+        # Drift and rollback probes stay behind quarantine in this private lab.
+        run("iptables", "-A", ufw, "-i", control_bridge, "-j", "RETURN")
+        try:
+            filter_layout.verify_installed(filter_before, output("iptables", "-S"), canonical)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unrelated filter drift accepted")
+        finally:
+            run("iptables", "-D", ufw, "-i", control_bridge, "-j", "RETURN")
+        run("iptables", "-D", "DOCKER-USER", *rules["docker_user_hook"])
+        run("iptables", "-F", chain)
+        run("iptables", "-X", chain)
+        filter_layout.verify_removed(filter_before, output("iptables", "-S"))
+        install_candidate()
+        print("PASS exact filter layout, drift rejection and rollback while quarantined", flush=True)
         # Prove the exact-flow exception cannot bypass the quarantine even
         # when every later accept is installed. Release only the two lab tables.
         probe(names[0], gateway, 4004, False)
