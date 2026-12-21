@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from ibkr_br_netfilter_candidate import render
+from ibkr_pre_attach_quarantine import TABLE as QUARANTINE, render as quarantine
 from ibkr_egress import BROKER, EGRESS, BRIDGES
 from ibkr_ops46_inventory import collect
 
@@ -123,6 +124,11 @@ def experiment(run, output, docker, dout):
         run("nft", "-c", "-f", "-", input=policy)
         run("nft", "-f", "-", input=policy)
 
+    def release_lab_quarantine():
+        # Synthetic lab only: operational release must bind reviewed identities,
+        # every installed guard, and the disabled workload. No such tool exists.
+        apply(f"delete table inet {QUARANTINE}\ndelete table bridge {QUARANTINE}\n")
+
     try:
         # A separate ordinary bridge gives a positive unrelated-flow control.
         docker("network", "create", "--driver", "bridge", "--internal", "--ipv6=false",
@@ -146,6 +152,10 @@ def experiment(run, output, docker, dout):
         run("iptables", "-I", "DOCKER-USER", "1", *sentinel)
         user_before = output("iptables", "-S", "DOCKER-USER").splitlines()
         probe(control_names[0], control_addr, 4004, True)
+        # Install the additional guard before attaching either endpoint.
+        for net in (BROKER, EGRESS):
+            assert not json.loads(dout("network", "inspect", net))[0].get("Containers")
+        apply(quarantine())
         idle(names[0], BROKER)
         idle(names[1], BROKER)
         docker("network", "connect", EGRESS, names[1])
@@ -192,6 +202,17 @@ def experiment(run, output, docker, dout):
         listen(None, broker_host, 4004)
         listen(None, egress_host, 4001)
         listen(names[1], gateway_egress, 4001)
+        # Quarantine is active from before attachment, including on the
+        # externally routed bridge. The unrelated Docker network must survive.
+        probe(names[0], gateway, 4004, False)
+        probe(names[0], broker_host, 4004, False)
+        probe(None, gateway, 4004, False)
+        probe(names[1], egress_host, 4001, False)
+        probe(None, gateway_egress, 4001, False)
+        probe(control_names[0], control_addr, 4004, True)
+        print("PASS pre-attachment quarantine blocks both bridges; unrelated flow retained", flush=True)
+        # Release only in this disposable fixture to run the original controls.
+        release_lab_quarantine()
         # Positive controls: the listeners and routes actually work before guards.
         probe(names[0], broker_host, 4004, True)
         probe(None, gateway, 4004, True)
@@ -207,12 +228,19 @@ def experiment(run, output, docker, dout):
 
         # Dedicated test daemon only: install the candidate owned chain.
         # No additional base-chain policy changes are made.
+        apply(quarantine())
         chain = rules["owned_chain"]
         run("iptables", "-N", chain)
         for rule in rules["owned_chain_rules"]:
             run("iptables", "-A", chain, *rule)
         run("iptables", "-I", "DOCKER-USER", "1", *rules["docker_user_hook"])
+        # Prove the exact-flow exception cannot bypass the quarantine even
+        # when every later accept is installed. Release only the two lab tables.
+        probe(names[0], gateway, 4004, False)
+        probe(control_names[0], control_addr, 4004, True)
+        release_lab_quarantine()
         probe(names[0], gateway, 4004, True)
+        print("PASS quarantine overrides scoped permit until lab-only release", flush=True)
         probe(control_names[0], control_addr, 4004, True)
         user_after = output("iptables", "-S", "DOCKER-USER").splitlines()
         assert user_after == [user_before[0], "-A DOCKER-USER " + " ".join(rules["docker_user_hook"]), *user_before[1:]]
