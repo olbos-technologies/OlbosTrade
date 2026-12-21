@@ -25,8 +25,13 @@ while True:
         c.sendall(b"LAB")
 """
 CLIENT = """import socket, sys
+source = (sys.argv[3], 0) if len(sys.argv) == 4 else None
+if source is not None:
+    # A bind failure is a broken spoof fixture, not a successful denial.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+        check.bind(source)
 try:
-    with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2) as s:
+    with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2, source_address=source) as s:
         s.settimeout(2)
         data=s.recv(3)
 except (TimeoutError, ConnectionRefusedError, OSError):
@@ -94,17 +99,20 @@ def experiment(run, output, docker, dout):
             raise RuntimeError("unexpected probe namespace")
         return p
 
+    def prefix(name):
+        return [] if name is None else ["nsenter", "-t", str(pid(name)), "-n"]
+
     def listen(name, addr, port):
-        proc = subprocess.Popen(["nsenter", "-t", str(pid(name)), "-n",
+        proc = subprocess.Popen([*prefix(name),
                                  sys.executable, "-u", "-c", SERVER, addr, str(port)],
                                 stdout=subprocess.PIPE, text=True)
         listeners.append(proc)
         if not select.select([proc.stdout], [], [], 5)[0] or proc.stdout.readline().strip() != "ready":
             raise RuntimeError("synthetic server failed")
 
-    def probe(name, addr, port, allowed):
-        result = subprocess.run(["nsenter", "-t", str(pid(name)), "-n",
-                                 sys.executable, "-c", CLIENT, addr, str(port)],
+    def probe(name, addr, port, allowed, source=None):
+        result = subprocess.run([*prefix(name), sys.executable, "-c", CLIENT, addr, str(port),
+                                 *([source] if source is not None else [])],
                                 timeout=8)
         if result.returncode != (0 if allowed else 2):
             raise AssertionError(("private Docker path", name, addr, port,
@@ -162,6 +170,18 @@ def experiment(run, output, docker, dout):
         listen(names[1], gateway, 4004)
         listen(names[1], gateway, 443)
         listen(names[0], backend, 4004)
+        # Host here means only the disposable outer network namespace.
+        broker_host = json.loads(dout("network", "inspect", BROKER))[0]["IPAM"]["Config"][0]["Gateway"]
+        egress_host = json.loads(dout("network", "inspect", EGRESS))[0]["IPAM"]["Config"][0]["Gateway"]
+        gateway_egress = json.loads(dout("inspect", names[1]))[0]["NetworkSettings"]["Networks"][EGRESS]["IPAddress"]
+        listen(None, broker_host, 4004)
+        listen(None, egress_host, 4001)
+        listen(names[1], gateway_egress, 4001)
+        # Positive controls: the listeners and routes actually work before guards.
+        probe(names[0], broker_host, 4004, True)
+        probe(None, gateway, 4004, True)
+        probe(names[1], egress_host, 4001, True)
+        probe(None, gateway_egress, 4001, True)
         rules = render([], expected, inventory())
         assert rules["activation_authorized"] is False
         # Docker ICC=false alone must actually block the established lab
@@ -182,6 +202,11 @@ def experiment(run, output, docker, dout):
         user_after = output("iptables", "-S", "DOCKER-USER").splitlines()
         assert user_after == [user_before[0], "-A DOCKER-USER " + " ".join(rules["docker_user_hook"]), *user_before[1:]]
         probe(names[0], gateway, 443, False)
+        probe(names[0], broker_host, 4004, False)
+        probe(None, gateway, 4004, False)
+        probe(names[1], egress_host, 4001, False)
+        probe(None, gateway_egress, 4001, False)
+        print("PASS private and egress bridge host access blocked in both directions", flush=True)
         probe(names[1], backend, 4004, False)
         idle(names[2], BROKER)
         stranger = json.loads(dout("inspect", names[2]))[0]["NetworkSettings"]["Networks"][BROKER]["IPAddress"]
@@ -189,7 +214,29 @@ def experiment(run, output, docker, dout):
         probe(names[2], gateway, 4004, False)
         probe(names[0], stranger, 4004, False)
         probe(names[2], backend, 4004, False)
+        # A root-controlled synthetic endpoint claims the approved source IP.
+        # Use a /32 alias on its own veth and bind the probe explicitly to it.
+        # This is source-IP spoofing only, not a claim about arbitrary L2 attacks.
+        stranger_links = peers(pid(names[2]))
+        ifaces = [link["ifname"] for link in stranger_links if any(a.get("local") == stranger for a in link.get("addr_info", []))]
+        if len(ifaces) != 1:
+            raise RuntimeError("unexpected stranger interface")
+        spoof = [*prefix(names[2]), "ip", "addr"]
+        run(*spoof, "add", backend + "/32", "dev", ifaces[0])
+        def l2_drops():
+            table = json.loads(output("nft", "-j", "list", "table", "bridge", "olbos_ibkr_l2"))
+            return sum(expr["counter"]["packets"]
+                       for item in table["nftables"] if "rule" in item
+                       for expr in item["rule"]["expr"]
+                       if "counter" in expr and any("drop" in e for e in item["rule"]["expr"]))
+        try:
+            before_spoof = l2_drops()
+            probe(names[2], gateway, 4004, False, source=backend)
+            assert l2_drops() > before_spoof, "no bridge drop observed for spoof probe"
+        finally:
+            run(*spoof, "del", backend + "/32", "dev", ifaces[0])
         probe(names[0], gateway, 4004, True)
+        print("PASS third peer with spoofed backend source IPv4 refused; real path retained", flush=True)
         try:
             inventory()
         except ValueError as exc:
