@@ -1,0 +1,537 @@
+"""Quarantine lifecycle tool (deploy/contabo/quarantine_apply.py), shipped disabled: install, release and status against a scripted host."""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "deploy" / "contabo"))
+import firewall_apply as fa  # noqa: E402
+import gateway_startup_gate as gate  # noqa: E402
+import ibkr_egress  # noqa: E402
+import ibkr_pre_attach_quarantine as q  # noqa: E402
+import quarantine_apply as qa  # noqa: E402
+from test_ibkr_bridge_layout import BEFORE, INSTALLED, OWN  # noqa: E402
+
+UID = os.getuid()
+HOLDER, BACKEND, GATEWAY = "1" * 64, "2" * 64, "3" * 64
+PLAN = {"holder_id": HOLDER, "backend_id": BACKEND, "gateway_id": GATEWAY}
+GOOD = {fam: f"table {fam} {q.TABLE} {{ GOOD }}\n" for fam, _ in qa.TABLES}
+NOW = 1_800_000_000
+
+
+def cp(rc=0, out="", err=""):
+    return subprocess.CompletedProcess([], rc, out, err)
+
+
+def doc(fam, name, version="good"):
+    return {"nftables": [{"metainfo": {"version": "1"}}, {"table": {"family": fam, "name": name, "handle": 1, "v": version}}]}
+
+
+class Host:
+    """A scripted host. Every command must match the tool's allowlist or the test fails."""
+
+    def __init__(self, tmp_path):
+        self.tables = {t: None for t in qa.TABLES}               # quarantine tables: text or None
+        self.members = {ibkr_egress.BROKER: {HOLDER, BACKEND}, ibkr_egress.EGRESS: {HOLDER}}
+        self.members_unreadable = False
+        self.containers = {
+            HOLDER: {"Id": HOLDER, "State": {"Running": True, "Pid": 4242, "Status": "running", "StartedAt": "2026-12-21T01:00:00Z"}, "Config": {"Env": []}},
+            BACKEND: {"Id": BACKEND, "State": {"Running": True, "Pid": 99, "Status": "running", "StartedAt": "2026-12-21T01:00:00Z"},
+                      "Config": {"Env": ["BROKER_WRITES_ENABLED=false", "EXECUTION_ENABLED=false", "X=1"]}},
+            GATEWAY: {"Id": GATEWAY, "State": {"Running": False, "Pid": 0, "Status": "created", "StartedAt": "0001-01-01T00:00:00Z"}, "Config": {"Env": []}},
+        }
+        self.guard = {"host": "same", "ns": "same"}
+        self.iptables = INSTALLED
+        self.nft_check_ok = True
+        self.install_rc = 0                 # rc of `nft -f quarantine.nft`
+        self.install_effect = "good"        # "good", "bad" (tables differ from the rendered ones), "none"
+        self.release_rc = 0
+        self.release_effect = "delete"      # "delete" or "none"
+        self.hooks = []                     # callables run at the start of the next N commands: (predicate on argv, action)
+        self.calls = []
+        self.fail_reads_after_release = False
+        self.released = False
+        self.tmp = tmp_path
+
+    def version(self, fam):
+        return "good" if self.tables[(fam, q.TABLE)] == GOOD[fam] else "bad"
+
+    def __call__(self, argv):
+        assert qa.allowed(argv), argv
+        self.calls.append(list(argv))
+        for pred, action in list(self.hooks):
+            if pred(argv):
+                self.hooks.remove((pred, action))
+                action(self)
+        if self.fail_reads_after_release and self.released and argv[0] == "nft" and argv[1:3] == ["-j", "list"]:
+            raise RuntimeError("boom")
+        rest = argv[1:] if argv[0] == "nft" else None
+        if argv[0] == "nsenter":
+            return cp(0, json.dumps(doc(argv[8], argv[9], self.guard["ns"])))
+        if argv[0] == "iptables":
+            return cp(0, self.iptables)
+        if argv[0] == "unshare":
+            return cp(0, json.dumps([doc(f, q.TABLE) for f, _ in qa.TABLES]))
+        if argv[0] == "docker":
+            rest = argv[3:]
+            if rest[0] == "network":
+                if self.members_unreadable:
+                    return cp(1)
+                return cp(0, json.dumps([{"Containers": {m: {} for m in self.members[rest[2]]}}]))
+            return cp(0, json.dumps([self.containers[rest[3]]]))
+        if rest[0] == "-c":
+            return cp(0 if self.nft_check_ok else 1)
+        if rest[0] == "-f":
+            name = os.path.basename(rest[1])
+            if name == "quarantine.nft":
+                if self.install_rc:
+                    return cp(self.install_rc, err="rejected")
+                if self.install_effect == "good":
+                    self.tables = dict(GOOD_BY_KEY)
+                elif self.install_effect == "bad":
+                    self.tables = {t: f"table {t[0]} {q.TABLE} {{ TAMPERED }}\n" for t in qa.TABLES}
+                return cp(0)
+            if name == "release.nft":
+                if self.release_rc:
+                    return cp(self.release_rc, err="rejected")
+                if self.release_effect == "delete":
+                    self.tables = {t: None for t in qa.TABLES}
+                    self.released = True
+                return cp(0)
+            if name == "rollback.nft":
+                text = pathlib.Path(rest[1]).read_text()
+                head = text.split("\n", 2)
+                self.tables[(head[0].split()[1], head[0].split()[2])] = head[2]
+                return cp(0)
+        if rest[0] == "delete":
+            self.tables[(rest[2], rest[3])] = None
+            return cp(0)
+        if rest[0] == "list":
+            text = self.tables.get((rest[2], rest[3]), "GUARD")
+            return cp(0, text) if text is not None else cp(1, err="Error: No such file or directory")
+        if rest[:2] == ["-j", "list"]:
+            fam, name = rest[3], rest[4]
+            if (fam, name) in qa.TABLES:
+                if self.tables[(fam, name)] is None:
+                    return cp(1, err="Error: No such file or directory")
+                return cp(0, json.dumps(doc(fam, name, self.version(fam))))
+            return cp(0, json.dumps(doc(fam, name, self.guard["host"])))
+        raise AssertionError(argv)
+
+
+GOOD_BY_KEY = {(fam, q.TABLE): GOOD[fam] for fam, _ in qa.TABLES}
+
+
+def fp(version):
+    return gate._fingerprint_of([doc("inet", "x", version)])
+
+
+def rig(tmp_path, monkeypatch, *, quarantined=True):
+    host = Host(tmp_path)
+    if quarantined:
+        host.tables = dict(GOOD_BY_KEY)
+    run_dir = tmp_path / "run"
+    monkeypatch.setattr(fa, "RUN_DIR", str(run_dir))
+    monkeypatch.setattr(qa, "RUN_DIR", str(run_dir))
+    files = tmp_path / "etc"
+    files.mkdir(exist_ok=True)
+    os.chmod(files, 0o755)
+
+    def put(name, text, mode=0o600):
+        p = files / name
+        p.write_text(text)
+        os.chmod(p, mode)
+        return str(p)
+    host_fp = fa.fingerprints(host, "4242")                        # what the scripted guards read as
+    monkeypatch.setattr(gate, "APPROVED_POLICY", put("policy", f"host={host_fp[0]}\nnamespace={host_fp[1]}\n"))
+    monkeypatch.setattr(gate, "MARKER", put("marker", "", 0o644))
+    monkeypatch.setattr(qa, "FILTER_BASELINE", put("baseline", BEFORE))
+    monkeypatch.setattr(qa, "FILTER_OWNED", put("owned", OWN))
+    return host, files, put, run_dir
+
+
+def activation(put, verified, expires=NOW + 1800):
+    return put("activation", f"activate={qa.activation_digest(verified, expires)}\nexpires={expires}\n")
+
+
+def verified_digest(host):
+    problems, verified = qa.verify_state(host, PLAN, owner_uid=UID, want_fp=qa.expected_fingerprint(host, _qfile(host)), expect="present")
+    assert not problems, problems
+    return verified
+
+
+def _qfile(host):
+    d = pathlib.Path(qa.RUN_DIR)
+    d.mkdir(mode=0o700, exist_ok=True)
+    p = d / "probe.nft"
+    p.write_text("x")
+    qa.FILE_NAMES = ("quarantine.nft", "release.nft", "rollback.nft", "probe.nft")
+    return str(p)
+
+
+@pytest.fixture(autouse=True)
+def restore_names():
+    names = qa.FILE_NAMES
+    yield
+    qa.FILE_NAMES = names
+
+
+def do_release(host, put, tmp_path, *, enabled=True, execute=True, confirm=None, activation_expires=NOW + 1800, act=True, **kw):
+    verified = verified_digest(host)
+    qa.FILE_NAMES = ("quarantine.nft", "release.nft", "rollback.nft", "probe.nft")
+    path = activation(put, verified, activation_expires) if act else str(tmp_path / "missing")
+    return qa.release(host, plan=PLAN, execute=execute, confirm=verified[:12] if confirm is None else confirm, clock=lambda: NOW, owner_uid=UID,
+                      activation_file=path, enabled=enabled, run_dir=qa.RUN_DIR, **kw), verified
+
+
+# ── the constant, the allowlist and what the tool can touch ──────────────────────────────────────────────────────────
+
+def test_the_lifecycle_ships_disabled():
+    assert qa.LIFECYCLE_ENABLED is False
+
+
+def test_the_command_allowlist_is_exact():
+    d = qa.RUN_DIR
+    good = [["nft", "-f", f"{d}/quarantine.nft"], ["nft", "-c", "-f", f"{d}/release.nft"], ["nft", "list", "table", "inet", q.TABLE],
+            ["nft", "delete", "table", "bridge", q.TABLE], ["nft", "-j", "list", "table", "inet", "olbos_ibkr_guard"], ["iptables", "-S"],
+            ["nsenter", "-t", "4242", "-n", "nft", "-j", "list", "table", "inet", "olbos_ibkr_namespace"],
+            gate.DOCKER + ["network", "inspect", ibkr_egress.BROKER], gate.DOCKER + ["inspect", "--type", "container", "a" * 64]]
+    for argv in good:
+        assert qa.allowed(argv), argv
+    bad = [["nft", "-f", "/tmp/x.nft"], ["nft", "-f", f"{d}/other.nft"], ["nft", "flush", "ruleset"], ["nft", "delete", "table", "inet", "olbos_ibkr_guard"],
+           ["nft", "delete", "table", "inet", "filter"], ["iptables", "-F"], ["iptables", "-D", "FORWARD", "1"], ["nft", "-f", f"{d}/quarantine.nft", "x"],
+           gate.DOCKER + ["start", "a" * 64], gate.DOCKER + ["stop", "a" * 64], gate.DOCKER + ["network", "rm", ibkr_egress.BROKER],
+           gate.DOCKER + ["network", "inspect", "bridge"], gate.DOCKER + ["inspect", "--type", "container", "short"],
+           ["nsenter", "-t", "4242", "-n", "nft", "delete", "table", "inet", "olbos_ibkr_namespace"], ["sh", "-c", "true"], [], None]
+    for argv in bad:
+        assert not qa.allowed(argv), argv
+
+
+def test_it_only_ever_writes_the_two_quarantine_files_and_never_starts_anything(tmp_path, monkeypatch):
+    host, _, put, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    qa.install(host, execute=True, confirm=_confirm(host, run_dir), enabled=True, run_dir=str(run_dir))
+    joined = " ".join(" ".join(c) for c in host.calls)
+    for banned in ("docker start", "docker stop", "docker rm", "flush", "olbos_ibkr_guard\n", "iptables -F", "sysctl"):
+        assert banned not in joined
+    writes = [c for c in host.calls if c[0] == "nft" and c[1] in ("-f", "delete")]
+    assert writes and all(os.path.basename(c[-1]) == "quarantine.nft" or c[-1] == q.TABLE for c in writes)
+
+
+def _confirm(host, run_dir):
+    out = qa.install(host, execute=False, enabled=True, run_dir=str(run_dir))
+    assert out.status == "dry_run"
+    return out.lines[0].split()[2].rstrip(";")
+
+
+# ── status ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_status_is_read_only_and_reports_the_state_and_members(tmp_path, monkeypatch):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    lines = qa.status(host, str(run_dir))
+    assert "quarantine: absent" in lines[0] and any("2 member(s)" in l for l in lines) and lines[-1] == "read-only; nothing was changed"
+    assert not [c for c in host.calls if c[0] == "nft" and c[1] in ("-f", "delete")]
+    host.tables = dict(GOOD_BY_KEY)
+    assert "quarantine: present" in qa.status(host, str(run_dir))[0]
+    host.tables[("inet", q.TABLE)] = "table inet x { TAMPERED }\n"
+    assert "quarantine: other" in qa.status(host, str(run_dir))[0]
+    host.members_unreadable = True
+    assert "networks: unreadable" in qa.status(host, str(run_dir))
+
+
+# ── install ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_install_is_disabled_by_default_and_a_dry_run_changes_nothing(tmp_path, monkeypatch):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    out = qa.install(host, execute=True, confirm="x" * 12, run_dir=str(run_dir))                   # enabled=None -> LIFECYCLE_ENABLED False
+    assert out.status == "refused" and "LIFECYCLE_ENABLED is False" in "\n".join(out.lines)
+    assert host.tables == {t: None for t in qa.TABLES}
+    dry = qa.install(host, execute=False, enabled=True, run_dir=str(run_dir))
+    assert dry.status == "dry_run" and host.tables == {t: None for t in qa.TABLES}
+
+
+def test_install_needs_the_exact_confirmation_and_a_validating_ruleset(tmp_path, monkeypatch):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    assert qa.install(host, execute=True, confirm="000000000000", enabled=True, run_dir=str(run_dir)).status == "refused"
+    host.nft_check_ok = False
+    out = qa.install(host, execute=True, confirm="000000000000", enabled=True, run_dir=str(run_dir))
+    assert out.status == "check_failed" and host.tables == {t: None for t in qa.TABLES}
+
+
+@pytest.mark.parametrize("members_unreadable,networks_empty", [(False, True), (False, False), (True, False)])
+def test_a_verified_install_works_with_or_without_endpoints_attached(tmp_path, monkeypatch, members_unreadable, networks_empty):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    host.members_unreadable = members_unreadable
+    if networks_empty:
+        host.members = {n: set() for n in qa.NETWORKS}
+    out = qa.install(host, execute=True, confirm=_confirm(host, run_dir), enabled=True, run_dir=str(run_dir))
+    assert out.status == "installed_verified" and host.tables == GOOD_BY_KEY
+
+
+def test_a_first_readback_difference_is_re_applied_once(tmp_path, monkeypatch):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    host.install_effect = "bad"
+    seen = {"n": 0}
+
+    def second_apply(argv):
+        if argv[:2] == ["nft", "-f"]:
+            seen["n"] += 1
+            return seen["n"] == 2                                  # the re-apply, not the first transaction
+        return False
+    host.hooks.append((second_apply, lambda h: setattr(h, "install_effect", "good")))
+    out = qa.install(host, execute=True, confirm=_confirm(host, run_dir), enabled=True, run_dir=str(run_dir))
+    assert out.status == "installed_verified" and "one re-apply" in "\n".join(out.lines)
+
+
+def test_an_unverifiable_install_with_no_member_restores_the_previous_state_and_confirms_it(tmp_path, monkeypatch):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    host.members = {n: set() for n in qa.NETWORKS}
+    host.tables[("inet", q.TABLE)] = "table inet olbos_ibkr_quarantine { OLD }\n"            # a different earlier state of one table
+    host.install_effect = "bad"
+    confirm = _confirm(host, run_dir)
+    out = qa.install(host, execute=True, confirm=confirm, enabled=True, run_dir=str(run_dir))
+    assert out.status == "rolled_back"
+    assert host.tables[("inet", q.TABLE)].endswith("{ OLD }\n") and host.tables[("bridge", q.TABLE)] is None
+
+
+@pytest.mark.parametrize("effect", [{"install_effect": "bad"}, {"install_rc": 1}])
+def test_an_unverifiable_install_with_a_member_attached_removes_nothing(tmp_path, monkeypatch, effect):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    before = dict(host.tables)
+    for k, v in effect.items():
+        setattr(host, k, v)
+    out = qa.install(host, execute=True, confirm=_confirm(host, run_dir), enabled=True, run_dir=str(run_dir))
+    assert out.status == "containment_unverified" and "UNPROTECTED" in "\n".join(out.lines)
+    assert not [c for c in host.calls if c[0] == "nft" and c[1] == "delete"]
+    assert not [c for c in host.calls if os.path.basename(c[-1]) == "rollback.nft"]
+    if effect.get("install_rc"):
+        assert host.tables == before                                                       # a rejected transaction changes nothing
+
+
+def test_a_rolled_back_install_with_an_unconfirmed_restore_says_unknown(tmp_path, monkeypatch):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
+    host.members = {n: set() for n in qa.NETWORKS}
+    host.install_effect = "bad"
+    monkeypatch.setattr(qa, "_restore_prior", lambda *a, **k: False)
+    out = qa.install(host, execute=True, confirm=_confirm(host, run_dir), enabled=True, run_dir=str(run_dir))
+    assert out.status == "rollback_unverified" and "UNKNOWN" in "\n".join(out.lines)
+
+
+# ── release ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_fully_verified_release_deletes_only_the_two_tables_and_reverifies(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    out, _ = do_release(host, put, tmp_path)
+    assert out.status == "released_verified" and host.tables == {t: None for t in qa.TABLES}
+    release_cmds = [c for c in host.calls if c[0] == "nft" and c[1] == "-f"]
+    assert [os.path.basename(c[-1]) for c in release_cmds] == ["release.nft"]
+    assert "Gateway start is still refused" in "\n".join(out.lines)
+
+
+def test_release_is_disabled_by_default_and_a_dry_run_changes_nothing(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    out, _ = do_release(host, put, tmp_path, enabled=None)
+    assert out.status == "refused" and "LIFECYCLE_ENABLED is False" in "\n".join(out.lines) and host.tables == GOOD_BY_KEY
+    out, _ = do_release(host, put, tmp_path, execute=False)
+    assert out.status == "dry_run" and host.tables == GOOD_BY_KEY
+
+
+@pytest.mark.parametrize("breakage", [
+    lambda h: h.containers[GATEWAY]["State"].update(Status="exited"),
+    lambda h: h.containers[GATEWAY]["State"].update(StartedAt="2026-12-21T02:00:00Z"),
+    lambda h: h.containers[HOLDER]["State"].update(Running=False),
+    lambda h: h.containers[BACKEND]["Config"].update(Env=["BROKER_WRITES_ENABLED=true", "EXECUTION_ENABLED=false"]),
+    lambda h: h.containers[BACKEND]["Config"].update(Env=["EXECUTION_ENABLED=false"]),
+    lambda h: h.containers[BACKEND]["Config"].update(Env=["BROKER_WRITES_ENABLED=false", "EXECUTION_ENABLED=false", "EXECUTION_ENABLED=true"]),
+    lambda h: h.members[ibkr_egress.BROKER].add("9" * 64),
+    lambda h: h.members[ibkr_egress.EGRESS].add(BACKEND),
+    lambda h: setattr(h, "members_unreadable", True),
+    lambda h: h.guard.update(host="drifted"),
+    lambda h: h.guard.update(ns="drifted"),
+    lambda h: setattr(h, "iptables", INSTALLED.replace("-i unrelated", "-i another")),
+    lambda h: setattr(h, "iptables", BEFORE),
+    lambda h: h.tables.update({("bridge", q.TABLE): None}),
+    lambda h: h.tables.update({("inet", q.TABLE): "table inet x { TAMPERED }\n"}),
+])
+def test_any_failed_precondition_refuses_and_changes_nothing(tmp_path, monkeypatch, breakage):
+    host, _, put, run_dir = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    breakage(host)
+    before = dict(host.tables)
+    out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW, owner_uid=UID,
+                     activation_file=activation(put, verified), enabled=True, run_dir=qa.RUN_DIR)
+    assert out.status == "refused" and host.tables == before
+    assert not [c for c in host.calls if c[0] == "nft" and c[1] in ("-f", "delete") and os.path.basename(c[-1]) == "release.nft"]
+
+
+@pytest.mark.parametrize("what", ["marker", "policy", "baseline", "owned", "loose_baseline"])
+def test_missing_marker_policy_or_filter_records_refuse(tmp_path, monkeypatch, what):
+    host, files, put, _ = rig(tmp_path, monkeypatch)
+    want = qa.expected_fingerprint(host, _qfile(host))
+    assert not qa.verify_state(host, PLAN, owner_uid=UID, want_fp=want)[0]                  # the control passes
+    if what == "marker":
+        os.remove(gate.MARKER)
+    elif what == "policy":
+        os.remove(gate.APPROVED_POLICY)
+    elif what == "baseline":
+        os.remove(qa.FILTER_BASELINE)
+    elif what == "owned":
+        os.remove(qa.FILTER_OWNED)
+    else:
+        os.chmod(qa.FILTER_BASELINE, 0o644)                                                 # a loose record is not trusted
+    assert qa.verify_state(host, PLAN, owner_uid=UID, want_fp=want)[0]
+
+
+@pytest.mark.parametrize("make", ["missing", "expired", "too_long", "wrong_digest", "wrong_state"])
+def test_the_activation_must_bind_this_verified_state(tmp_path, monkeypatch, make):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    expires = {"expired": NOW - 1, "too_long": NOW + 7200}.get(make, NOW + 1800)
+    if make == "missing":
+        path = str(tmp_path / "none")
+    elif make == "wrong_digest":
+        path = put("activation", f"activate={'0' * 64}\nexpires={expires}\n")
+    elif make == "wrong_state":
+        path = activation(put, "f" * 64, expires)
+    else:
+        path = activation(put, verified, expires)
+    out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW, owner_uid=UID, activation_file=path, enabled=True,
+                     run_dir=qa.RUN_DIR)
+    assert out.status == "refused" and host.tables == GOOD_BY_KEY
+    assert "(first check)" in "\n".join(out.lines)                                           # refused at the first look, not only at the last
+
+
+def test_the_confirmation_must_match_the_verified_state(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    out, _ = do_release(host, put, tmp_path, confirm="0" * 12)
+    assert out.status == "refused" and "--confirm" in "\n".join(out.lines) and host.tables == GOOD_BY_KEY
+
+
+def test_a_state_change_between_the_two_checks_refuses(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    activation(put, verified)
+    seen = {"n": 0}
+
+    def drift(h):
+        h.guard["host"] = "drifted"
+    # the second full verification begins with the same first command as the first; arm the hook on its second occurrence
+    host.calls.clear()
+    first = {"seen": 0}
+
+    def predicate(argv):
+        if argv[:5] == gate.DOCKER + ["inspect", "--type"] and argv[-1] == HOLDER:
+            first["seen"] += 1
+            return first["seen"] == 2
+        return False
+    host.hooks.append((predicate, drift))
+    out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW, owner_uid=UID,
+                     activation_file=str(tmp_path / "etc" / "activation"), enabled=True, run_dir=qa.RUN_DIR)
+    assert out.status == "refused" and "changed between the first check" in "\n".join(out.lines) and host.tables == GOOD_BY_KEY
+
+
+def test_a_post_release_difference_re_installs_the_quarantine(tmp_path, monkeypatch):
+    for drift in (lambda h: h.guard.update(host="drifted"), lambda h: h.containers[GATEWAY]["State"].update(Status="running", StartedAt="2026-12-21T03:00:00Z"),
+                  lambda h: h.members[ibkr_egress.BROKER].add("9" * 64), lambda h: h.containers[BACKEND]["Config"].update(Env=["EXECUTION_ENABLED=true"])):
+        host, _, put, _ = rig(tmp_path, monkeypatch)
+        verified = verified_digest(host)
+        host.hooks.append((lambda a: a[:2] == ["nft", "-f"] and os.path.basename(a[-1]) == "release.nft", lambda h: None))
+        host.release_effect = "delete"
+        # drift appears right after the release transaction
+        host.hooks.append((lambda a, h=host: h.released and a[0] == "docker", drift))
+        out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW, owner_uid=UID,
+                         activation_file=activation(put, verified), enabled=True, run_dir=qa.RUN_DIR)
+        assert out.status == "release_reverted" and host.tables == GOOD_BY_KEY and "start stays refused" in "\n".join(out.lines)
+
+
+def test_a_rejected_release_transaction_or_a_read_error_after_it_re_establishes_containment(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    host.release_rc = 1
+    out, _ = do_release(host, put, tmp_path)
+    assert out.status == "release_reverted" and host.tables == GOOD_BY_KEY
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    host.fail_reads_after_release = True
+    out, _ = do_release(host, put, tmp_path)
+    # every read after the release raises, so neither the check nor the confirmation of the re-install can succeed: never reported as released
+    assert out.status == "containment_unverified" and "UNPROTECTED" in "\n".join(out.lines)
+
+
+def test_a_failed_reinstall_after_a_failed_release_says_containment_unverified(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    host.hooks.append((lambda a, h=host: h.released and a[0] == "docker", lambda h: h.guard.update(host="drifted")))
+    monkeypatch.setattr(qa, "_reinstall", lambda *a, **k: False)
+    out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW, owner_uid=UID,
+                     activation_file=activation(put, verified), enabled=True, run_dir=qa.RUN_DIR)
+    assert out.status == "containment_unverified" and "UNPROTECTED" in "\n".join(out.lines)
+
+
+def test_release_never_starts_a_container_or_touches_another_table(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    do_release(host, put, tmp_path)
+    joined = " ".join(" ".join(c) for c in host.calls)
+    assert "docker start" not in joined and "docker stop" not in joined and "flush" not in joined
+    for c in host.calls:
+        if c[0] == "nft" and c[1] in ("-f", "delete"):
+            assert os.path.basename(c[-1]) in ("quarantine.nft", "release.nft", "rollback.nft") or c[-1] == q.TABLE
+
+
+def test_main_refuses_without_root_and_a_release_needs_full_ids(capsys, monkeypatch):
+    if os.geteuid() != 0:
+        assert qa.main(["status"]) == 2
+    monkeypatch.setattr(qa.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(qa.gate, "locked", lambda: os.open(os.devnull, os.O_RDONLY))
+    assert qa.main(["release", "--holder-id", "short", "--backend-id", BACKEND, "--gateway-id", GATEWAY]) == 1
+    assert "full 64-hex" in capsys.readouterr().out
+
+
+def test_an_activation_revoked_after_the_first_check_stops_the_release_at_the_last_moment(tmp_path, monkeypatch):
+    host, files, put, _ = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    path = activation(put, verified)
+    seen = {"n": 0}
+
+    def second_verification(argv):
+        if argv[:5] == gate.DOCKER + ["inspect", "--type"] and argv[-1] == HOLDER:
+            seen["n"] += 1
+            return seen["n"] == 2
+        return False
+    host.hooks.append((second_verification, lambda h: os.remove(path)))                      # the owner revokes it in between
+    out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW, owner_uid=UID, activation_file=path, enabled=True,
+                     run_dir=qa.RUN_DIR)
+    assert out.status == "refused" and "immediately before releasing" in "\n".join(out.lines) and host.tables == GOOD_BY_KEY
+
+
+@pytest.mark.parametrize("which", ["host", "namespace"])
+def test_the_guard_fingerprints_must_equal_the_approved_ones_not_merely_stay_the_same(tmp_path, monkeypatch, which):
+    host, files, put, _ = rig(tmp_path, monkeypatch)
+    want = qa.expected_fingerprint(host, _qfile(host))
+    assert not qa.verify_state(host, PLAN, owner_uid=UID, want_fp=want)[0]
+    h, n = fa.fingerprints(host, "4242")
+    put("policy", f"host={'0' * 64 if which == 'host' else h}\nnamespace={'0' * 64 if which == 'namespace' else n}\n")
+    problems, verified = qa.verify_state(host, PLAN, owner_uid=UID, want_fp=want)
+    assert "guard fingerprints are not the approved ones" in problems and verified is None
+
+
+def test_the_real_nft_lab_is_wired_into_ci_and_stays_synthetic():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    ci = (root / ".github/workflows/ci.yml").read_text()
+    assert "unshare --net --mount --propagation private python3 deploy/contabo/quarantine_apply_lab.py" in ci
+    lab = (root / "deploy/contabo/quarantine_apply_lab.py").read_text()
+    assert "isolated outer network namespace required" in lab and "docker" not in lab.lower().replace("no docker", "")
+    for banned in ("subprocess.run([\"docker\"", "ibkr-gateway", "systemctl"):
+        assert banned not in lab
+
+
+def test_the_start_firewall_and_gate_locks_are_untouched_by_this_tool():
+    import firewall_apply
+    import gateway_start
+    assert gateway_start.START_ENABLED is False and firewall_apply.APPLY_ENABLED is False and qa.LIFECYCLE_ENABLED is False
+    for module in ("firewall_apply.py", "gateway_start.py", "gateway_startup_gate.py"):
+        assert "quarantine_apply" not in (pathlib.Path(qa.__file__).parent / module).read_text()
