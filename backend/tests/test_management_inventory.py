@@ -43,6 +43,7 @@ def test_the_screen_never_prints_environment_labels_or_full_ids(tmp_path):
     text = "\n".join(mi.screen(mi.collect_stable(w)))
     assert "REVIEW  coolify-proxy" in text and "docker_socket" in text
     assert FULL_PROXY not in text and FULL_PROXY[:12] in text
+    assert f"proposal digest={mi.digest(mi.collect_stable(w)['peers'])}" in text
     assert "A=1" not in text and "coolify.managed" not in text
 
 

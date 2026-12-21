@@ -62,6 +62,74 @@ with exactly those bytes, and its live lines never mention `gateway` or `ibkr`. 
 refuses again. The accepted files are part of the digest the owner's activation binds. This is part of the same exception, which ships
 enabled in code since 2026-12-20 on the owner's approval; it changes nothing until the owner installs a valid, unexpired approval file.
 
+## Drafting the approval file (owner-run; the owner approved these exact items on 2026-12-20)
+
+The owner approved four containers by exact identity (`coolify-proxy`, `coolify`, `coolify-sentinel`, and `mcfinancial-app-1` as the reviewed read-only
+application bind) and `/etc/cron.d/staticroute` by exact content, subject to revalidation of its SHA-256, with a seven-day expiry.
+`management_approval_draft.py` turns the inventory proposal into the approval document. It never writes the approval path, never installs, and never enables anything.
+The proposal's own digest only shows the file is consistent; its AUTHENTICITY is the digest you record independently, so the drafting takes two runs.
+
+Run 1 collects a fresh inventory and writes a private proposal only, then shows its digest. Compare the live rows with the exact identities you reviewed and record the digest from the live inventory independently (for example in your private evidence log). If the identities differ, stop for a new owner review. Do not take the expected digest solely from an old proposal without an independently recorded digest.
+
+```bash
+set -euo pipefail
+COMMIT="<the reviewed main commit you were given, 40 hex characters>"
+WORK="$(mktemp -d /root/olbos-approval.XXXXXX)"
+git clone -q https://github.com/olbos-technologies/OlbosTrade "$WORK/repo"
+git -C "$WORK/repo" checkout -q --detach "$COMMIT"
+test "$(git -C "$WORK/repo" rev-parse HEAD)" = "$COMMIT"
+python3 "$WORK/repo/deploy/contabo/management_inventory.py" --write "$WORK/proposal.json"
+python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal "$WORK/proposal.json" --show
+echo "WORK=$WORK"
+```
+
+Run 2 drafts the file. Read the cron file yourself and recompute its hash first; pass the proposal digest you recorded and the cron hash you accept:
+
+```bash
+set -euo pipefail
+WORK="<the WORK directory printed by run 1>"
+PROPOSAL_DIGEST="<the proposal digest you recorded, 64 hex characters>"
+CRON_SHA="<the sha256 of /etc/cron.d/staticroute you accept, 64 hex characters>"
+cat /etc/cron.d/staticroute
+sha256sum /etc/cron.d/staticroute
+install -d -m 0700 -o root -g root /root/olbos-review
+python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal "$WORK/proposal.json" \
+  --expect-proposal-digest "$PROPOSAL_DIGEST" --expect-cron-sha256 "$CRON_SHA" --days 7 --out "/root/olbos-review/management-exception.$(date -u +%Y%m%dT%H%M%SZ).draft.json"
+```
+
+If any listed container was redeployed since the proposal was written, the helper cannot detect it (it reads the file, not Docker); run `management_inventory.py --write <new path>` again
+first, because a changed container has a new identity and the audit would refuse the old file. The helper refuses a proposal that is not recent (72 hours by default), whose
+peers are not exactly the four names, with malformed rows or repeated keys, a digest that is not the one you recorded, a cron hash that is not the one you reported, a file
+that mentions the gateway or ibkr, and an expiry outside 1 to 14 days; it re-loads the written draft through the audit's own loader and requires every field of every row and the
+cron path and hash to be identical. Read the draft, then install it without ever overwriting an existing approval:
+
+```bash
+set -euo pipefail
+DRAFT="<the draft path printed above>"
+DEST=/etc/olbos/management-exception.json
+test -f "$DRAFT"
+test ! -L "$DRAFT"
+if [ -e "$DEST" ] || [ -L "$DEST" ]; then echo "refused: $DEST already exists; remove or replace it by an explicit decision, never here" >&2; exit 1; fi
+test "$(id -u)" = 0
+PARENT=/etc/olbos
+for DIR in /etc "$PARENT"; do
+  test -d "$DIR"
+  test ! -L "$DIR"
+  test "$(stat -c '%u' "$DIR")" = 0
+  MODE="$(stat -c '%a' "$DIR")"
+  test "$((8#$MODE & 022))" = 0
+done
+TEMP="$(mktemp "$PARENT/.management-exception.XXXXXX")"
+trap 'rm -f -- "$TEMP"' EXIT
+install -o root -g root -m 0400 -- "$DRAFT" "$TEMP"
+ln -T -- "$TEMP" "$DEST"
+ls -l "$DEST"
+```
+
+The temporary file is created in the trusted destination directory, and the hard link publishes it atomically without replacing any existing file, directory or symlink, including one created after the initial check. The trap removes only the unique temporary path. If publication fails, stop; do not retry by overwriting.
+
+The exception is enabled in code; the audit accepts only the exact rows in a valid, unexpired file. Nothing here starts a container or approves a start.
+
 ## Still not covered by this evidence
 
 - **A real reboot** with the marker present: no reboot is performed here. It needs a separate owner approval and a disposable or planned window.

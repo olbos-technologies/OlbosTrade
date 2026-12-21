@@ -109,6 +109,8 @@ def screen(inv: dict | None) -> list[str]:
         out.append(f"  REFUSED {r['name']}  id={r['id'][:12]}  risks={','.join(r['risks']) or 'none'}  because={','.join(r['why'])}")
     if inv["unreadable"]:
         out.append("  UNREADABLE peers keep the audit refusing until they can be read.")
+    if inv["peers"]:
+        out.append(f"  proposal digest={digest(inv['peers'])}  (record it independently; the approval helper needs it as --expect-proposal-digest)")
     return out
 
 
