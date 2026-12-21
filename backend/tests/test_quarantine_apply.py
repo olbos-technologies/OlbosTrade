@@ -230,14 +230,16 @@ def _confirm(host, run_dir):
 def test_status_is_read_only_and_reports_the_state_and_members(tmp_path, monkeypatch):
     host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
     lines = qa.status(host, str(run_dir))
-    assert "quarantine: absent" in lines[0] and any("2 member(s)" in l for l in lines) and lines[-1] == "read-only; nothing was changed"
+    assert "quarantine: absent" in lines[0] and any("2 member(s)" in l for l in lines) and lines[-1] == "RESULT: containment_unverified"
     assert not [c for c in host.calls if c[0] == "nft" and c[1] in ("-f", "delete")]
     host.tables = dict(GOOD_BY_KEY)
     assert "quarantine: present" in qa.status(host, str(run_dir))[0]
+    assert qa.status(host, str(run_dir))[-1] == "RESULT: verified_present"
     host.tables[("inet", q.TABLE)] = "table inet x { TAMPERED }\n"
     assert "quarantine: other" in qa.status(host, str(run_dir))[0]
     host.members_unreadable = True
-    assert "networks: unreadable" in qa.status(host, str(run_dir))
+    lines = qa.status(host, str(run_dir))
+    assert "networks: unreadable" in lines and lines[-1] == "RESULT: containment_unverified"
 
 
 # ── install ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -518,6 +520,43 @@ def test_the_guard_fingerprints_must_equal_the_approved_ones_not_merely_stay_the
     put("policy", f"host={'0' * 64 if which == 'host' else h}\nnamespace={'0' * 64 if which == 'namespace' else n}\n")
     problems, verified = qa.verify_state(host, PLAN, owner_uid=UID, want_fp=want)
     assert "guard fingerprints are not the approved ones" in problems and verified is None
+
+
+@pytest.mark.parametrize("stage", ["syntax_check", "release"])
+@pytest.mark.parametrize("change", ["revoke", "expire", "replace"])
+def test_release_authorisation_must_remain_current_and_unchanged(tmp_path, monkeypatch, stage, change):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    path = activation(put, verified)
+    now = [NOW]
+
+    def mutate(h):
+        if change == "revoke":
+            os.remove(path)
+        elif change == "expire":
+            now[0] = NOW + 1800
+        else:
+            activation(put, verified, NOW + 900)
+
+    def at_stage(argv):
+        prefix = ["nft", "-c", "-f"] if stage == "syntax_check" else ["nft", "-f"]
+        return argv[:len(prefix)] == prefix and os.path.basename(argv[-1]) == "release.nft"
+
+    host.hooks.append((at_stage, mutate))
+    out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: now[0], owner_uid=UID,
+                     activation_file=path, enabled=True, run_dir=qa.RUN_DIR)
+    assert out.status == ("refused" if stage == "syntax_check" else "release_reverted")
+    assert host.tables == GOOD_BY_KEY
+    assert any(a[:2] == ["nft", "-f"] and os.path.basename(a[-1]) == "release.nft" for a in host.calls) == (stage == "release")
+
+
+@pytest.mark.parametrize("result,expected", [("verified_present", 0), ("containment_unverified", 1)])
+def test_status_cli_exit_signals_verified_containment_only(monkeypatch, capsys, result, expected):
+    monkeypatch.setattr(qa.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(qa.gate, "locked", lambda: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(qa, "status", lambda: ["RESULT: " + result])
+    assert qa.main(["status"]) == expected
+    assert "RESULT: " + result in capsys.readouterr().out
 
 
 def test_the_real_nft_lab_is_wired_into_ci_and_stays_synthetic():
