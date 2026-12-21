@@ -5,6 +5,7 @@ No vendor image, external route, credentials or production socket.
 """
 import json
 import ibkr_bridge_layout as filter_layout
+from ibkr_compatibility_scratch import canonical_owned
 import os
 import select
 import subprocess
@@ -231,6 +232,10 @@ def experiment(run, output, docker, dout):
         # No additional base-chain policy changes are made.
         apply(quarantine())
         chain = rules["owned_chain"]
+        # Production candidate uses a fresh nested network namespace, not a
+        # temporary chain on the real host. Compare it with the independent lab
+        # scratch chain before installing either operational rule.
+        nested_canonical = canonical_owned([], expected, inventory())
         # Independent canonical rendering in an unreferenced scratch chain.
         scratch = "BRLAB_EXPECT"
         run("iptables", "-N", scratch)
@@ -240,6 +245,9 @@ def experiment(run, output, docker, dout):
                               for line in output("iptables", "-S", scratch).splitlines())
         run("iptables", "-F", scratch)
         run("iptables", "-X", scratch)
+        if nested_canonical.splitlines() != canonical.splitlines():
+            raise AssertionError("nested scratch canonicalization disagrees with lab")
+        print("PASS nested scratch canonicalization matches independent lab chain", flush=True)
         filter_before = output("iptables", "-S")
         filter_layout.baseline(filter_before)
 
