@@ -53,10 +53,11 @@ def experiment(run, output, docker, dout):
         raise RuntimeError("iptables-nft backend required")
     # Never change sysctls to make the test pass. Docker must reproduce the
     # observed Contabo bridge-filter state inside this isolated namespace.
+    host_addresses = {BROKER: "10.47.0.1", EGRESS: "10.47.1.1"}
     for net, subnet in ((BROKER, "10.47.0.0/24"), (EGRESS, "10.47.1.0/24")):
         flags = ["--internal"] if net == BROKER else []
         docker("network", "create", "--driver", "bridge", "--ipv6=false",
-               *flags, "--subnet", subnet, "-o",
+               *flags, "--subnet", subnet, "--gateway", host_addresses[net], "-o",
                "com.docker.network.bridge.name=" + BRIDGES[net],
                "-o", "com.docker.network.bridge.enable_icc=false", net)
     if output("sysctl", "-n", "net.bridge.bridge-nf-call-iptables") != "1":
@@ -171,8 +172,22 @@ def experiment(run, output, docker, dout):
         listen(names[1], gateway, 443)
         listen(names[0], backend, 4004)
         # Host here means only the disposable outer network namespace.
-        broker_host = json.loads(dout("network", "inspect", BROKER))[0]["IPAM"]["Config"][0]["Gateway"]
-        egress_host = json.loads(dout("network", "inspect", EGRESS))[0]["IPAM"]["Config"][0]["Gateway"]
+        def bridge_host_address(net):
+            # Internal Docker networks can omit Gateway in network inspect.
+            # A container's default gateway is not the bridge's host address.
+            # Read the actual configured interface and refuse an absent or
+            # ambiguous lab fixture rather than assuming a reachable address.
+            expected = host_addresses[net]
+            links = json.loads(output("ip", "-j", "-4", "addr", "show", "dev", BRIDGES[net]))
+            actual = [(a.get("local"), a.get("prefixlen"))
+                      for link in links if link["ifname"] == BRIDGES[net]
+                      for a in link.get("addr_info", []) if a.get("family") == "inet"]
+            if actual != [(expected, 24)]:
+                raise RuntimeError(f"unexpected synthetic bridge address for {net}: {actual}")
+            return expected
+        broker_host = bridge_host_address(BROKER)
+        egress_host = bridge_host_address(EGRESS)
+        print("PASS synthetic host bridge addresses verified from kernel", flush=True)
         gateway_egress = json.loads(dout("inspect", names[1]))[0]["NetworkSettings"]["Networks"][EGRESS]["IPAddress"]
         listen(None, broker_host, 4004)
         listen(None, egress_host, 4001)
