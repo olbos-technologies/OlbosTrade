@@ -44,6 +44,9 @@ class Ops(Protocol):
 class Result:
     status: str
     reason: str
+    sealed: str | None = None
+    activation: tuple[str, int] | None = None
+    guard_fingerprints: tuple[str, str] | None = None
 
 
 def sealed_digest(plan, canonical_owned):
@@ -162,7 +165,8 @@ def install(ops: Ops, plan, canonical_owned, expected_guards, *, enabled=None,
         precondition(5)
         if ops.guard_fingerprints() != expected_guards or ops.quarantine_verified() is not True:
             raise ValueError("final guard or containment drift")
-        return Result("verified_quarantined", "all owned rules verified; quarantine retained")
+        return Result("verified_quarantined", "all owned rules verified; quarantine retained",
+                      sealed, original_activation, expected_guards)
     except Exception:
         if not guards_attempted and not filter_attempted:
             return Result("refused", "preconditions unavailable or invalid")
