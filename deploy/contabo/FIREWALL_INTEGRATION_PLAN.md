@@ -11,7 +11,7 @@ The existing Contabo VPS is shared with Coolify; the owner has accepted that pla
 | `br_netfilter` compatibility candidate (owned `DOCKER-USER` child chain, inet permits) | merged as an **offline renderer**, packet-proven only in a disposable Docker 28 lab |
 | Pre-attachment quarantine (two nft tables, unconditional drops before every permit) | merged as an **offline renderer**, lab-proven; no install, no release |
 | Exact filter-layout verifier (`ibkr_bridge_layout.py`) | merged, pure, lab-proven for install, drift and rollback |
-| Gateway start tool, its seed receipt, the cutover gate, the management exception | merged; start and apply are **disabled**; the exception is enabled in code the owner's live inventory of the four management peers passed, and the owner reports (evidence recorded on #375) that the approval file drafted by the helper is installed (mode 0400, the exact draft) and the audit's automated checks pass; the audit's manual rows are outstanding and nobody has verified them |
+| Gateway start tool, its seed receipt, the cutover gate, the management exception | merged; start and apply are **disabled**; the exception is enabled in code; the owner's live inventory of the four management peers passed, and the owner reports (evidence recorded on #375) that the approval file drafted by the helper is installed (mode 0400, the exact draft) and the audit's automated checks pass; the audit's manual rows are outstanding and nobody has verified them |
 | Host reality (owner evidence, 2026-12-20) | both empty networks created; `br_netfilter` loaded; `bridge-nf-call-*` = 1; `g4_host_netfacts` = `BLOCKED` |
 
 ## The ordering the lab fixed
