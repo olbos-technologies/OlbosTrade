@@ -149,6 +149,7 @@ def rig(tmp_path, monkeypatch, *, quarantined=True):
     monkeypatch.setattr(gate, "MARKER", put("marker", "", 0o644))
     monkeypatch.setattr(qa, "FILTER_BASELINE", put("baseline", BEFORE))
     monkeypatch.setattr(qa, "FILTER_OWNED", put("owned", OWN))
+    monkeypatch.setattr(qa, "verify_endpoint_binding", lambda *args, **kwargs: "b" * 64)
     return host, files, put, run_dir
 
 
@@ -575,3 +576,70 @@ def test_the_start_firewall_and_gate_locks_are_untouched_by_this_tool():
     assert gateway_start.START_ENABLED is False and firewall_apply.APPLY_ENABLED is False and qa.LIFECYCLE_ENABLED is False
     for module in ("firewall_apply.py", "gateway_start.py", "gateway_startup_gate.py"):
         assert "quarantine_apply" not in (pathlib.Path(qa.__file__).parent / module).read_text()
+
+
+# Endpoint-binding tests use the same production verifier with a scripted inventory.
+def test_release_endpoint_receipt_required_and_exact(monkeypatch, tmp_path):
+    host = Host(tmp_path)
+    for row in host.containers.values():
+        row["HostConfig"] = {"RestartPolicy": {"Name": "no"}}
+    host.containers[GATEWAY]["HostConfig"]["NetworkMode"] = "container:" + HOLDER
+    host.containers[HOLDER]["NetworkSettings"] = {"Networks": {ibkr_egress.BROKER: {"NetworkID": "4" * 64}}}
+    endpoint = {"backend": {"veth": "veth1"}, "gateway": {"veth": "veth2"}}
+    monkeypatch.setattr(fa, "collect_actual", lambda *a: (endpoint, "4242", "eth0"))
+    monkeypatch.setattr(fa, "collect_network_evidence", lambda *a: {"egress_id": "5" * 64})
+    readlink = lambda p: "net:[1]" if "/4242/" in p else "net:[2]"
+    guards = ("a" * 64, "b" * 64, "c" * 64)
+    def verify():
+        return qa.verify_endpoint_binding(host, PLAN, *guards, owner_uid=UID, lstat=os.lstat, readlink=readlink)
+    record = qa.endpoint_snapshot(host, PLAN, *guards, readlink=readlink)
+    monkeypatch.setattr(gate, "_bounded_trusted_bytes", lambda *a, **k: None)
+    assert verify() is None
+    monkeypatch.setattr(gate, "_bounded_trusted_bytes", lambda *a, **k: json.dumps(record).encode())
+    assert verify()
+    # Snapshot contains copied scalar identity values. Drift is refused.
+    host.containers[BACKEND]["State"]["Pid"] = 100
+    assert verify() is None
+    host.containers[BACKEND]["State"]["Pid"] = 99
+    host.containers[GATEWAY]["HostConfig"]["NetworkMode"] = "bridge"
+    assert verify() is None
+    host.containers[GATEWAY]["HostConfig"]["NetworkMode"] = "container:" + HOLDER
+    host.containers[HOLDER]["HostConfig"]["RestartPolicy"]["Name"] = "always"
+    assert verify() is None
+    host.containers[HOLDER]["HostConfig"]["RestartPolicy"]["Name"] = "no"
+    monkeypatch.setattr(fa, "collect_actual", lambda *a: ({"backend": {"veth": "changed"}, "gateway": {"veth": "veth2"}}, "4242", "eth0"))
+    assert verify() is None
+
+
+def test_endpoint_drift_blocks_release_before_delete(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    monkeypatch.setattr(qa, "verify_endpoint_binding", lambda *a, **k: None)
+    out = qa.release(host, plan=PLAN, execute=True, enabled=True, run_dir=qa.RUN_DIR)
+    assert out.status == "refused"
+    assert any("endpoint binding" in line for line in out.lines)
+    assert not any(c[:2] == ["nft", "-f"] for c in host.calls)
+
+
+def test_endpoint_reads_are_exact_and_read_only():
+    assert qa.allowed(["ip", "-j", "-d", "link", "show"])
+    assert qa.allowed(["nsenter", "-t", "4242", "-n", "ip", "-j", "addr", "show"])
+    assert qa.allowed(gate.DOCKER + ["network", "inspect", "4" * 64])
+    assert not qa.allowed(["ip", "link", "set", "eth0", "down"])
+    assert not qa.allowed(["nsenter", "-t", "4242", "-n", "ip", "addr", "flush", "dev", "eth0"])
+
+
+@pytest.mark.parametrize("stage", ["before", "after"])
+def test_endpoint_binding_drift_during_release_restores_containment(tmp_path, monkeypatch, stage):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    path = activation(put, verified)
+    calls = 0
+    def binding(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return ("b" * 64 if calls < (2 if stage == "before" else 3) else "c" * 64)
+    monkeypatch.setattr(qa, "verify_endpoint_binding", binding)
+    out = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW,
+                     owner_uid=UID, activation_file=path, enabled=True, run_dir=qa.RUN_DIR)
+    assert out.status == ("refused" if stage == "before" else "release_reverted")
+    assert host.tables == GOOD_BY_KEY
