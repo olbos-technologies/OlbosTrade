@@ -8,9 +8,8 @@ permit can override. This tool is the only code that installs or removes them, a
 * ``install`` only ever ADDS protection, so it is allowed with endpoints already attached, and before the networks or Docker exist (the tables name the
   bridges by string; the boot-time unit relies on that). The rules replace the two tables in one nft transaction
   (declare, delete, redefine) and must read back with exactly the fingerprint computed in a throwaway namespace. A rejected transaction changes
-  nothing. A read-back that differs is re-applied once; if it still differs, with no member attached the previous state is restored and confirmed,
-  and with ANY member attached nothing is removed: the result is ``containment_unverified`` (treat the bridges as unprotected and attach nothing).
-  Install never "rolls back" to an absent quarantine while an endpoint is attached.
+  nothing. A read-back that differs is re-applied once; if it still differs nothing is removed, even if the networks appeared empty.
+  Membership can change between reads. The result is ``containment_unverified`` (treat the bridges as unprotected and attach nothing).
 * ``release`` removes the two tables only after revalidating, IMMEDIATELY BEFORE: the host and namespace guard fingerprints equal the owner's
   approved ones, the iptables filter layout verifies against the recorded baseline and the owned chain, the two networks hold exactly the planned
   members, the Gateway is ``created`` and has never started, the backend's broker writes and execution are off with the manual-start marker
@@ -44,12 +43,12 @@ import ibkr_pre_attach_quarantine as q
 LIFECYCLE_ENABLED = False      # reviewed change + the owner's separate approval required to flip; asserted by tests
 TABLES = (("inet", q.TABLE), ("bridge", q.TABLE))
 RUN_DIR = "/run/olbos-quarantine"
-FILE_NAMES = ("quarantine.nft", "release.nft", "rollback.nft")
+FILE_NAMES = ("quarantine.nft", "release.nft")
 ACTIVATION_FILE = "/etc/olbos/quarantine-release-activation"
 FILTER_BASELINE = "/etc/olbos/filter-baseline.iptables"
 FILTER_OWNED = "/etc/olbos/filter-owned.iptables"
 NETWORKS = (ibkr_egress.BROKER, ibkr_egress.EGRESS)
-STATUSES = ("refused", "check_failed", "dry_run", "installed_verified", "rolled_back", "rollback_unverified", "released_verified",
+STATUSES = ("refused", "check_failed", "dry_run", "installed_verified", "released_verified",
             "release_reverted", "containment_unverified")
 SCRATCH = ("import json,subprocess,sys\n"
            "subprocess.run(['nft','-f',sys.argv[1]],check=True,capture_output=True,text=True,timeout=30)\n"
@@ -67,7 +66,7 @@ def _file_ok(path) -> bool:
 def _nft_allowed(rest: list) -> bool:
     if (len(rest) == 3 and rest[:2] == ["-c", "-f"]) or (len(rest) == 2 and rest[0] == "-f"):
         return _file_ok(rest[-1])
-    if len(rest) == 4 and rest[:2] in (["list", "table"], ["delete", "table"]):
+    if len(rest) == 4 and rest[:2] == ["list", "table"]:
         return (rest[2], rest[3]) in TABLES
     return len(rest) == 5 and rest[:3] == ["-j", "list", "table"] and ((rest[3], rest[4]) in TABLES or (rest[3], rest[4]) in fa.ALL_TABLES)
 
@@ -223,7 +222,7 @@ def _digest(text, want_fp):
 
 def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DIR) -> Outcome:
     out = Outcome()
-    changed, prior, members_attached = False, None, True
+    changed = False
     try:
         enabled = LIFECYCLE_ENABLED if enabled is None else enabled
         text = q.render()
@@ -231,7 +230,7 @@ def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DI
         path = _write(run_dir, "quarantine.nft", text)
         members = member_counts(read)
         # The tables name the bridges by string, so they can (and at boot must) be installed before the networks or Docker exist.
-        # If the members cannot be read, assume one is attached: that only makes a failed install more conservative (nothing is removed).
+        # Membership is diagnostic only. A failed install never removes protection.
         members_attached = True if members is None else any(members[n] for n in NETWORKS)
         want = expected_fingerprint(read, path)
         if not _ok(read(["nft", "-c", "-f", path])) or want is None:
@@ -250,7 +249,6 @@ def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DI
         if confirm != digest[:12]:
             out.say("REFUSED: --confirm does not match the plan digest")
             return out
-        prior = snapshots(read)
         changed = True
         r = read(["nft", "-f", path])
         if _ok(r) and installed_fingerprint(read) == want:
@@ -268,44 +266,10 @@ def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DI
         out.say(f"ERROR: {type(exc).__name__}")
         if not changed:
             return out
-        if members_attached:
-            out.status = "containment_unverified"
-            out.say("CONTAINMENT UNVERIFIED: an endpoint is attached and the quarantine could not be confirmed. Nothing was removed. "
-                    "Treat both bridges as UNPROTECTED, attach nothing further and re-check by hand.")
-            return out
-        ok = False
-        try:
-            ok = _restore_prior(read, run_dir, prior)
-        except Exception:                                       # noqa: BLE001
-            ok = False
-        out.status = "rolled_back" if ok else "rollback_unverified"
-        out.say("ROLLED BACK: the previous state of the two tables was restored and confirmed" if ok else
-                "ROLLBACK UNVERIFIED: treat the firewall as UNKNOWN and re-audit by hand.")
+        out.status = "containment_unverified"
+        out.say("CONTAINMENT UNVERIFIED: the quarantine could not be confirmed. No rollback or removal was attempted, "
+                "regardless of the previously observed membership. Treat both bridges as UNPROTECTED, attach nothing further and re-check by hand.")
         return out
-
-
-def _restore_prior(read, run_dir, prior) -> bool:
-    """Only with no member attached: put each of the two tables back as it was (or absent) and confirm by text."""
-    if prior is None:
-        return False
-    for fam, name in TABLES:
-        text = prior[(fam, name)]
-        if text is None:
-            if state_of(read, fam, name) == "exists" and not _ok(read(["nft", "delete", "table", fam, name])):
-                return False
-        else:
-            path = _write(run_dir, "rollback.nft", f"table {fam} {name}\ndelete table {fam} {name}\n{text}")
-            if not _ok(read(["nft", "-f", path])):
-                return False
-            os.remove(path)
-    return snapshots(read) == prior
-
-
-def state_of(read, fam, name) -> str:
-    r = read(["nft", "list", "table", fam, name])
-    if _ok(r):
-        return "exists"
-    return "absent" if (r is not None and r.returncode == 1 and "No such file" in (r.stderr or "")) else "unreadable"
 
 
 # ── release ──────────────────────────────────────────────────────────────────
