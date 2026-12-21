@@ -8,9 +8,8 @@ permit can override. This tool is the only code that installs or removes them, a
 * ``install`` only ever ADDS protection, so it is allowed with endpoints already attached, and before the networks or Docker exist (the tables name the
   bridges by string; the boot-time unit relies on that). The rules replace the two tables in one nft transaction
   (declare, delete, redefine) and must read back with exactly the fingerprint computed in a throwaway namespace. A rejected transaction changes
-  nothing. A read-back that differs is re-applied once; if it still differs, with no member attached the previous state is restored and confirmed,
-  and with ANY member attached nothing is removed: the result is ``containment_unverified`` (treat the bridges as unprotected and attach nothing).
-  Install never "rolls back" to an absent quarantine while an endpoint is attached.
+  nothing. A read-back that differs is re-applied once; if it still differs nothing is removed, even if the networks appeared empty.
+  Membership can change between reads. The result is ``containment_unverified`` (treat the bridges as unprotected and attach nothing).
 * ``release`` removes the two tables only after revalidating, IMMEDIATELY BEFORE: the host and namespace guard fingerprints equal the owner's
   approved ones, the iptables filter layout verifies against the recorded baseline and the owned chain, the two networks hold exactly the planned
   members, the Gateway is ``created`` and has never started, the backend's broker writes and execution are off with the manual-start marker
@@ -20,7 +19,7 @@ permit can override. This tool is the only code that installs or removes them, a
 
 DISABLED IN THIS REVISION: ``LIFECYCLE_ENABLED`` is False, so ``install`` and ``release`` plan and report only (a dry run). Enabling them is a
 reviewed change that needs the owner's separate approval. ``release`` cannot succeed until the filter baseline and the owned-chain record
-exist (written by the operational integration of the compatibility layer); without them it refuses. Every check is point-in-time: root and the
+exist (written by the operational integration of the compatibility layer), together with an approved endpoint-binding receipt. No receipt writer is provided; without one it refuses. Every check is point-in-time: root and the
 trusted Coolify plane can change rules or attach a container between two reads, which the two passes narrow and do not close.
 """
 from __future__ import annotations
@@ -44,12 +43,13 @@ import ibkr_pre_attach_quarantine as q
 LIFECYCLE_ENABLED = False      # reviewed change + the owner's separate approval required to flip; asserted by tests
 TABLES = (("inet", q.TABLE), ("bridge", q.TABLE))
 RUN_DIR = "/run/olbos-quarantine"
-FILE_NAMES = ("quarantine.nft", "release.nft", "rollback.nft")
+FILE_NAMES = ("quarantine.nft", "release.nft")
 ACTIVATION_FILE = "/etc/olbos/quarantine-release-activation"
 FILTER_BASELINE = "/etc/olbos/filter-baseline.iptables"
 FILTER_OWNED = "/etc/olbos/filter-owned.iptables"
+ENDPOINT_BINDING = "/etc/olbos/quarantine-endpoint-binding.json"
 NETWORKS = (ibkr_egress.BROKER, ibkr_egress.EGRESS)
-STATUSES = ("refused", "check_failed", "dry_run", "installed_verified", "rolled_back", "rollback_unverified", "released_verified",
+STATUSES = ("refused", "check_failed", "dry_run", "installed_verified", "released_verified",
             "release_reverted", "containment_unverified")
 SCRATCH = ("import json,subprocess,sys\n"
            "subprocess.run(['nft','-f',sys.argv[1]],check=True,capture_output=True,text=True,timeout=30)\n"
@@ -67,7 +67,7 @@ def _file_ok(path) -> bool:
 def _nft_allowed(rest: list) -> bool:
     if (len(rest) == 3 and rest[:2] == ["-c", "-f"]) or (len(rest) == 2 and rest[0] == "-f"):
         return _file_ok(rest[-1])
-    if len(rest) == 4 and rest[:2] in (["list", "table"], ["delete", "table"]):
+    if len(rest) == 4 and rest[:2] == ["list", "table"]:
         return (rest[2], rest[3]) in TABLES
     return len(rest) == 5 and rest[:3] == ["-j", "list", "table"] and ((rest[3], rest[4]) in TABLES or (rest[3], rest[4]) in fa.ALL_TABLES)
 
@@ -76,7 +76,11 @@ def allowed(argv: list) -> bool:
     """Exact templates; the only writes are ``nft -f`` of a fixed file in the private directory."""
     if not argv or not all(isinstance(a, str) for a in argv):
         return False
+    if argv == ["ip", "-j", "-d", "link", "show"]:
+        return True
     if argv[0] == "nsenter":
+        if len(argv) == 8 and argv[1] == "-t" and _PID.fullmatch(argv[2]) and argv[3:] == ["-n", "ip", "-j", "addr", "show"]:
+            return True
         return (len(argv) == 10 and argv[1] == "-t" and _PID.fullmatch(argv[2]) is not None and argv[3] == "-n" and argv[4] == "nft"
                 and argv[5:8] == ["-j", "list", "table"] and (argv[8], argv[9]) in fa.NS_TABLES)
     if argv[0] == "nft":
@@ -87,7 +91,7 @@ def allowed(argv: list) -> bool:
         return len(argv) == 7 and argv[1:6] == ["--net", "python3", "-I", "-c", SCRATCH] and _file_ok(argv[6])
     if argv[:3] == gate.DOCKER:
         rest = argv[3:]
-        return ((len(rest) == 3 and rest[:2] == ["network", "inspect"] and rest[2] in NETWORKS)
+        return ((len(rest) == 3 and rest[:2] == ["network", "inspect"] and (rest[2] in NETWORKS or _FULL.fullmatch(rest[2]) is not None))
                 or (len(rest) == 4 and rest[:3] == ["inspect", "--type", "container"] and _FULL.fullmatch(rest[3]) is not None))
     return False
 
@@ -153,7 +157,9 @@ def member_counts(read):
         data = _json(read(gate.DOCKER + ["network", "inspect", name]))
         if not (isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict)):
             return None
-        members = data[0].get("Containers")
+        if "Containers" not in data[0]:
+            return None
+        members = data[0]["Containers"]
         if members is not None and not isinstance(members, dict):
             return None
         out[name] = set(members or {})
@@ -196,7 +202,7 @@ def _reinstall(read, run_dir, text, want_fp):
 # ── status ───────────────────────────────────────────────────────────────────
 
 def status(read=run, run_dir=RUN_DIR) -> list[str]:
-    """Read-only report. Never changes anything."""
+    """Read-only network report; creates private scratch files and a temporary namespace."""
     lines = []
     try:
         _prepare_dir(run_dir)
@@ -211,7 +217,8 @@ def status(read=run, run_dir=RUN_DIR) -> list[str]:
     else:
         for name in NETWORKS:
             lines.append(f"network {name}: {len(members[name])} member(s)")
-    lines.append("read-only; nothing was changed")
+    lines.append("read-only; no live network rules were changed")
+    lines.append("RESULT: verified_present" if st == "present" and members is not None else "RESULT: containment_unverified")
     return lines
 
 
@@ -223,7 +230,7 @@ def _digest(text, want_fp):
 
 def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DIR) -> Outcome:
     out = Outcome()
-    changed, prior, members_attached = False, None, True
+    changed = False
     try:
         enabled = LIFECYCLE_ENABLED if enabled is None else enabled
         text = q.render()
@@ -231,7 +238,7 @@ def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DI
         path = _write(run_dir, "quarantine.nft", text)
         members = member_counts(read)
         # The tables name the bridges by string, so they can (and at boot must) be installed before the networks or Docker exist.
-        # If the members cannot be read, assume one is attached: that only makes a failed install more conservative (nothing is removed).
+        # Membership is diagnostic only. A failed install never removes protection.
         members_attached = True if members is None else any(members[n] for n in NETWORKS)
         want = expected_fingerprint(read, path)
         if not _ok(read(["nft", "-c", "-f", path])) or want is None:
@@ -250,7 +257,6 @@ def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DI
         if confirm != digest[:12]:
             out.say("REFUSED: --confirm does not match the plan digest")
             return out
-        prior = snapshots(read)
         changed = True
         r = read(["nft", "-f", path])
         if _ok(r) and installed_fingerprint(read) == want:
@@ -268,50 +274,99 @@ def install(read=run, *, execute=False, confirm="", enabled=None, run_dir=RUN_DI
         out.say(f"ERROR: {type(exc).__name__}")
         if not changed:
             return out
-        if members_attached:
-            out.status = "containment_unverified"
-            out.say("CONTAINMENT UNVERIFIED: an endpoint is attached and the quarantine could not be confirmed. Nothing was removed. "
-                    "Treat both bridges as UNPROTECTED, attach nothing further and re-check by hand.")
-            return out
-        ok = False
-        try:
-            ok = _restore_prior(read, run_dir, prior)
-        except Exception:                                       # noqa: BLE001
-            ok = False
-        out.status = "rolled_back" if ok else "rollback_unverified"
-        out.say("ROLLED BACK: the previous state of the two tables was restored and confirmed" if ok else
-                "ROLLBACK UNVERIFIED: treat the firewall as UNKNOWN and re-audit by hand.")
+        out.status = "containment_unverified"
+        out.say("CONTAINMENT UNVERIFIED: the quarantine could not be confirmed. No rollback or removal was attempted, "
+                "regardless of the previously observed membership. Treat both bridges as UNPROTECTED, attach nothing further and re-check by hand.")
         return out
-
-
-def _restore_prior(read, run_dir, prior) -> bool:
-    """Only with no member attached: put each of the two tables back as it was (or absent) and confirm by text."""
-    if prior is None:
-        return False
-    for fam, name in TABLES:
-        text = prior[(fam, name)]
-        if text is None:
-            if state_of(read, fam, name) == "exists" and not _ok(read(["nft", "delete", "table", fam, name])):
-                return False
-        else:
-            path = _write(run_dir, "rollback.nft", f"table {fam} {name}\ndelete table {fam} {name}\n{text}")
-            if not _ok(read(["nft", "-f", path])):
-                return False
-            os.remove(path)
-    return snapshots(read) == prior
-
-
-def state_of(read, fam, name) -> str:
-    r = read(["nft", "list", "table", fam, name])
-    if _ok(r):
-        return "exists"
-    return "absent" if (r is not None and r.returncode == 1 and "No such file" in (r.stderr or "")) else "unreadable"
 
 
 # ── release ──────────────────────────────────────────────────────────────────
 
 def activation_digest(verified: str, expires: int) -> str:
     return hashlib.sha256(f"quarantine-release|{verified}|{expires}".encode()).hexdigest()
+
+
+def endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, *, readlink=os.readlink):
+    """Read exact process, endpoint, and guard identities; never derive an approval here."""
+    ids = [plan[k] for k in ("holder_id", "backend_id", "gateway_id")]
+    if len(set(ids)) != 3 or not all(_FULL.fullmatch(i) for i in ids):
+        raise ValueError("distinct exact container identities required")
+
+    def containers():
+        rows = []
+        for ident in ids:
+            data = _json(read(gate.DOCKER + ["inspect", "--type", "container", ident]))
+            if not isinstance(data, list) or len(data) != 1 or data[0]["Id"] != ident:
+                raise ValueError("container identity unreadable")
+            row = data[0]
+            if row["HostConfig"]["RestartPolicy"]["Name"] != "no":
+                raise ValueError("restart policy drift")
+            rows.append(row)
+        holder, backend, gateway = rows
+        identities = []
+        for row in (holder, backend):
+            st = row["State"]
+            pid = st["Pid"]
+            started = st["StartedAt"]
+            if (st["Running"] is not True or st["Status"] != "running" or type(pid) is not int
+                    or pid <= 1 or not isinstance(started, str) or not started
+                    or started.startswith("0001-")):
+                raise ValueError("endpoint process not verified")
+            ns = gs._netns(readlink, str(pid))
+            if ns is None:
+                raise ValueError("namespace identity unreadable")
+            identities.append(dict(id=row["Id"], pid=pid, started=started, netns=ns))
+        if identities[0]["netns"] == identities[1]["netns"]:
+            raise ValueError("backend and holder share namespace")
+        st = gateway["State"]
+        if (st["Running"] is not False or st["Status"] != "created" or st["Pid"] != 0
+                or st["StartedAt"] != "0001-01-01T00:00:00Z"
+                or gateway["HostConfig"]["NetworkMode"] != "container:" + ids[0]):
+            raise ValueError("Gateway namespace or lifecycle drift")
+        network = holder["NetworkSettings"]["Networks"][ibkr_egress.BROKER]["NetworkID"]
+        if not _FULL.fullmatch(network):
+            raise ValueError("broker network identity unreadable")
+        return identities, network
+
+    before, network = containers()
+    actual, pid, iface = fa.collect_actual(read, network, ids[1], ids[0])
+    facts = fa.collect_network_evidence(read, actual, ids[0], pid)
+    if pid != str(before[0]["pid"]) or containers() != (before, network):
+        raise ValueError("endpoint process changed during collection")
+    return {"schema": 1, "processes": before, "gateway_id": ids[2], "network": network,
+            "actual": actual, "holder_interface": iface, "network_evidence": facts,
+            "host": host_fp, "namespace": ns_fp, "filter_layout": layout_digest}
+
+
+def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_uid, lstat, readlink=os.readlink):
+    """Compare to the trusted receipt of the independently approved firewall plan.
+
+    The future installer must bind its verified, rendered policy to these exact fields.
+    This module cannot create/approve a receipt or release without it.
+    """
+    try:
+        if not all(isinstance(v, str) and _FULL.fullmatch(v) for v in (host_fp, ns_fp, layout_digest)):
+            return None
+        raw = gate._bounded_trusted_bytes(ENDPOINT_BINDING, owner_uid, lstat, private=True)
+        if raw is None:
+            return None
+
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate receipt key")
+                result[key] = value
+            return result
+
+        recorded = json.loads(raw, object_pairs_hook=unique)
+        actual = endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, readlink=readlink)
+        canonical = json.dumps(actual, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if json.dumps(recorded, sort_keys=True, separators=(",", ":"), allow_nan=False) != canonical:
+            return None
+        return hashlib.sha256(("quarantine-endpoints|" + canonical).encode()).hexdigest()
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError, RuntimeError):
+        return None
 
 
 def verify_state(read, plan, *, owner_uid=0, lstat=os.lstat, want_fp=None, expect="present"):
@@ -371,7 +426,10 @@ def verify_state(read, plan, *, owner_uid=0, lstat=os.lstat, want_fp=None, expec
             layout_digest = layout.verify_installed(baseline.decode(), observed.stdout, owned.decode())
         except (ValueError, UnicodeDecodeError):
             problems.append("iptables filter layout does not verify")
-    verified = hashlib.sha256(json.dumps([plan["holder_id"], plan["backend_id"], plan["gateway_id"], host_fp, ns_fp, layout_digest, pid],
+    binding = verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, owner_uid=owner_uid, lstat=lstat)
+    if binding is None:
+        problems.append("approved live endpoint binding missing or mismatched")
+    verified = hashlib.sha256(json.dumps([plan["holder_id"], plan["backend_id"], plan["gateway_id"], host_fp, ns_fp, layout_digest, pid, binding],
                                          sort_keys=True).encode()).hexdigest()
     return problems, (None if problems else verified)
 
@@ -392,9 +450,12 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
         if problems:
             out.say("REFUSED: " + "; ".join(problems))
             return out
-        out.say(f"verified state {verified[:12]}: guards, filter layout, members, never-started Gateway and disabled workload all check out")
+        out.say(f"verified state {verified[:12]}: guards, filter layout, endpoint binding, members, never-started Gateway and disabled workload all check out")
+
+        original_activation = None
 
         def authorised(label, v):
+            nonlocal original_activation
             d, expires = gs._activation(activation_file, owner_uid, lstat)
             now = clock()
             if d is None:
@@ -403,7 +464,10 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
                 out.say(f"REFUSED ({label}): the activation has expired, or is valid for more than one hour")
             elif d != activation_digest(v, expires):
                 out.say(f"REFUSED ({label}): the activation does not bind this verified state")
+            elif original_activation is not None and (d, expires) != original_activation:
+                out.say(f"REFUSED ({label}): activation changed during release; require a new attempt")
             else:
+                original_activation = (d, expires)
                 return True
             return False
         if not authorised("first check", verified):
@@ -418,21 +482,21 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
         if confirm != verified[:12]:
             out.say("REFUSED: --confirm does not match the verified-state digest")
             return out
+        release_file = _write(run_dir, "release.nft", "".join(f"delete table {fam} {name}\n" for fam, name in TABLES))
+        if not _ok(read(["nft", "-c", "-f", release_file])):
+            out.status = "check_failed"
+            out.say("CHECK FAILED: the release transaction did not validate; nothing was changed")
+            return out
         problems2, verified2 = verify_state(read, plan, owner_uid=owner_uid, lstat=lstat, want_fp=want, expect="present")
         if problems2 or verified2 != verified:
             out.say("REFUSED: the state changed between the first check and the moment of releasing")
             return out
         if not authorised("immediately before releasing", verified2):
             return out
-        release_file = _write(run_dir, "release.nft", "".join(f"delete table {fam} {name}\n" for fam, name in TABLES))
-        if not _ok(read(["nft", "-c", "-f", release_file])):
-            out.status = "check_failed"
-            out.say("CHECK FAILED: the release transaction did not validate; nothing was changed")
-            return out
         changed = True
         r = read(["nft", "-f", release_file])
         problems3, verified3 = verify_state(read, plan, owner_uid=owner_uid, lstat=lstat, want_fp=want, expect="absent")
-        if _ok(r) and not problems3 and verified3 == verified:
+        if _ok(r) and not problems3 and verified3 == verified and authorised("after releasing", verified3):
             out.status = "released_verified"
             out.say("released: the two quarantine tables are gone and every check passed again; the Gateway start is still refused until its own gate and activation pass")
             return out
@@ -469,8 +533,9 @@ def main(argv=None) -> int:
         return 2
     try:
         if args.command == "status":
-            print("\n".join(status()))
-            return 0
+            lines = status()
+            print("\n".join(lines))
+            return 0 if lines[-1] == "RESULT: verified_present" else 1
         if args.command == "install":
             out = install(execute=args.execute, confirm=args.confirm)
         else:
