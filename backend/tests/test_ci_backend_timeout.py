@@ -43,5 +43,11 @@ def test_the_other_jobs_keep_their_limits():
 
 def test_the_backend_job_still_runs_the_whole_app_suite_under_coverage():
     body = _jobs()["backend-tests"]
-    assert "pytest --cov=app --cov-report=term-missing" in body
-    assert "95" in body                          # the hard coverage gate for the risk modules is still wired in
+    # Keep full-suite coverage as well as the explicit settings that ensure
+    # subprocesses measure branches using the same configuration as pytest.
+    flags = '--cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing'
+    assert f"pytest --cov=app {flags} 2>&1 | tee app-tests.log" in body
+    assert body.count(f"{flags} --cov-fail-under=95") == 6
+    assert "set -o pipefail" in body
+    assert "Coverage subprocess branch/config regression" in body
+    assert "PASS child process in another cwd records both branch arcs" in body
