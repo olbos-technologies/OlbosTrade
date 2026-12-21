@@ -105,11 +105,6 @@ class Host:
                     self.tables = {t: None for t in qa.TABLES}
                     self.released = True
                 return cp(0)
-            if name == "rollback.nft":
-                text = pathlib.Path(rest[1]).read_text()
-                head = text.split("\n", 2)
-                self.tables[(head[0].split()[1], head[0].split()[2])] = head[2]
-                return cp(0)
         if rest[0] == "delete":
             self.tables[(rest[2], rest[3])] = None
             return cp(0)
@@ -172,7 +167,7 @@ def _qfile(host):
     d.mkdir(mode=0o700, exist_ok=True)
     p = d / "probe.nft"
     p.write_text("x")
-    qa.FILE_NAMES = ("quarantine.nft", "release.nft", "rollback.nft", "probe.nft")
+    qa.FILE_NAMES = ("quarantine.nft", "release.nft", "probe.nft")
     return str(p)
 
 
@@ -185,7 +180,7 @@ def restore_names():
 
 def do_release(host, put, tmp_path, *, enabled=True, execute=True, confirm=None, activation_expires=NOW + 1800, act=True, **kw):
     verified = verified_digest(host)
-    qa.FILE_NAMES = ("quarantine.nft", "release.nft", "rollback.nft", "probe.nft")
+    qa.FILE_NAMES = ("quarantine.nft", "release.nft", "probe.nft")
     path = activation(put, verified, activation_expires) if act else str(tmp_path / "missing")
     return qa.release(host, plan=PLAN, execute=execute, confirm=verified[:12] if confirm is None else confirm, clock=lambda: NOW, owner_uid=UID,
                       activation_file=path, enabled=enabled, run_dir=qa.RUN_DIR, **kw), verified
@@ -200,12 +195,12 @@ def test_the_lifecycle_ships_disabled():
 def test_the_command_allowlist_is_exact():
     d = qa.RUN_DIR
     good = [["nft", "-f", f"{d}/quarantine.nft"], ["nft", "-c", "-f", f"{d}/release.nft"], ["nft", "list", "table", "inet", q.TABLE],
-            ["nft", "delete", "table", "bridge", q.TABLE], ["nft", "-j", "list", "table", "inet", "olbos_ibkr_guard"], ["iptables", "-S"],
+            ["nft", "-j", "list", "table", "inet", "olbos_ibkr_guard"], ["iptables", "-S"],
             ["nsenter", "-t", "4242", "-n", "nft", "-j", "list", "table", "inet", "olbos_ibkr_namespace"],
             gate.DOCKER + ["network", "inspect", ibkr_egress.BROKER], gate.DOCKER + ["inspect", "--type", "container", "a" * 64]]
     for argv in good:
         assert qa.allowed(argv), argv
-    bad = [["nft", "-f", "/tmp/x.nft"], ["nft", "-f", f"{d}/other.nft"], ["nft", "flush", "ruleset"], ["nft", "delete", "table", "inet", "olbos_ibkr_guard"],
+    bad = [["nft", "delete", "table", "bridge", q.TABLE], ["nft", "-f", f"{d}/rollback.nft"], ["nft", "-f", "/tmp/x.nft"], ["nft", "-f", f"{d}/other.nft"], ["nft", "flush", "ruleset"], ["nft", "delete", "table", "inet", "olbos_ibkr_guard"],
            ["nft", "delete", "table", "inet", "filter"], ["iptables", "-F"], ["iptables", "-D", "FORWARD", "1"], ["nft", "-f", f"{d}/quarantine.nft", "x"],
            gate.DOCKER + ["start", "a" * 64], gate.DOCKER + ["stop", "a" * 64], gate.DOCKER + ["network", "rm", ibkr_egress.BROKER],
            gate.DOCKER + ["network", "inspect", "bridge"], gate.DOCKER + ["inspect", "--type", "container", "short"],
@@ -289,15 +284,20 @@ def test_a_first_readback_difference_is_re_applied_once(tmp_path, monkeypatch):
     assert out.status == "installed_verified" and "one re-apply" in "\n".join(out.lines)
 
 
-def test_an_unverifiable_install_with_no_member_restores_the_previous_state_and_confirms_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("late_member", [False, True])
+def test_failed_install_never_removes_quarantine_even_if_initially_empty(tmp_path, monkeypatch, late_member):
     host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
     host.members = {n: set() for n in qa.NETWORKS}
-    host.tables[("inet", q.TABLE)] = "table inet olbos_ibkr_quarantine { OLD }\n"            # a different earlier state of one table
     host.install_effect = "bad"
     confirm = _confirm(host, run_dir)
+    if late_member:
+        host.hooks.append((lambda a: a[:2] == ["nft", "-f"],
+                           lambda h: h.members[ibkr_egress.BROKER].add(HOLDER)))
     out = qa.install(host, execute=True, confirm=confirm, enabled=True, run_dir=str(run_dir))
-    assert out.status == "rolled_back"
-    assert host.tables[("inet", q.TABLE)].endswith("{ OLD }\n") and host.tables[("bridge", q.TABLE)] is None
+    assert out.status == "containment_unverified"
+    assert all(v is not None for v in host.tables.values())
+    assert not [c for c in host.calls if c[:2] == ["nft", "delete"]]
+    assert not [c for c in host.calls if os.path.basename(c[-1]) == "rollback.nft"]
 
 
 @pytest.mark.parametrize("effect", [{"install_effect": "bad"}, {"install_rc": 1}])
@@ -314,13 +314,14 @@ def test_an_unverifiable_install_with_a_member_attached_removes_nothing(tmp_path
         assert host.tables == before                                                       # a rejected transaction changes nothing
 
 
-def test_a_rolled_back_install_with_an_unconfirmed_restore_says_unknown(tmp_path, monkeypatch):
+def test_failed_install_with_unreadable_membership_removes_nothing(tmp_path, monkeypatch):
     host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
-    host.members = {n: set() for n in qa.NETWORKS}
+    host.members_unreadable = True
     host.install_effect = "bad"
-    monkeypatch.setattr(qa, "_restore_prior", lambda *a, **k: False)
     out = qa.install(host, execute=True, confirm=_confirm(host, run_dir), enabled=True, run_dir=str(run_dir))
-    assert out.status == "rollback_unverified" and "UNKNOWN" in "\n".join(out.lines)
+    assert out.status == "containment_unverified"
+    assert all(v is not None for v in host.tables.values())
+    assert not [c for c in host.calls if c[:2] == ["nft", "delete"]]
 
 
 # ── release ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -479,7 +480,7 @@ def test_release_never_starts_a_container_or_touches_another_table(tmp_path, mon
     assert "docker start" not in joined and "docker stop" not in joined and "flush" not in joined
     for c in host.calls:
         if c[0] == "nft" and c[1] in ("-f", "delete"):
-            assert os.path.basename(c[-1]) in ("quarantine.nft", "release.nft", "rollback.nft") or c[-1] == q.TABLE
+            assert os.path.basename(c[-1]) in ("quarantine.nft", "release.nft") or c[-1] == q.TABLE
 
 
 def test_main_refuses_without_root_and_a_release_needs_full_ids(capsys, monkeypatch):
