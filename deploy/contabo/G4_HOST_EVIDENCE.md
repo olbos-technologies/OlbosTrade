@@ -69,7 +69,7 @@ application bind) and `/etc/cron.d/staticroute` by exact content, subject to rev
 `management_approval_draft.py` turns the inventory proposal into the approval document. It never writes the approval path, never installs, and never enables anything.
 The proposal's own digest only shows the file is consistent; its AUTHENTICITY is the digest you record independently, so the drafting takes two runs.
 
-Run 1 shows the proposal and its digest (read-only). Compare the rows with the inventory you reviewed, and record the digest where you keep evidence (for example a comment on the PR):
+Run 1 collects a fresh inventory and writes a private proposal only, then shows its digest. Compare the live rows with the exact identities you reviewed and record the digest from the live inventory independently (for example in your private evidence log). If the identities differ, stop for a new owner review. Do not take the expected digest solely from an old proposal without an independently recorded digest.
 
 ```bash
 set -euo pipefail
@@ -78,7 +78,8 @@ WORK="$(mktemp -d /root/olbos-approval.XXXXXX)"
 git clone -q https://github.com/olbos-technologies/OlbosTrade "$WORK/repo"
 git -C "$WORK/repo" checkout -q --detach "$COMMIT"
 test "$(git -C "$WORK/repo" rev-parse HEAD)" = "$COMMIT"
-python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal /root/olbos-management-proposal-dac3616a.json --show
+python3 "$WORK/repo/deploy/contabo/management_inventory.py" --write "$WORK/proposal.json"
+python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal "$WORK/proposal.json" --show
 echo "WORK=$WORK"
 ```
 
@@ -92,7 +93,7 @@ CRON_SHA="<the sha256 of /etc/cron.d/staticroute you accept, 64 hex characters>"
 cat /etc/cron.d/staticroute
 sha256sum /etc/cron.d/staticroute
 install -d -m 0700 -o root -g root /root/olbos-review
-python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal /root/olbos-management-proposal-dac3616a.json \
+python3 "$WORK/repo/deploy/contabo/management_approval_draft.py" --proposal "$WORK/proposal.json" \
   --expect-proposal-digest "$PROPOSAL_DIGEST" --expect-cron-sha256 "$CRON_SHA" --days 7 --out "/root/olbos-review/management-exception.$(date -u +%Y%m%dT%H%M%SZ).draft.json"
 ```
 
@@ -109,9 +110,23 @@ DEST=/etc/olbos/management-exception.json
 test -f "$DRAFT"
 test ! -L "$DRAFT"
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then echo "refused: $DEST already exists; remove or replace it by an explicit decision, never here" >&2; exit 1; fi
-install -o root -g root -m 0400 "$DRAFT" "$DEST"
+test "$(id -u)" = 0
+PARENT=/etc/olbos
+for DIR in /etc "$PARENT"; do
+  test -d "$DIR"
+  test ! -L "$DIR"
+  test "$(stat -c '%u' "$DIR")" = 0
+  MODE="$(stat -c '%a' "$DIR")"
+  test "$((8#$MODE & 022))" = 0
+done
+TEMP="$(mktemp "$PARENT/.management-exception.XXXXXX")"
+trap 'rm -f -- "$TEMP"' EXIT
+install -o root -g root -m 0400 -- "$DRAFT" "$TEMP"
+ln -T -- "$TEMP" "$DEST"
 ls -l "$DEST"
 ```
+
+The temporary file is created in the trusted destination directory, and the hard link publishes it atomically without replacing any existing file, directory or symlink, including one created after the initial check. The trap removes only the unique temporary path. If publication fails, stop; do not retry by overwriting.
 
 The exception is enabled in code; the audit accepts only the exact rows in a valid, unexpired file. Nothing here starts a container or approves a start.
 
