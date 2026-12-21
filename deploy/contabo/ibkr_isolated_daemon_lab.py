@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from ibkr_dns_capture import SERVER, QUERY
+from ibkr_br_netfilter_lab import experiment as bridge_compatibility_experiment
 from ibkr_guard import fingerprint
 from ibkr_ops46_inventory import collect
 from ibkr_ops46_endpoint import validate
@@ -337,6 +338,7 @@ def main():
                 raise AssertionError("namespace tampering admitted workload")
             assert dout("inspect","-f","{{.State.Running}}","probe")=="false"
             print("PASS actual Docker namespace DNS containment after restart",flush=True)
+            bridge_compatibility_experiment(run, output, docker, dout)
         except Exception:
             daemonlog.flush()
             daemonlog.seek(0)

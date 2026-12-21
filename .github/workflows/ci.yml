@@ -163,6 +163,74 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Coverage subprocess branch/config regression
+        # WHY the coverage flags below changed (added with the OPS-4 firewall
+        # compatibility lab, which runs real child processes in other working
+        # directories): pytest-cov 5's child-process bootstrap only exports a
+        # real config path to the children when --cov-config names it
+        # explicitly, and its branch-measurement flag is only set by
+        # --cov-branch. Without both, a child that changes directory measures
+        # lines but silently not branches, or reads no config at all, so the
+        # reported number is not the number the gate claims to enforce.
+        # Every hard gate and the whole-app step therefore name the config and
+        # branch measurement explicitly. NO THRESHOLD CHANGED: the six hard
+        # gates still fail under 95 and the whole-app ratchet floor is still
+        # fail_under = 65 in pyproject.toml; what changed is only that the
+        # measured figure now counts untaken branches as well as lines. This
+        # step is the regression test for the flags: it fails if a child in
+        # another cwd records no branch arcs.
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+          from coverage import CoverageData
+
+          config = Path("pyproject.toml").resolve(strict=True)
+          with tempfile.TemporaryDirectory(prefix="olbos-cov-probe-") as tmp:
+              root = Path(tmp)
+              source = root / "src"
+              source.mkdir()
+              child = root / "child"
+              child.mkdir()
+              module = source / "branch_probe.py"
+              module.write_text(
+                  "def choose(flag):\n"
+                  "    if flag:\n"
+                  "        return 1\n"
+                  "    return 0\n"
+                  "assert choose(True) == 1\n"
+                  "assert choose(False) == 0\n"
+              )
+              test = root / "test_child.py"
+              test.write_text(
+                  "import os, subprocess, sys\n"
+                  "def test_child():\n"
+                  f"    assert os.environ['COV_CORE_CONFIG'] == {str(config)!r}\n"
+                  "    assert os.environ['COV_CORE_BRANCH'] == 'enabled'\n"
+                  f"    subprocess.run([sys.executable, {str(module)!r}], "
+                  f"cwd={str(child)!r}, check=True)\n"
+              )
+              data_file = root / ".coverage"
+              env = dict(os.environ, COVERAGE_FILE=str(data_file))
+              subprocess.run(
+                  [sys.executable, "-m", "pytest", "-c", str(config), str(test),
+                   "--cov-config", str(config), "--cov-branch",
+                   f"--cov={source}", "--cov-report=term-missing",
+                   "--cov-fail-under=95"],
+                  env=env, check=True,
+              )
+              data = CoverageData(basename=str(data_file))
+              data.read()
+              if not data.has_arcs():
+                  raise SystemExit("subprocess coverage is not branch coverage")
+              arcs = set(data.arcs(str(module.resolve())) or [])
+              if not {(2, 3), (2, 4)} <= arcs:
+                  raise SystemExit("missing child-only branch coverage arcs")
+              print("PASS child process in another cwd records both branch arcs")
+          PY
       - name: New/critical modules — hard 95% gate
         run: >
           pytest tests/test_trade_frequency_controller.py tests/test_symphony.py
@@ -215,7 +283,7 @@ jobs:
           --cov=app.services.research_lab
           --cov=app.services.feature_store
           --cov=app.services.strategy_registry
-          --cov-report=term-missing --cov-fail-under=95
+          --cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing --cov-fail-under=95
       - name: Broker OAuth — hard 95% gate
         run: >
           pytest tests/test_broker_oauth.py tests/test_broker_connection_health.py tests/test_broker_paper_snapshot.py tests/test_broker_paper_preflight.py
@@ -225,27 +293,27 @@ jobs:
           --cov=app.services.broker_connection_health
           --cov=app.api.routes.broker_oauth
           --cov=app.api.broker_oauth_redaction
-          --cov-report=term-missing --cov-fail-under=95
+          --cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing --cov-fail-under=95
       - name: Read-only Flex intake — hard 95% gate
         run: >
           python -m pytest tests/test_ibkr_flex_intake.py
           --cov=app.services.ibkr_flex_intake --cov=scripts.inspect_ibkr_flex
-          --cov-report=term-missing --cov-fail-under=95
+          --cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing --cov-fail-under=95
       - name: Authoritative read-only reconciliation — hard 95% gate
         run: >
           python -m pytest tests/test_authoritative_reconciliation.py
           --cov=app.services.authoritative_reconciliation
-          --cov-report=term-missing --cov-fail-under=95
+          --cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing --cov-fail-under=95
       - name: Protective-stop attestation — hard 95% gate
         run: >
           python -m pytest tests/test_protective_stop_attestation.py
           --cov=app.services.protective_stop_attestation
-          --cov-report=term-missing --cov-fail-under=95
+          --cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing --cov-fail-under=95
       - name: History import staging — hard 95% gate
         run: >
           python -m pytest tests/test_history_import_staging.py
           --cov=app.services.history_import_staging
-          --cov-report=term-missing --cov-fail-under=95
+          --cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing --cov-fail-under=95
       - name: PostgreSQL-backed tests must RUN, not skip
         # These skip silently when OLBOS_TEST_DATABASE_URL is not reaching
         # them, and a skipped test is a green tick that proves nothing — which
@@ -352,7 +420,7 @@ jobs:
         # not a test failure, so without this gate it would come back unnoticed.
         run: |
           set -o pipefail
-          pytest --cov=app --cov-report=term-missing 2>&1 | tee app-tests.log
+          pytest --cov=app --cov-config="$PWD/pyproject.toml" --cov-branch --cov-report=term-missing 2>&1 | tee app-tests.log
           if grep -q "Task was destroyed but it is pending" app-tests.log; then
             echo "::error::A test leaked pending asyncio tasks."
             grep -c "Task was destroyed but it is pending" app-tests.log
