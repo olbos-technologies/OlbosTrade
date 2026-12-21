@@ -17,8 +17,7 @@ into the approval document ``management_exception.load_snapshot`` reads:
   itself; it is then re-loaded through the very function the audit uses and the loaded peer rows (every field) and the cron path and hash must equal
   the drafted ones exactly, not just in name.
 
-Installing the draft as ``/etc/olbos/management-exception.json`` (root-owned, 0400/0600) is the owner's own act, after reading it. The exception stays disabled
-in code until a separate reviewed change enables it; neither this tool nor the file starts, stops or changes anything.
+Installing the draft as ``/etc/olbos/management-exception.json`` (root-owned, 0400/0600) is the owner's own act, after reading it. The exception is enabled in code, but accepts only a valid, unexpired, exact-identity approval; neither this tool nor installing the file authorizes a Gateway start.
 """
 from __future__ import annotations
 
