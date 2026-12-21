@@ -152,7 +152,9 @@ def member_counts(read):
         data = _json(read(gate.DOCKER + ["network", "inspect", name]))
         if not (isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict)):
             return None
-        members = data[0].get("Containers")
+        if "Containers" not in data[0]:
+            return None
+        members = data[0]["Containers"]
         if members is not None and not isinstance(members, dict):
             return None
         out[name] = set(members or {})
@@ -195,7 +197,7 @@ def _reinstall(read, run_dir, text, want_fp):
 # ── status ───────────────────────────────────────────────────────────────────
 
 def status(read=run, run_dir=RUN_DIR) -> list[str]:
-    """Read-only report. Never changes anything."""
+    """Read-only network report; creates private scratch files and a temporary namespace."""
     lines = []
     try:
         _prepare_dir(run_dir)
@@ -210,7 +212,8 @@ def status(read=run, run_dir=RUN_DIR) -> list[str]:
     else:
         for name in NETWORKS:
             lines.append(f"network {name}: {len(members[name])} member(s)")
-    lines.append("read-only; nothing was changed")
+    lines.append("read-only; no live network rules were changed")
+    lines.append("RESULT: verified_present" if st == "present" and members is not None else "RESULT: containment_unverified")
     return lines
 
 
@@ -358,7 +361,10 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
             return out
         out.say(f"verified state {verified[:12]}: guards, filter layout, members, never-started Gateway and disabled workload all check out")
 
+        original_activation = None
+
         def authorised(label, v):
+            nonlocal original_activation
             d, expires = gs._activation(activation_file, owner_uid, lstat)
             now = clock()
             if d is None:
@@ -367,7 +373,10 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
                 out.say(f"REFUSED ({label}): the activation has expired, or is valid for more than one hour")
             elif d != activation_digest(v, expires):
                 out.say(f"REFUSED ({label}): the activation does not bind this verified state")
+            elif original_activation is not None and (d, expires) != original_activation:
+                out.say(f"REFUSED ({label}): activation changed during release; require a new attempt")
             else:
+                original_activation = (d, expires)
                 return True
             return False
         if not authorised("first check", verified):
@@ -382,21 +391,21 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
         if confirm != verified[:12]:
             out.say("REFUSED: --confirm does not match the verified-state digest")
             return out
+        release_file = _write(run_dir, "release.nft", "".join(f"delete table {fam} {name}\n" for fam, name in TABLES))
+        if not _ok(read(["nft", "-c", "-f", release_file])):
+            out.status = "check_failed"
+            out.say("CHECK FAILED: the release transaction did not validate; nothing was changed")
+            return out
         problems2, verified2 = verify_state(read, plan, owner_uid=owner_uid, lstat=lstat, want_fp=want, expect="present")
         if problems2 or verified2 != verified:
             out.say("REFUSED: the state changed between the first check and the moment of releasing")
             return out
         if not authorised("immediately before releasing", verified2):
             return out
-        release_file = _write(run_dir, "release.nft", "".join(f"delete table {fam} {name}\n" for fam, name in TABLES))
-        if not _ok(read(["nft", "-c", "-f", release_file])):
-            out.status = "check_failed"
-            out.say("CHECK FAILED: the release transaction did not validate; nothing was changed")
-            return out
         changed = True
         r = read(["nft", "-f", release_file])
         problems3, verified3 = verify_state(read, plan, owner_uid=owner_uid, lstat=lstat, want_fp=want, expect="absent")
-        if _ok(r) and not problems3 and verified3 == verified:
+        if _ok(r) and not problems3 and verified3 == verified and authorised("after releasing", verified3):
             out.status = "released_verified"
             out.say("released: the two quarantine tables are gone and every check passed again; the Gateway start is still refused until its own gate and activation pass")
             return out
@@ -433,8 +442,9 @@ def main(argv=None) -> int:
         return 2
     try:
         if args.command == "status":
-            print("\n".join(status()))
-            return 0
+            lines = status()
+            print("\n".join(lines))
+            return 0 if lines[-1] == "RESULT: verified_present" else 1
         if args.command == "install":
             out = install(execute=args.execute, confirm=args.confirm)
         else:
