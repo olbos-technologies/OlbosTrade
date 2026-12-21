@@ -164,9 +164,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Coverage subprocess branch/config regression
-        # pytest-cov 5's child bootstrap only exports a real config path
-        # when explicitly named, and its branch env flag is set by
-        # --cov-branch. A child that changes cwd must still measure branches.
+        # WHY the coverage flags below changed (added with the OPS-4 firewall
+        # compatibility lab, which runs real child processes in other working
+        # directories): pytest-cov 5's child-process bootstrap only exports a
+        # real config path to the children when --cov-config names it
+        # explicitly, and its branch-measurement flag is only set by
+        # --cov-branch. Without both, a child that changes directory measures
+        # lines but silently not branches, or reads no config at all, so the
+        # reported number is not the number the gate claims to enforce.
+        # Every hard gate and the whole-app step therefore name the config and
+        # branch measurement explicitly. NO THRESHOLD CHANGED: the six hard
+        # gates still fail under 95 and the whole-app ratchet floor is still
+        # fail_under = 65 in pyproject.toml; what changed is only that the
+        # measured figure now counts untaken branches as well as lines. This
+        # step is the regression test for the flags: it fails if a child in
+        # another cwd records no branch arcs.
         run: |
           python - <<'PY'
           import os
