@@ -56,9 +56,23 @@ def experiment(run, output, docker, dout):
                "-o", "com.docker.network.bridge.enable_icc=false", net)
     if output("sysctl", "-n", "net.bridge.bridge-nf-call-iptables") != "1":
         raise RuntimeError("br_netfilter IPv4 forwarding not active")
-    if "-P FORWARD DROP" not in output("iptables", "-S", "FORWARD").splitlines():
-        raise RuntimeError("expected Docker default FORWARD DROP")
+    # The disposable daemon may inherit IPv4 forwarding enabled and leave
+    # FORWARD ACCEPT (observed with runner Docker 28). Reproduce the owner's
+    # recorded DROP policy explicitly in this private network namespace.
+    # The host namespace was refused above; do not change production sysctls
+    # or policies. Do not permit traffic to compensate for this difference.
+    forward = output("iptables", "-S", "FORWARD").splitlines()
+    if not forward or forward[0] not in ("-P FORWARD ACCEPT", "-P FORWARD DROP"):
+        raise RuntimeError("unexpected private FORWARD policy")
     run("iptables", "-C", "FORWARD", "-j", "DOCKER-USER")
+    if len(forward) < 2 or forward[1] != "-A FORWARD -j DOCKER-USER":
+        raise RuntimeError("unexpected Docker forward jump order")
+    if forward[0] == "-P FORWARD ACCEPT":
+        run("iptables", "-P", "FORWARD", "DROP")
+    observed = output("iptables", "-S", "FORWARD").splitlines()
+    if observed != ["-P FORWARD DROP", *forward[1:]]:
+        raise RuntimeError("private FORWARD policy fixture drift")
+    print("PASS private lab reproduces FORWARD DROP with existing Docker jumps", flush=True)
 
     names = ("brlab-backend", "brlab-gateway", "brlab-stranger")
     listeners = []
@@ -132,7 +146,7 @@ def experiment(run, output, docker, dout):
         probe(names[0], gateway, 4004, False)
 
         # Dedicated test daemon only: install the candidate owned chain.
-        # No global policies are modified.
+        # No additional base-chain policy changes are made.
         chain = rules["owned_chain"]
         run("iptables", "-N", chain)
         for rule in rules["owned_chain_rules"]:
