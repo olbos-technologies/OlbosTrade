@@ -20,6 +20,7 @@ import quarantine_apply as qa  # noqa: E402
 from test_ibkr_bridge_layout import BEFORE, INSTALLED, OWN  # noqa: E402
 
 UID = os.getuid()
+REAL_BINDING = qa.verify_endpoint_binding
 HOLDER, BACKEND, GATEWAY = "1" * 64, "2" * 64, "3" * 64
 PLAN = {"holder_id": HOLDER, "backend_id": BACKEND, "gateway_id": GATEWAY}
 GOOD = {fam: f"table {fam} {q.TABLE} {{ GOOD }}\n" for fam, _ in qa.TABLES}
@@ -616,7 +617,7 @@ def test_endpoint_drift_blocks_release_before_delete(tmp_path, monkeypatch):
     monkeypatch.setattr(qa, "verify_endpoint_binding", lambda *a, **k: None)
     out = qa.release(host, plan=PLAN, execute=True, enabled=True, run_dir=qa.RUN_DIR)
     assert out.status == "refused"
-    assert any("endpoint binding" in line for line in out.lines)
+    assert any("approved live endpoint binding missing or mismatched" in line for line in out.lines)        # the refusal, not the success message
     assert not any(c[:2] == ["nft", "-f"] for c in host.calls)
 
 
@@ -643,3 +644,73 @@ def test_endpoint_binding_drift_during_release_restores_containment(tmp_path, mo
                      owner_uid=UID, activation_file=path, enabled=True, run_dir=qa.RUN_DIR)
     assert out.status == ("refused" if stage == "before" else "release_reverted")
     assert host.tables == GOOD_BY_KEY
+
+
+def _binding_host(tmp_path, monkeypatch):
+    host = Host(tmp_path)
+    for row in host.containers.values():
+        row["HostConfig"] = {"RestartPolicy": {"Name": "no"}}
+    host.containers[GATEWAY]["HostConfig"]["NetworkMode"] = "container:" + HOLDER
+    host.containers[HOLDER]["NetworkSettings"] = {"Networks": {ibkr_egress.BROKER: {"NetworkID": "4" * 64}}}
+    monkeypatch.setattr(fa, "collect_actual", lambda *a: ({"backend": {"veth": "veth1"}, "gateway": {"veth": "veth2"}}, "4242", "eth0"))
+    monkeypatch.setattr(fa, "collect_network_evidence", lambda *a: {"egress_id": "5" * 64})
+    return host
+
+
+GUARDS = ("a" * 64, "b" * 64, "c" * 64)
+
+
+def test_a_missing_receipt_adds_the_refusal_through_the_real_verify_state(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    monkeypatch.setattr(qa, "verify_endpoint_binding", REAL_BINDING)                      # undo the fixture's stand-in: use the production verifier
+    monkeypatch.setattr(qa, "ENDPOINT_BINDING", str(tmp_path / "no-receipt.json"))
+    problems, verified = qa.verify_state(host, PLAN, owner_uid=UID, want_fp=qa.expected_fingerprint(host, _qfile(host)))
+    assert "approved live endpoint binding missing or mismatched" in problems and verified is None
+
+
+@pytest.mark.parametrize("break_it,reason", [
+    (lambda h: h.containers[BACKEND]["State"].update(Running=False), "endpoint process not verified"),
+    (lambda h: h.containers[HOLDER]["State"].update(StartedAt="0001-01-01T00:00:00Z"), "endpoint process not verified"),
+    (lambda h: h.containers[HOLDER]["State"].update(Pid=1), "endpoint process not verified"),
+    (lambda h: h.containers[GATEWAY]["State"].update(Pid=7), "Gateway namespace or lifecycle drift"),
+    (lambda h: h.containers[HOLDER]["HostConfig"].update(RestartPolicy={"Name": "unless-stopped"}), "restart policy drift"),
+    (lambda h: h.containers[BACKEND]["HostConfig"].update(RestartPolicy={"Name": "always"}), "restart policy drift"),
+])
+def test_endpoint_snapshot_refuses_each_unsafe_identity(tmp_path, monkeypatch, break_it, reason):
+    host = _binding_host(tmp_path, monkeypatch)
+    assert qa.endpoint_snapshot(host, PLAN, *GUARDS, readlink=lambda p: "net:[1]" if "/4242/" in p else "net:[2]")
+    break_it(host)
+    with pytest.raises(ValueError, match=reason):
+        qa.endpoint_snapshot(host, PLAN, *GUARDS, readlink=lambda p: "net:[1]" if "/4242/" in p else "net:[2]")
+
+
+def test_backend_and_holder_must_not_share_a_namespace_and_the_ids_must_be_distinct(tmp_path, monkeypatch):
+    host = _binding_host(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="share namespace"):
+        qa.endpoint_snapshot(host, PLAN, *GUARDS, readlink=lambda p: "net:[1]")
+    for plan in ({**PLAN, "gateway_id": HOLDER}, {**PLAN, "backend_id": "short"}):
+        with pytest.raises(ValueError, match="distinct exact container identities"):
+            qa.endpoint_snapshot(host, plan, *GUARDS, readlink=lambda p: "net:[1]" if "/4242/" in p else "net:[2]")
+
+
+def test_a_process_that_changes_while_the_snapshot_is_collected_is_refused(tmp_path, monkeypatch):
+    host = _binding_host(tmp_path, monkeypatch)
+    seen = {"n": 0}
+
+    def change(argv):
+        if argv[:5] == gate.DOCKER + ["inspect", "--type"] and argv[-1] == BACKEND:
+            seen["n"] += 1
+            return seen["n"] == 2                                                          # the second full read of the containers
+        return False
+    host.hooks.append((change, lambda h: h.containers[BACKEND]["State"].update(Pid=555)))
+    with pytest.raises(ValueError, match="changed during collection"):
+        qa.endpoint_snapshot(host, PLAN, *GUARDS, readlink=lambda p: "net:[1]" if "/4242/" in p else "net:[2]")
+
+
+def test_a_network_record_without_a_containers_field_is_unreadable_not_empty(tmp_path, monkeypatch):
+    host, _, _, _ = rig(tmp_path, monkeypatch)
+
+    def read(argv):
+        return cp(0, json.dumps([{}])) if argv[3:5] == ["network", "inspect"] else host(argv)
+    assert qa.member_counts(read) is None
+    assert qa.member_counts(host) is not None
