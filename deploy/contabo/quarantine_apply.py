@@ -19,7 +19,7 @@ permit can override. This tool is the only code that installs or removes them, a
 
 DISABLED IN THIS REVISION: ``LIFECYCLE_ENABLED`` is False, so ``install`` and ``release`` plan and report only (a dry run). Enabling them is a
 reviewed change that needs the owner's separate approval. ``release`` cannot succeed until the filter baseline and the owned-chain record
-exist (written by the operational integration of the compatibility layer); without them it refuses. Every check is point-in-time: root and the
+exist (written by the operational integration of the compatibility layer), together with an approved endpoint-binding receipt. No receipt writer is provided; without one it refuses. Every check is point-in-time: root and the
 trusted Coolify plane can change rules or attach a container between two reads, which the two passes narrow and do not close.
 """
 from __future__ import annotations
@@ -47,6 +47,7 @@ FILE_NAMES = ("quarantine.nft", "release.nft")
 ACTIVATION_FILE = "/etc/olbos/quarantine-release-activation"
 FILTER_BASELINE = "/etc/olbos/filter-baseline.iptables"
 FILTER_OWNED = "/etc/olbos/filter-owned.iptables"
+ENDPOINT_BINDING = "/etc/olbos/quarantine-endpoint-binding.json"
 NETWORKS = (ibkr_egress.BROKER, ibkr_egress.EGRESS)
 STATUSES = ("refused", "check_failed", "dry_run", "installed_verified", "released_verified",
             "release_reverted", "containment_unverified")
@@ -75,7 +76,11 @@ def allowed(argv: list) -> bool:
     """Exact templates; the only writes are ``nft -f`` of a fixed file in the private directory."""
     if not argv or not all(isinstance(a, str) for a in argv):
         return False
+    if argv == ["ip", "-j", "-d", "link", "show"]:
+        return True
     if argv[0] == "nsenter":
+        if len(argv) == 8 and argv[1] == "-t" and _PID.fullmatch(argv[2]) and argv[3:] == ["-n", "ip", "-j", "addr", "show"]:
+            return True
         return (len(argv) == 10 and argv[1] == "-t" and _PID.fullmatch(argv[2]) is not None and argv[3] == "-n" and argv[4] == "nft"
                 and argv[5:8] == ["-j", "list", "table"] and (argv[8], argv[9]) in fa.NS_TABLES)
     if argv[0] == "nft":
@@ -86,7 +91,7 @@ def allowed(argv: list) -> bool:
         return len(argv) == 7 and argv[1:6] == ["--net", "python3", "-I", "-c", SCRATCH] and _file_ok(argv[6])
     if argv[:3] == gate.DOCKER:
         rest = argv[3:]
-        return ((len(rest) == 3 and rest[:2] == ["network", "inspect"] and rest[2] in NETWORKS)
+        return ((len(rest) == 3 and rest[:2] == ["network", "inspect"] and (rest[2] in NETWORKS or _FULL.fullmatch(rest[2]) is not None))
                 or (len(rest) == 4 and rest[:3] == ["inspect", "--type", "container"] and _FULL.fullmatch(rest[3]) is not None))
     return False
 
@@ -281,6 +286,89 @@ def activation_digest(verified: str, expires: int) -> str:
     return hashlib.sha256(f"quarantine-release|{verified}|{expires}".encode()).hexdigest()
 
 
+def endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, *, readlink=os.readlink):
+    """Read exact process, endpoint, and guard identities; never derive an approval here."""
+    ids = [plan[k] for k in ("holder_id", "backend_id", "gateway_id")]
+    if len(set(ids)) != 3 or not all(_FULL.fullmatch(i) for i in ids):
+        raise ValueError("distinct exact container identities required")
+
+    def containers():
+        rows = []
+        for ident in ids:
+            data = _json(read(gate.DOCKER + ["inspect", "--type", "container", ident]))
+            if not isinstance(data, list) or len(data) != 1 or data[0]["Id"] != ident:
+                raise ValueError("container identity unreadable")
+            row = data[0]
+            if row["HostConfig"]["RestartPolicy"]["Name"] != "no":
+                raise ValueError("restart policy drift")
+            rows.append(row)
+        holder, backend, gateway = rows
+        identities = []
+        for row in (holder, backend):
+            st = row["State"]
+            pid = st["Pid"]
+            started = st["StartedAt"]
+            if (st["Running"] is not True or st["Status"] != "running" or type(pid) is not int
+                    or pid <= 1 or not isinstance(started, str) or not started
+                    or started.startswith("0001-")):
+                raise ValueError("endpoint process not verified")
+            ns = gs._netns(readlink, str(pid))
+            if ns is None:
+                raise ValueError("namespace identity unreadable")
+            identities.append(dict(id=row["Id"], pid=pid, started=started, netns=ns))
+        if identities[0]["netns"] == identities[1]["netns"]:
+            raise ValueError("backend and holder share namespace")
+        st = gateway["State"]
+        if (st["Running"] is not False or st["Status"] != "created" or st["Pid"] != 0
+                or st["StartedAt"] != "0001-01-01T00:00:00Z"
+                or gateway["HostConfig"]["NetworkMode"] != "container:" + ids[0]):
+            raise ValueError("Gateway namespace or lifecycle drift")
+        network = holder["NetworkSettings"]["Networks"][ibkr_egress.BROKER]["NetworkID"]
+        if not _FULL.fullmatch(network):
+            raise ValueError("broker network identity unreadable")
+        return identities, network
+
+    before, network = containers()
+    actual, pid, iface = fa.collect_actual(read, network, ids[1], ids[0])
+    facts = fa.collect_network_evidence(read, actual, ids[0], pid)
+    if pid != str(before[0]["pid"]) or containers() != (before, network):
+        raise ValueError("endpoint process changed during collection")
+    return {"schema": 1, "processes": before, "gateway_id": ids[2], "network": network,
+            "actual": actual, "holder_interface": iface, "network_evidence": facts,
+            "host": host_fp, "namespace": ns_fp, "filter_layout": layout_digest}
+
+
+def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_uid, lstat, readlink=os.readlink):
+    """Compare to the trusted receipt of the independently approved firewall plan.
+
+    The future installer must bind its verified, rendered policy to these exact fields.
+    This module cannot create/approve a receipt or release without it.
+    """
+    try:
+        if not all(isinstance(v, str) and _FULL.fullmatch(v) for v in (host_fp, ns_fp, layout_digest)):
+            return None
+        raw = gate._bounded_trusted_bytes(ENDPOINT_BINDING, owner_uid, lstat, private=True)
+        if raw is None:
+            return None
+
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate receipt key")
+                result[key] = value
+            return result
+
+        recorded = json.loads(raw, object_pairs_hook=unique)
+        actual = endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, readlink=readlink)
+        canonical = json.dumps(actual, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if json.dumps(recorded, sort_keys=True, separators=(",", ":"), allow_nan=False) != canonical:
+            return None
+        return hashlib.sha256(("quarantine-endpoints|" + canonical).encode()).hexdigest()
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError, RuntimeError):
+        return None
+
+
 def verify_state(read, plan, *, owner_uid=0, lstat=os.lstat, want_fp=None, expect="present"):
     """(problems, verified digest). Fixed labels only. `plan` has holder_id, backend_id and gateway_id (full ids)."""
     problems = []
@@ -338,7 +426,10 @@ def verify_state(read, plan, *, owner_uid=0, lstat=os.lstat, want_fp=None, expec
             layout_digest = layout.verify_installed(baseline.decode(), observed.stdout, owned.decode())
         except (ValueError, UnicodeDecodeError):
             problems.append("iptables filter layout does not verify")
-    verified = hashlib.sha256(json.dumps([plan["holder_id"], plan["backend_id"], plan["gateway_id"], host_fp, ns_fp, layout_digest, pid],
+    binding = verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, owner_uid=owner_uid, lstat=lstat)
+    if binding is None:
+        problems.append("approved live endpoint binding missing or mismatched")
+    verified = hashlib.sha256(json.dumps([plan["holder_id"], plan["backend_id"], plan["gateway_id"], host_fp, ns_fp, layout_digest, pid, binding],
                                          sort_keys=True).encode()).hexdigest()
     return problems, (None if problems else verified)
 
@@ -359,7 +450,7 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
         if problems:
             out.say("REFUSED: " + "; ".join(problems))
             return out
-        out.say(f"verified state {verified[:12]}: guards, filter layout, members, never-started Gateway and disabled workload all check out")
+        out.say(f"verified state {verified[:12]}: guards, filter layout, endpoint binding, members, never-started Gateway and disabled workload all check out")
 
         original_activation = None
 
