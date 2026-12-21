@@ -77,6 +77,9 @@ def experiment(run, output, docker, dout):
     names = ("brlab-backend", "brlab-gateway", "brlab-stranger")
     listeners = []
     created = []
+    control_net = "brlab-unrelated"
+    control_bridge = "brlabctrl0"
+    control_names = ("brlab-control-a", "brlab-control-b")
     def idle(name, network):
         docker("run", "-d", "--name", name, "--network", network,
                "--restart", "no", "--cap-drop", "ALL",
@@ -112,6 +115,28 @@ def experiment(run, output, docker, dout):
         run("nft", "-f", "-", input=policy)
 
     try:
+        # A separate ordinary bridge gives a positive unrelated-flow control.
+        docker("network", "create", "--driver", "bridge", "--internal", "--ipv6=false",
+               "--subnet", "10.47.2.0/24", "-o",
+               "com.docker.network.bridge.name=" + control_bridge, control_net)
+        for name in control_names:
+            idle(name, control_net)
+        control_addr = json.loads(dout("inspect", control_names[1]))[0]["NetworkSettings"]["Networks"][control_net]["IPAddress"]
+        listen(control_names[1], control_addr, 4004)
+        probe(control_names[0], control_addr, 4004, True)
+        # Simulate the relevant ordering of the observed UFW forwarding chain.
+        # This is not a test of an actual UFW installation.
+        ufw = "BRLAB_UFW_EQUIV"
+        run("iptables", "-N", ufw)
+        run("iptables", "-A", ufw, "-i", BRIDGES[BROKER], "-o", BRIDGES[BROKER], "-j", "DROP")
+        run("iptables", "-A", "FORWARD", "-j", ufw)
+        layout = output("iptables", "-S", "FORWARD").splitlines()
+        assert layout.index("-A FORWARD -j DOCKER-USER") < layout.index("-A FORWARD -j DOCKER-FORWARD") < layout.index("-A FORWARD -j " + ufw)
+        # Preserve a pre-existing unrelated DOCKER-USER rule exactly.
+        sentinel = ["-i", control_bridge, "-o", control_bridge, "-j", "RETURN"]
+        run("iptables", "-I", "DOCKER-USER", "1", *sentinel)
+        user_before = output("iptables", "-S", "DOCKER-USER").splitlines()
+        probe(control_names[0], control_addr, 4004, True)
         idle(names[0], BROKER)
         idle(names[1], BROKER)
         docker("network", "connect", EGRESS, names[1])
@@ -153,6 +178,9 @@ def experiment(run, output, docker, dout):
             run("iptables", "-A", chain, *rule)
         run("iptables", "-I", "DOCKER-USER", "1", *rules["docker_user_hook"])
         probe(names[0], gateway, 4004, True)
+        probe(control_names[0], control_addr, 4004, True)
+        user_after = output("iptables", "-S", "DOCKER-USER").splitlines()
+        assert user_after == [user_before[0], "-A DOCKER-USER " + " ".join(rules["docker_user_hook"]), *user_before[1:]]
         probe(names[0], gateway, 443, False)
         probe(names[1], backend, 4004, False)
         idle(names[2], BROKER)
@@ -172,8 +200,15 @@ def experiment(run, output, docker, dout):
         # Remove the scoped exception and show the same working path fails.
         run("iptables", "-D", "DOCKER-USER", *rules["docker_user_hook"])
         probe(names[0], gateway, 4004, False)
+        assert output("iptables", "-S", "DOCKER-USER").splitlines() == user_before
+        probe(control_names[0], control_addr, 4004, True)
         run("iptables", "-F", chain)
         run("iptables", "-X", chain)
+        run("iptables", "-D", "DOCKER-USER", *sentinel)
+        run("iptables", "-D", "FORWARD", "-j", ufw)
+        run("iptables", "-F", ufw)
+        run("iptables", "-X", ufw)
+        print("PASS unrelated Docker flow preserved, exact DOCKER-USER restoration, simulated UFW order", flush=True)
         print("PASS real Docker ICC=false/br_netfilter=1 scoped compatibility controls", flush=True)
     finally:
         for proc in listeners:
