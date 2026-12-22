@@ -16,6 +16,10 @@ destinations and endpoint inventory; a Gateway that is ``created`` and never sta
 execution off; guard tables that do not exist yet; an empty private journal directory; an owner activation file bound to the
 sealed plan and the guard fingerprints; ``--execute`` and ``--confirm`` with the first twelve characters of the sealed digest.
 A journal intent is made durable before each mutation and the verified result after it.
+
+``--draft-activation PATH`` (a dry run only) writes a draft of the activation file for the owner to read and install; it never
+writes under ``/etc/olbos``. A verified install also writes a review-only receipt draft, which grants nothing: publishing it
+is a separate tool (``ibkr_compatibility_release_receipt``).
 """
 from __future__ import annotations
 
@@ -35,6 +39,7 @@ import gateway_startup_gate as gate
 import ibkr_compatibility_adapter as adapter
 import ibkr_compatibility_journal as journal
 import ibkr_compatibility_nft as nft
+import ibkr_compatibility_receipt as receipt
 import ibkr_compatibility_scratch as scratch
 import ibkr_compatibility_transaction as tx
 import ibkr_pre_attach_quarantine as q
@@ -45,6 +50,7 @@ LIVE_APPLY_ENABLED = False     # reviewed change + the owner's separate approval
 ACTIVATION_FILE = "/etc/olbos/compatibility-activation"
 RUN_DIR = "/run/olbos-compatibility"
 JOURNAL_DIR = "/var/lib/olbos/compatibility-journal"
+REVIEW_DIR = "/var/lib/olbos/compatibility-review"
 FILE_NAMES = ("host.nft", "ns.nft", "undo-host.nft", "undo-ns.nft", "quarantine.nft")
 _PID = re.compile(r"[1-9][0-9]{1,6}")
 
@@ -239,9 +245,42 @@ def open_journal(directory, owner_uid):
     return fd
 
 
+def draft_activation(path, sealed, fingerprints, minutes, *, owner_uid, lstat, clock, activation_file=ACTIVATION_FILE):
+    """Exclusively create a draft of the activation file. Installing it is the owner's approval and is never done here."""
+    if type(minutes) is not int or not 1 <= minutes <= gs.MAX_VALIDITY_SECONDS // 60:
+        raise ValueError("validity must be between 1 and 60 minutes")
+    directory, name = os.path.split(os.path.realpath(path))
+    official = os.path.dirname(os.path.realpath(activation_file))
+    if directory == official or directory.startswith(official + os.sep) or name == os.path.basename(activation_file):
+        raise ValueError("this tool never writes the activation file")
+    if not gate._trusted_dir(directory, owner_uid, lstat):
+        raise ValueError("draft directory must be owned by root and closed to group and others")
+    expires = int(clock()) + minutes * 60
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(f"activate={tx.activation_digest(sealed, fingerprints, expires)}\nexpires={expires}\n")
+    return expires
+
+
+def review_draft(ops, plan, canonical, proof, result, review_dir, clock):
+    """Write the review-only receipt draft from fresh observations. Returns its digest."""
+    def observe():
+        snap, _ = adapter.observe(ops.command, ops.ids, readlink=ops.readlink)
+        return receipt.Observation(snap, ops.filter_snapshot(), ops._guards(), ops.quarantine_verified(),
+                                   gate._trusted_file(gate.MARKER, ops.owner_uid, ops.lstat) is True, ops.activation())
+    draft = receipt.build_draft(plan, canonical, proof, result, observe, clock=clock)
+    os.makedirs(review_dir, mode=0o700, exist_ok=True)
+    fd = os.open(review_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return receipt.write_draft(fd, draft)
+    finally:
+        os.close(fd)
+
+
 def install(command=run, *, records, expected, ids, execute=False, confirm="", enabled=None, clock=time.time,
             owner_uid=0, lstat=os.lstat, activation_file=ACTIVATION_FILE, readlink=os.readlink, run_dir=RUN_DIR,
-            journal_dir=JOURNAL_DIR, scratch_run=subprocess.run) -> Outcome:
+            journal_dir=JOURNAL_DIR, scratch_run=subprocess.run, activation_draft=None, minutes=30,
+            review_dir=REVIEW_DIR) -> Outcome:
     out, journal_fd, started = Outcome(), None, False
     try:
         enabled = LIVE_APPLY_ENABLED if enabled is None else enabled
@@ -268,6 +307,11 @@ def install(command=run, *, records, expected, ids, execute=False, confirm="", e
         if not execute:
             out.status = "dry_run"
             out.say("DRY RUN: no live rule was changed.")
+            if activation_draft is not None:
+                expires = draft_activation(activation_draft, sealed, proof.combined, minutes, owner_uid=owner_uid,
+                                           lstat=lstat, clock=clock, activation_file=activation_file)
+                out.say(f"activation DRAFT written to {activation_draft}, expires at epoch {expires}; it approves nothing yet")
+                out.say(f"after reading it, install it yourself: ln -T {activation_draft} {activation_file}")
             return out
         if not enabled:
             out.say("REFUSED: live apply is disabled in this revision (LIVE_APPLY_ENABLED is False); it needs the owner's separate approval")
@@ -287,6 +331,12 @@ def install(command=run, *, records, expected, ids, execute=False, confirm="", e
         result = tx.install(ops, plan, canonical, proof.combined, enabled=True, clock=clock)
         out.status = result.status
         out.say(f"{result.status}: {result.reason}")
+        if result.status == "verified_quarantined":
+            try:
+                digest = review_draft(ops, plan, canonical, proof, result, review_dir, clock)
+                out.say(f"review-only receipt draft {digest} written in {review_dir}; it grants nothing")
+            except Exception as exc:                            # noqa: BLE001 - the verified install stands either way
+                out.say(f"NO RECEIPT DRAFT ({type(exc).__name__}); release stays impossible; review by hand")
         return out
     except Exception as exc:                                    # noqa: BLE001 - the transaction contains its own failures
         if started:
@@ -308,6 +358,8 @@ def main(argv=None) -> int:
         ap.add_argument(f"--{name}", required=True)
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--confirm", default="")
+    ap.add_argument("--draft-activation", help="dry run only: write a draft activation file to this new path")
+    ap.add_argument("--minutes", type=int, default=30, help="validity of the drafted activation (1 to 60)")
     args = ap.parse_args(argv)
     if os.geteuid() != 0:
         print("refused: run as root.", file=sys.stderr)
@@ -328,7 +380,8 @@ def main(argv=None) -> int:
         print("refused: another gateway gate, audit, start or apply run holds the lock.", file=sys.stderr)
         return 2
     try:
-        outcome = install(records=records, expected=expected, ids=ids, execute=args.execute, confirm=args.confirm)
+        outcome = install(records=records, expected=expected, ids=ids, execute=args.execute, confirm=args.confirm,
+                          activation_draft=args.draft_activation, minutes=args.minutes)
     finally:
         os.close(fd)
     print("\n".join(outcome.lines))
