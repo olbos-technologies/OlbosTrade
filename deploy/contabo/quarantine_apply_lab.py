@@ -109,6 +109,7 @@ def main():
     print("PASS release transaction removes only the two tables; the quarantine can be re-established afterwards", flush=True)
     # The boot entry point against the real nft, from an absent quarantine: disabled changes nothing; enabled installs exactly it.
     import quarantine_boot as qb
+    release.write_text("".join(f"delete table {fam} {name}\n" for fam, name in qa.TABLES))   # install cleared it
     assert qa.run(["nft", "-f", str(release)]).returncode == 0 and qa.state(read, want) == "absent"
     boot_dir = os.path.join(work, "boot")
     qa.RUN_DIR = boot_dir          # the tool's allowlist names the run directory
