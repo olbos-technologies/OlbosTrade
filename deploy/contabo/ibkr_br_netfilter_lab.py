@@ -6,6 +6,9 @@ No vendor image, external route, credentials or production socket.
 import json
 import ibkr_bridge_layout as filter_layout
 from ibkr_compatibility_scratch import canonical_owned
+from ibkr_compatibility_plan import prepare as prepare_compatibility
+from ibkr_compatibility_adapter import filter_argv
+from ibkr_compatibility_transaction import _operations, _stage
 import os
 import select
 import subprocess
@@ -251,11 +254,25 @@ def experiment(run, output, docker, dout):
         filter_before = output("iptables", "-S")
         filter_layout.baseline(filter_before)
 
+        holder_pid = pid(names[1])
+        interfaces = [link["ifname"] for link in peers(holder_pid)
+                      if link.get("address") == expected["gateway"]["mac"]
+                      and any(a.get("local") == gateway for a in link.get("addr_info", []))]
+        if len(interfaces) != 1:
+            raise RuntimeError("ambiguous lab holder interface")
+        compat_plan = prepare_compatibility(
+            records=[], expected=expected, actual=inventory(),
+            networks=[json.loads(dout("network", "inspect", net))[0] for net in (BROKER, EGRESS)],
+            interface=interfaces[0], holder_pid=str(holder_pid),
+            holder_netns=os.readlink(f"/proc/{holder_pid}/ns/net"),
+            filter_before=filter_before, filter_recheck=output("iptables", "-S"))
+        canonical = canonical.rstrip() + "\n"
+
         def install_candidate():
-            run("iptables", "-N", chain)
-            for rule in rules["owned_chain_rules"]:
-                run("iptables", "-A", chain, *rule)
-            run("iptables", "-I", "DOCKER-USER", "1", *rules["docker_user_hook"])
+            for index, (forward, _) in enumerate(_operations(compat_plan)):
+                assert _stage(compat_plan, canonical, output("iptables", "-S")) == index
+                run(*filter_argv(compat_plan, forward))
+                assert _stage(compat_plan, canonical, output("iptables", "-S")) == index + 1
             filter_layout.verify_installed(filter_before, output("iptables", "-S"), canonical)
 
         install_candidate()
@@ -269,11 +286,13 @@ def experiment(run, output, docker, dout):
             raise AssertionError("unrelated filter drift accepted")
         finally:
             run("iptables", "-D", ufw, "-i", control_bridge, "-j", "RETURN")
-        run("iptables", "-D", "DOCKER-USER", *rules["docker_user_hook"])
-        run("iptables", "-F", chain)
-        run("iptables", "-X", chain)
+        for index in range(4, -1, -1):
+            assert _stage(compat_plan, canonical, output("iptables", "-S")) == index + 1
+            run(*filter_argv(compat_plan, _operations(compat_plan)[index][1]))
+            assert _stage(compat_plan, canonical, output("iptables", "-S")) == index
         filter_layout.verify_removed(filter_before, output("iptables", "-S"))
         install_candidate()
+        print("PASS exact adapter increments and inverses with whole-filter stage verification", flush=True)
         print("PASS exact filter layout, drift rejection and rollback while quarantined", flush=True)
         # Prove the exact-flow exception cannot bypass the quarantine even
         # when every later accept is installed. Release only the two lab tables.
