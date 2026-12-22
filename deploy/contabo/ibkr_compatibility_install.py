@@ -24,6 +24,7 @@ is a separate tool (``ibkr_compatibility_release_receipt``).
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -101,16 +102,38 @@ def _ok(r) -> bool:
     return r is not None and r.returncode == 0
 
 
+def bundle_path(journal_dir):
+    """Beside the journal, not inside it: the journal refuses any file it did not write."""
+    return journal_dir.rstrip("/") + ".bundle.json"
+
+
+def write_bundle(path, plan, canonical, proof, approval):
+    """Durable, exclusive record of what a recovery needs. Written before the first mutation; grants nothing."""
+    body = {"schema": 1, "plan": dataclasses.asdict(plan), "canonical": canonical,
+            "proof": dataclasses.asdict(proof), "activation": list(approval)}
+    data = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    directory = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 class HostOps:
     """The ``tx.Ops`` contract against a host. Every observation is fresh and raises on unreadable evidence."""
 
     def __init__(self, command, *, plan, canonical, proof, ids, quarantine_fp, run_dir, journal_fd, owner_uid, lstat,
-                 activation_file, readlink):
+                 activation_file, readlink, bundle=None):
         self.command, self.plan, self.canonical, self.proof, self.ids = command, plan, canonical, proof, ids
         self.quarantine_fp, self.run_dir, self.journal_fd = quarantine_fp, run_dir, journal_fd
         self.owner_uid, self.lstat, self.activation_file, self.readlink = owner_uid, lstat, activation_file, readlink
         self.identity = json.loads(plan.identity_json)
-        self.bound, self.head = None, None
+        self.bound, self.head, self.bundle = None, None, bundle
 
     # observations -----------------------------------------------------------
     def bound_digest(self) -> str:
@@ -158,6 +181,7 @@ class HostOps:
         if self.bound is None:
             approval = self.activation()
             self.bound = journal.binding(self.plan, self.canonical, self.proof, approval)
+            write_bundle(self.bundle, self.plan, self.canonical, self.proof, approval)
             self.head = journal.append(self.journal_fd, self.bound, "0" * 64, "begin", 0)
 
     def _note(self, kind, phase):
@@ -239,7 +263,8 @@ def open_journal(directory, owner_uid):
     os.makedirs(directory, mode=0o700, exist_ok=True)
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     st = os.fstat(fd)
-    if st.st_uid != owner_uid or stat.S_IMODE(st.st_mode) != 0o700 or os.listdir(fd):
+    if (st.st_uid != owner_uid or stat.S_IMODE(st.st_mode) != 0o700 or os.listdir(fd)
+            or os.path.lexists(bundle_path(directory))):
         os.close(fd)
         raise ValueError("journal directory is not private and empty")
     return fd
@@ -326,7 +351,7 @@ def install(command=run, *, records, expected, ids, execute=False, confirm="", e
         journal_fd = open_journal(journal_dir, owner_uid)
         ops = HostOps(bound_command, plan=plan, canonical=canonical, proof=proof, ids=ids, quarantine_fp=quarantine_fp,
                       run_dir=run_dir, journal_fd=journal_fd, owner_uid=owner_uid, lstat=lstat,
-                      activation_file=activation_file, readlink=readlink)
+                      activation_file=activation_file, readlink=readlink, bundle=bundle_path(journal_dir))
         started = True
         result = tx.install(ops, plan, canonical, proof.combined, enabled=True, clock=clock)
         out.status = result.status
