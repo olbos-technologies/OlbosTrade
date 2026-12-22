@@ -1,3 +1,3 @@
-## Unreleased — Unproven signal models are no longer used for scoring
+## Unreleased — Signal model files are no longer loaded
 
-- A model file now scores signals only if it has acceptable validation metrics, a PASS from the model evaluator, a matching feature set and training data no older than 90 days; otherwise the rule-based heuristic scores and the health report says why. Model files saved before this change have no evaluation record and are rejected.
+- No model file is used for scoring until a reviewed promotion process exists; the rule-based heuristic scores and the health report says why. A file must also carry acceptable metrics, a matching evaluator PASS, the current features and recent data. The trainer now writes research candidates to a separate folder and holds out whole, purged dates. A model that fails on a signal is judged as a heuristic, with the heuristic's own threshold.

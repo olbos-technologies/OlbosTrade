@@ -57,6 +57,14 @@ UNCERTAINTY_BAND = 0.05
 MIN_DIRECTIONAL_ACCURACY = 0.55
 MAX_MODEL_AGE_DAYS = 90
 MIN_EVALUATION_TRADES = 150          # the evaluator's own floor for any conclusion
+MIN_VALIDATION_ROWS = 30
+MIN_TRAINING_ROWS = 60
+EVALUATION_COST_ROR = 0.03           # must equal the evaluator's assumed cost per trade
+
+# No reviewed promotion process exists yet, so no artifact is loaded whatever it claims: the
+# evaluator's PASS comes from simulated trades and only supports paper testing. Turning this
+# on is a reviewed change with the owner's approval.
+MODEL_PROMOTION_ENABLED = False
 
 # Shared thread pool for non-blocking inference
 _INFERENCE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scorer")
@@ -138,8 +146,8 @@ def rejection_reason(saved: dict, today: Optional[date] = None) -> Optional[str]
     if saved.get("feature_names") != FEATURE_NAMES:
         return "incompatible: feature names or order differ from this code"
     threshold = saved.get("ror_threshold")
-    if not _number(threshold) or not 0 < threshold < 1:
-        return "incompatible: return-on-risk threshold missing or out of range"
+    if not _number(threshold) or not math.isclose(threshold, DEFAULT_ROR_THRESHOLD):
+        return "incompatible: threshold is not the one the evaluator tests"
 
     metrics = saved.get("metrics")
     if not isinstance(metrics, dict):
@@ -152,12 +160,23 @@ def rejection_reason(saved: dict, today: Optional[date] = None) -> Optional[str]
     if not MIN_DIRECTIONAL_ACCURACY <= directional <= 1:
         return f"directional_accuracy={directional:.3f} is not distinguishable from a coin flip"
 
+    for key, floor in (("n_train", MIN_TRAINING_ROWS), ("n_val", MIN_VALIDATION_ROWS)):
+        count = metrics.get(key)
+        if not isinstance(count, int) or isinstance(count, bool) or count < floor:
+            return f"validation metrics lack {key} of at least {floor}"
+
     evaluation = saved.get("evaluation")
     if not isinstance(evaluation, dict) or evaluation.get("verdict") != "PASS":
         return "no PASS from ml.evaluate_signal_scorer"
     n_oof = evaluation.get("n_oof")
     if not isinstance(n_oof, int) or n_oof < MIN_EVALUATION_TRADES:
         return f"evaluation covers fewer than {MIN_EVALUATION_TRADES} out-of-fold trades"
+
+    cutoff_used, cost = evaluation.get("gate_cutoff"), evaluation.get("cost_ror_per_trade")
+    if (not _number(cutoff_used) or not math.isclose(cutoff_used, DEFAULT_ROR_THRESHOLD + UNCERTAINTY_BAND)
+            or not _number(cost) or not math.isclose(cost, EVALUATION_COST_ROR)
+            or evaluation.get("feature_names") != FEATURE_NAMES):
+        return "the evaluation was not run with this code's gate, cost and features"
 
     date_range = saved.get("date_range")
     try:
@@ -172,6 +191,15 @@ def rejection_reason(saved: dict, today: Optional[date] = None) -> Optional[str]
     if probe.shape != (1,) or not np.isfinite(probe).all():
         return "incompatible: model does not return one finite prediction for this feature vector"
     return None
+
+
+def _json_safe(value):
+    """Metrics are shown in JSON responses, which cannot carry NaN, infinity or odd types."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return float(value) if math.isfinite(value) else str(value)
+    return str(value)
 
 
 class SignalScorer:
@@ -231,6 +259,7 @@ class SignalScorer:
             with open(model_path, "rb") as f:
                 saved = pickle.load(f)
         except Exception as exc:
+            self.rejected_reason = f"artifact could not be read ({type(exc).__name__})"
             logger.error(
                 "Failed to load model at %s (%s: %s) — falling back to heuristic "
                 "scoring. The file is present but unusable; check that it was "
@@ -250,7 +279,8 @@ class SignalScorer:
 
         # Reported verbatim even when the artifact is rejected, so the reason is checkable.
         metrics = saved.get("metrics")
-        self.validation_metrics = metrics if isinstance(metrics, dict) else {}
+        self.validation_metrics = (
+            {str(k): _json_safe(v) for k, v in metrics.items()} if isinstance(metrics, dict) else {})
         date_range = saved.get("date_range")
         cutoff = date_range.get("to") if isinstance(date_range, dict) else None
         self.last_trained = cutoff if isinstance(cutoff, str) else None
@@ -259,6 +289,8 @@ class SignalScorer:
             reason = rejection_reason(saved)
         except Exception as exc:  # a malformed artifact is a rejected one, never a crash
             reason = f"artifact could not be checked ({type(exc).__name__})"
+        if reason is None and not MODEL_PROMOTION_ENABLED:
+            reason = "no reviewed promotion process exists yet; model loading is disabled"
         if reason is not None:
             self.rejected_reason = reason
             logger.error("Model at %s REJECTED: %s — using heuristic scoring.", model_path, reason)
@@ -333,12 +365,19 @@ class SignalScorer:
         else:
             effective_threshold = threshold or settings.effective_signal_score_threshold
 
-        if self.model is not None:
-            raw_score, impacts = self._model_score(features)
+        model_type, model_version = self.model_type, self.model_version
+        scored = self._model_score(features) if self.model is not None else None
+        if scored is not None:
+            raw_score, impacts = scored
             # W3: Check SHAP economic direction
             self._check_shap_directions(impacts)
         else:
             raw_score, impacts = self._heuristic_score(features)
+            if self.model is not None:
+                # The heuristic is a 0-1 score: it must never be compared with a return-on-risk
+                # threshold, including one the caller passed for the model.
+                effective_threshold = settings.effective_signal_score_threshold
+                model_type, model_version = "classifier", "heuristic-fallback"
 
         # FIX #6: Uncertainty band check
         distance_from_threshold = raw_score - effective_threshold
@@ -380,8 +419,8 @@ class SignalScorer:
             uncertain=uncertain,
             features=features,
             feature_impacts=impacts,
-            model_version=self.model_version,
-            model_type=self.model_type,
+            model_version=model_version,
+            model_type=model_type,
             rejection_reason=rejection_reason,
         )
 
@@ -403,7 +442,7 @@ class SignalScorer:
             threshold,
         )
 
-    def _model_score(self, features: SignalFeatures) -> tuple[float, list[FeatureImpact]]:
+    def _model_score(self, features: SignalFeatures) -> Optional[tuple[float, list[FeatureImpact]]]:
         """
         FIX #4: Uses cached self._explainer — not rebuilt per call.
         S3: Uses predict() for regressors, predict_proba() for classifiers.
@@ -418,13 +457,22 @@ class SignalScorer:
             if self.model_type == "regressor":
                 # Regressor: predict returns RoR directly
                 raw = float(self.model.predict(X)[0])
+                if not math.isfinite(raw):
+                    raise ValueError("non-finite prediction")  # clipping would turn inf into a valid RoR
                 # Clip to reasonable range — RoR can't be below -1 or above 1
                 score = float(np.clip(raw, -1.0, 1.0))
             else:
                 # Legacy classifier: predict_proba returns win probability
                 score = float(self.model.predict_proba(X)[0][1])
+                if not math.isfinite(score):
+                    raise ValueError("non-finite probability")
+        except Exception as exc:
+            logger.error("Model prediction failed, using the heuristic for this signal: %s", exc)
+            return None
 
-            impacts: list[FeatureImpact] = []
+        # A failed explanation loses the explanation only, never the prediction.
+        impacts: list[FeatureImpact] = []
+        try:
             if self._explainer is not None:
                 # FIX #4: Cached explainer — O(1) lookup, not O(n_trees) build
                 raw_shap = self._explainer.shap_values(X)
@@ -451,12 +499,10 @@ class SignalScorer:
                     for i in range(n_feats)
                 ]
                 impacts.sort(key=lambda x: abs(x.shap_value), reverse=True)
-
-            return score, impacts
-
         except Exception as exc:
-            logger.error("Model scoring failed, falling back to heuristic: %s", exc)
-            return self._heuristic_score(features)
+            logger.warning("SHAP explanation failed: %s", exc)
+            impacts = []
+        return score, impacts
 
     def _heuristic_score(self, features: SignalFeatures) -> tuple[float, list[FeatureImpact]]:
         """
