@@ -1,0 +1,18 @@
+# Drop-only quarantine for olbosibkr0/olbosibkr1, loaded before Docker. NOT installed or enabled by anything in this repository.
+# Ordering only, deliberately no Requires=: a failure here does not stop Docker (which also runs the other apps on this host).
+# Containers on the two bridges keep restart policy "no", so nothing attaches by itself after a boot.
+[Unit]
+Description=Olbos quarantine for the IBKR bridges
+DefaultDependencies=no
+Wants=network-pre.target
+After=local-fs.target systemd-modules-load.service nftables.service
+Before=network-pre.target docker.service docker.socket shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/olbos/contabo/quarantine_boot.py
+
+[Install]
+WantedBy=multi-user.target
