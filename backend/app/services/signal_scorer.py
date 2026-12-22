@@ -17,6 +17,7 @@ SUGGESTIONS IMPLEMENTED:
 """
 
 import asyncio
+import math
 import pickle
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -51,6 +52,11 @@ DEFAULT_ROR_THRESHOLD = 0.12
 # FIX #6: Trades scoring within this band of the threshold are rejected
 # as "uncertain" — the model is not confident enough to approve
 UNCERTAINTY_BAND = 0.05
+
+# Load gate: an artifact scores signals only with all of this evidence.
+MIN_DIRECTIONAL_ACCURACY = 0.55
+MAX_MODEL_AGE_DAYS = 90
+MIN_EVALUATION_TRADES = 150          # the evaluator's own floor for any conclusion
 
 # Shared thread pool for non-blocking inference
 _INFERENCE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scorer")
@@ -116,6 +122,58 @@ class ScoreResult:
     rejection_reason: Optional[str] = None
 
 
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def rejection_reason(saved: dict, today: Optional[date] = None) -> Optional[str]:
+    """Why this artifact must not score signals, or None. Missing evidence is a rejection.
+
+    This stops an unproven model being activated by mistake. It is not a security boundary:
+    the evidence travels inside the file, and unpickling an untrusted file is unsafe anyway.
+    """
+    model = saved["model"]
+    if saved.get("model_type") != "regressor":
+        return "incompatible: not a return-on-risk regressor"
+    if saved.get("feature_names") != FEATURE_NAMES:
+        return "incompatible: feature names or order differ from this code"
+    threshold = saved.get("ror_threshold")
+    if not _number(threshold) or not 0 < threshold < 1:
+        return "incompatible: return-on-risk threshold missing or out of range"
+
+    metrics = saved.get("metrics")
+    if not isinstance(metrics, dict):
+        return "no validation metrics"
+    r2, directional = metrics.get("r2"), metrics.get("directional_accuracy")
+    if not _number(r2) or not _number(directional):
+        return "validation metrics missing or not finite"
+    if r2 <= 0:
+        return f"r2={r2:.3f} is not positive — no better than predicting the mean"
+    if not MIN_DIRECTIONAL_ACCURACY <= directional <= 1:
+        return f"directional_accuracy={directional:.3f} is not distinguishable from a coin flip"
+
+    evaluation = saved.get("evaluation")
+    if not isinstance(evaluation, dict) or evaluation.get("verdict") != "PASS":
+        return "no PASS from ml.evaluate_signal_scorer"
+    n_oof = evaluation.get("n_oof")
+    if not isinstance(n_oof, int) or n_oof < MIN_EVALUATION_TRADES:
+        return f"evaluation covers fewer than {MIN_EVALUATION_TRADES} out-of-fold trades"
+
+    date_range = saved.get("date_range")
+    try:
+        cutoff = date.fromisoformat(date_range["to"])
+    except (KeyError, TypeError, ValueError):
+        return "training cutoff date missing or unreadable"
+    age = ((today or date.today()) - cutoff).days
+    if not 0 <= age <= MAX_MODEL_AGE_DAYS:
+        return f"stale or future-dated: trained through {cutoff} ({age} days ago, limit {MAX_MODEL_AGE_DAYS})"
+
+    probe = np.asarray(model.predict(np.zeros((1, len(FEATURE_NAMES)))), dtype=float)
+    if probe.shape != (1,) or not np.isfinite(probe).all():
+        return "incompatible: model does not return one finite prediction for this feature vector"
+    return None
+
+
 class SignalScorer:
     """
     XGBoost-based signal scorer.
@@ -125,7 +183,9 @@ class SignalScorer:
     FIX #4: SHAP explainer is cached once at load time.
     FIX #4: score_async() runs inference off the asyncio event loop.
     S3: Auto-detects regressor vs classifier from saved model metadata.
-    S4: Warns if model training data is >90 days stale.
+    S4: Rejects a model whose training data is >90 days old.
+
+    A model is used only if it passes ``rejection_reason`` at load; otherwise the heuristic scores.
     """
 
     def __init__(self) -> None:
@@ -139,6 +199,7 @@ class SignalScorer:
         # _load_model() from the pickle's metadata, not guessed via getattr.
         self.last_trained: Optional[str] = None
         self.validation_metrics: dict = {}
+        self.rejected_reason: Optional[str] = None
         # Set by _load_model(); pre-seeded so status() is safe even if loading
         # bails before it runs.
         self._model_path: Path = Path(settings.model_path)
@@ -184,46 +245,29 @@ class SignalScorer:
                 "back to heuristic scoring.",
                 model_path, type(saved).__name__,
             )
+            self.rejected_reason = "artifact has no model"
             return
 
-        self.model = saved.get("model")
+        # Reported verbatim even when the artifact is rejected, so the reason is checkable.
+        metrics = saved.get("metrics")
+        self.validation_metrics = metrics if isinstance(metrics, dict) else {}
+        date_range = saved.get("date_range")
+        cutoff = date_range.get("to") if isinstance(date_range, dict) else None
+        self.last_trained = cutoff if isinstance(cutoff, str) else None
+
+        try:
+            reason = rejection_reason(saved)
+        except Exception as exc:  # a malformed artifact is a rejected one, never a crash
+            reason = f"artifact could not be checked ({type(exc).__name__})"
+        if reason is not None:
+            self.rejected_reason = reason
+            logger.error("Model at %s REJECTED: %s — using heuristic scoring.", model_path, reason)
+            return
+
+        self.model = saved["model"]
         self.model_version = saved.get("version", "v1")
-
-        # S3: Detect model type — use saved metadata first, fall back to class check
-        saved_type = saved.get("model_type", "")
-        if saved_type == "regressor":
-            self.model_type = "regressor"
-        elif saved_type == "classifier":
-            self.model_type = "classifier"
-        else:
-            # Auto-detect from class name for models saved before v2
-            cls_name = type(self.model).__name__
-            self.model_type = "regressor" if "Regressor" in cls_name else "classifier"
-
-        # S3: Load RoR threshold (saved in pkl by trainer, default 0.12)
-        self._ror_threshold = float(saved.get("ror_threshold", DEFAULT_ROR_THRESHOLD))
-
-        # S4: Staleness check
-        date_range = saved.get("date_range", {})
-        staleness_days = int(date_range.get("staleness_days", 90))
-        cutoff_str = date_range.get("to", "")
-        self.last_trained = cutoff_str or None
-        self.validation_metrics = saved.get("metrics", {})
-        if cutoff_str:
-            try:
-                cutoff_date = date.fromisoformat(cutoff_str)
-                age_days = (date.today() - cutoff_date).days
-                if age_days > staleness_days:
-                    logger.warning(
-                        "STALE MODEL: signal scorer was trained on data through %s "
-                        "(%d days ago, limit=%d). Market conditions may have shifted. "
-                        "Run ml/train_signal_scorer.py to retrain.",
-                        cutoff_str, age_days, staleness_days,
-                    )
-                else:
-                    logger.info("Model freshness: %d days old (limit=%d)", age_days, staleness_days)
-            except ValueError:
-                pass
+        self.model_type = "regressor"
+        self._ror_threshold = float(saved["ror_threshold"])
 
         # FIX #4: Build TreeExplainer at load time, not per-call
         try:
@@ -251,20 +295,12 @@ class SignalScorer:
         file loaded — a model can load perfectly and still have no skill.
         """
         metrics = self.validation_metrics or {}
-        r2 = metrics.get("r2")
-        directional = metrics.get("directional_accuracy")
-
-        if self.model is None:
-            usable, why = False, "no model loaded — heuristic scoring active"
-        elif isinstance(r2, (int, float)) and r2 < 0:
-            usable, why = False, f"r2={r2:.3f} is negative — predicts worse than the mean"
-        elif isinstance(directional, (int, float)) and directional < 0.55:
-            usable, why = False, (
-                f"directional_accuracy={directional:.3f} is not distinguishable "
-                "from a coin flip"
-            )
+        if self.model is not None:
+            usable, why = True, "validation evidence passed the load gate"
+        elif self.rejected_reason:
+            usable, why = False, f"rejected at load: {self.rejected_reason}; heuristic scoring active"
         else:
-            usable, why = True, "validation metrics within acceptable bounds"
+            usable, why = False, "no model loaded — heuristic scoring active"
 
         return {
             "loaded": self.model is not None,

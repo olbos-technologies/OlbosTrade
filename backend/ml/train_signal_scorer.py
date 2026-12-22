@@ -120,7 +120,8 @@ def evaluate(model, val_df: pd.DataFrame, feature_names: list[str]) -> dict:
 
 
 def save_model(model, feature_names: list[str], output_path: Path, ror_threshold: float,
-                cutoff_date: date, metrics: dict, n_train: int, n_val: int):
+                cutoff_date: date, metrics: dict, n_train: int, n_val: int,
+                evaluation: dict | None = None):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "model": model,
@@ -130,6 +131,8 @@ def save_model(model, feature_names: list[str], output_path: Path, ror_threshold
         "feature_names": feature_names,
         "date_range": {"to": cutoff_date.isoformat(), "staleness_days": 90},
         "metrics": {**metrics, "n_train": n_train},
+        # The load gate requires a PASS here; without one the file never scores signals.
+        "evaluation": evaluation,
     }
     with open(output_path, "wb") as f:
         pickle.dump(payload, f)
@@ -188,13 +191,20 @@ async def main() -> None:
             "engineering (vix_term_slope is a constant right now; see ml/features.py)."
         )
 
+    from ml import evaluate_signal_scorer as evaluator
+
+    report = evaluator.evaluate(evaluator.trades_to_frame(trades))
+    evaluation = {"verdict": report["verdict"], "n_oof": report.get("n_oof", 0), "n_trades": report["n_trades"]}
+
     output_path = Path(settings.model_path)
     if not output_path.is_absolute():
         output_path = Path(__file__).resolve().parents[1] / output_path
     cutoff = pd.to_datetime(df["entry_date"].max()).date()
     save_model(model, FEATURE_NAMES, output_path, DEFAULT_ROR_THRESHOLD, cutoff,
-               metrics, len(train_df), len(val_df))
+               metrics, len(train_df), len(val_df), evaluation)
     print(f"\n✅ Saved: {output_path}")
+    print(f"   Evaluation verdict: {evaluation['verdict']}. The backend loads this file only with PASS "
+          "and acceptable metrics.")
     print("   Restart the backend (or let the next scan cycle pick it up) to load the new model.")
 
 

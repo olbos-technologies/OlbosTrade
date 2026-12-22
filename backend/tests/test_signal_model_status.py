@@ -15,21 +15,20 @@ Run with: pytest tests/test_signal_model_status.py -v
 from __future__ import annotations
 
 import pickle
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from app.services.signal_scorer import SignalScorer
+import pytest
+
+from app.services.signal_scorer import FEATURE_NAMES, SignalScorer, rejection_reason
+from ml.train_signal_scorer import save_model
 
 
-class XGBRegressor:  # noqa: N801 — name is load-bearing
-    """Picklable stand-in for the real estimator.
+class XGBRegressor:  # noqa: N801 — stands in for the real estimator
+    """Picklable stand-in; a MagicMock cannot be pickled."""
 
-    A MagicMock cannot be pickled, and the class *name* matters: _load_model
-    falls back to `"Regressor" in type(model).__name__` for artifacts saved
-    before model_type was recorded.
-    """
-
-    def predict(self, X):  # pragma: no cover — never called in these tests
+    def predict(self, X):
         return [0.0]
 
 
@@ -81,42 +80,104 @@ def test_missing_file_reports_heuristic_not_error(tmp_path):
     assert st["scoring_mode"] == "heuristic"
 
 
-# ── loading is not the same as being any good ────────────────────────────────
+# ── loading is not the same as being any good: the load gate fails closed ────
 
-def test_negative_r2_is_reported_unusable(tmp_path):
-    """The real artifact's numbers. It loads cleanly and predicts worse than
-    the mean — 'loaded' must not be allowed to imply 'working'."""
-    sc = _scorer_with({
+
+def _artifact(**changes):
+    saved = {
         "model": _good_model(),
-        "version": "v1-20260814",
+        "version": "v1-test",
         "model_type": "regressor",
-        "metrics": {"r2": -0.173, "directional_accuracy": 0.5068, "n_val": 442},
-    }, tmp_path)
-
-    st = sc.status()
-    assert st["loaded"] is True
-    assert st["usable"] is False
-    assert "negative" in st["usable_reason"]
-    # Reported verbatim, not rounded away or omitted for looking bad.
-    assert st["validation_metrics"]["r2"] == -0.173
-
-
-def test_coin_flip_accuracy_is_reported_unusable(tmp_path):
-    sc = _scorer_with({
-        "model": _good_model(),
-        "metrics": {"r2": 0.02, "directional_accuracy": 0.51},
-    }, tmp_path)
-    st = sc.status()
-    assert st["usable"] is False and "coin flip" in st["usable_reason"]
-
-
-def test_a_genuinely_good_model_is_reported_usable(tmp_path):
-    sc = _scorer_with({
-        "model": _good_model(),
+        "feature_names": list(FEATURE_NAMES),
+        "ror_threshold": 0.12,
         "metrics": {"r2": 0.31, "directional_accuracy": 0.62},
-    }, tmp_path)
+        "evaluation": {"verdict": "PASS", "n_oof": 400},
+        "date_range": {"to": date.today().isoformat(), "staleness_days": 90},
+    }
+    saved.update(changes)
+    return saved
+
+
+def test_a_model_with_full_evidence_is_loaded_and_scores(tmp_path):
+    sc = _scorer_with(_artifact(), tmp_path)
     st = sc.status()
     assert st["usable"] is True and st["scoring_mode"] == "model"
+    assert sc.model_type == "regressor"
+
+
+class NanModel(XGBRegressor):
+    def predict(self, X):
+        return [float("nan")]
+
+
+class TwoOutputs(XGBRegressor):
+    def predict(self, X):
+        return [0.1, 0.2]
+
+
+class BrokenModel(XGBRegressor):
+    def predict(self, X):
+        raise ValueError("feature shape mismatch")
+
+
+def _ago(days):
+    return {"to": (date.today() - timedelta(days=days)).isoformat(), "staleness_days": 9999}
+
+
+REJECTED = {
+    "the real artifact's metrics": {"metrics": {"r2": -0.173, "directional_accuracy": 0.5068, "n_val": 442}},
+    "coin flip": {"metrics": {"r2": 0.02, "directional_accuracy": 0.51}},
+    "zero r2": {"metrics": {"r2": 0.0, "directional_accuracy": 0.6}},
+    "nan r2": {"metrics": {"r2": float("nan"), "directional_accuracy": 0.6}},
+    "infinite r2": {"metrics": {"r2": float("inf"), "directional_accuracy": 0.6}},
+    "boolean metric": {"metrics": {"r2": True, "directional_accuracy": 0.6}},
+    "no metrics": {"metrics": None},
+    "empty metrics": {"metrics": {}},
+    "no evaluation": {"evaluation": None},
+    "not proven": {"evaluation": {"verdict": "NOT_PROVEN", "n_oof": 400}},
+    "too few evaluated trades": {"evaluation": {"verdict": "PASS", "n_oof": 149}},
+    "stale, whatever the file claims": {"date_range": _ago(91)},
+    "future cutoff": {"date_range": _ago(-1)},
+    "no cutoff": {"date_range": {}},
+    "unreadable cutoff": {"date_range": {"to": "last week"}},
+    "legacy classifier": {"model_type": "classifier"},
+    "no model type": {"model_type": None},
+    "reordered features": {"feature_names": list(reversed(FEATURE_NAMES))},
+    "no feature names": {"feature_names": None},
+    "no threshold": {"ror_threshold": None},
+    "silly threshold": {"ror_threshold": -5},
+    "non-finite prediction": {"model": NanModel()},
+    "wrong output shape": {"model": TwoOutputs()},
+    "predict raises": {"model": BrokenModel()},
+    "not a model": {"model": "xgboost"},
+}
+
+
+@pytest.mark.parametrize("case", sorted(REJECTED))
+def test_artifact_without_evidence_is_rejected(case, tmp_path):
+    sc = _scorer_with(_artifact(**REJECTED[case]), tmp_path)
+    st = sc.status()
+    assert sc.model is None, case
+    assert st["loaded"] is False and st["usable"] is False and st["scoring_mode"] == "heuristic"
+    assert st["usable_reason"].startswith("rejected at load")
+    # Nothing from a rejected file leaks into scoring.
+    assert sc.model_version == "untrained" and sc.model_type == "classifier"
+
+
+def test_rejected_metrics_are_still_reported_verbatim(tmp_path):
+    sc = _scorer_with(_artifact(metrics={"r2": -0.173, "directional_accuracy": 0.5068}), tmp_path)
+    assert sc.status()["validation_metrics"]["r2"] == -0.173
+
+
+def test_the_trainer_writes_a_file_the_gate_can_judge(tmp_path):
+    """Keys drift silently otherwise: save with the real trainer, load with the real gate."""
+    out = tmp_path / "model.pkl"
+    metrics = {"r2": 0.2, "directional_accuracy": 0.6, "n_val": 100}
+    save_model(_good_model(), list(FEATURE_NAMES), out, 0.12, date.today(), metrics, 400, 100,
+               {"verdict": "PASS", "n_oof": 400})
+    assert rejection_reason(pickle.loads(out.read_bytes())) is None
+    save_model(_good_model(), list(FEATURE_NAMES), out, 0.12, date.today(), metrics, 400, 100)
+    assert "PASS" in rejection_reason(pickle.loads(out.read_bytes()))
 
 
 def test_status_never_claims_usable_without_a_model(tmp_path):
