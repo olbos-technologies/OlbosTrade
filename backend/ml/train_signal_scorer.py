@@ -12,8 +12,8 @@ Usage (from backend/, with the venv active):
     python3 -m ml.train_signal_scorer --start 2019-01-01 --end 2026-01-01
     python3 -m ml.train_signal_scorer --strategies bull_put_spread iron_condor
 
-Writes ml/model_registry/signal_scorer_v1.pkl in the exact format
-app.services.signal_scorer.SignalScorer._load_model() expects.
+Writes ml/model_registry/candidates/signal_scorer_v1.pkl, a research candidate in the format
+app.services.signal_scorer expects. The backend does not load candidates.
 """
 
 from __future__ import annotations
@@ -78,15 +78,28 @@ def build_dataset(trades: list) -> pd.DataFrame:
         row = features_from_trade(t)
         row["ror"] = ror_label(t)
         row["entry_date"] = t.entry_date
+        row["exit_date"] = t.exit_date or t.entry_date
         row["strategy"] = t.strategy
         rows.append(row)
-    df = pd.DataFrame(rows, columns=FEATURE_NAMES + ["ror", "entry_date", "strategy"])
-    return df.sort_values("entry_date").reset_index(drop=True)
+    df = pd.DataFrame(rows, columns=FEATURE_NAMES + ["ror", "entry_date", "exit_date", "strategy"])
+    df["entry_date"], df["exit_date"] = pd.to_datetime(df["entry_date"]), pd.to_datetime(df["exit_date"])
+    return df.sort_values("entry_date", kind="stable").reset_index(drop=True)
 
 
 def walk_forward_split(df: pd.DataFrame, val_frac: float = 0.2):
-    split_idx = int(len(df) * (1 - val_frac))
-    return df.iloc[:split_idx], df.iloc[split_idx:]
+    """Split on a whole date and purge: no training trade may still be open near the holdout."""
+    from ml.evaluate_signal_scorer import EMBARGO_DAYS, purged_train_index
+
+    split_day = df["entry_date"].iloc[int(len(df) * (1 - val_frac))].normalize()
+    start = int((df["entry_date"].dt.normalize() < split_day).sum())
+    if start >= len(df) or start == 0:
+        return df.iloc[:0], df.iloc[start:]
+    return df.iloc[purged_train_index(df, start, EMBARGO_DAYS)], df.iloc[start:]
+
+
+def candidate_path(live: Path) -> Path:
+    """Research output goes beside, never onto, the path the backend loads."""
+    return live.parent / "candidates" / live.name
 
 
 def train(train_df: pd.DataFrame, feature_names: list[str]):
@@ -120,7 +133,8 @@ def evaluate(model, val_df: pd.DataFrame, feature_names: list[str]) -> dict:
 
 
 def save_model(model, feature_names: list[str], output_path: Path, ror_threshold: float,
-                cutoff_date: date, metrics: dict, n_train: int, n_val: int):
+                cutoff_date: date, metrics: dict, n_train: int, n_val: int,
+                evaluation: dict | None = None, training_bounds: dict | None = None):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "model": model,
@@ -128,8 +142,10 @@ def save_model(model, feature_names: list[str], output_path: Path, ror_threshold
         "model_type": "regressor",
         "ror_threshold": ror_threshold,
         "feature_names": feature_names,
-        "date_range": {"to": cutoff_date.isoformat(), "staleness_days": 90},
+        "date_range": {"to": cutoff_date.isoformat(), "staleness_days": 90, **(training_bounds or {})},
         "metrics": {**metrics, "n_train": n_train},
+        # The load gate requires a PASS here; without one the file never scores signals.
+        "evaluation": evaluation,
     }
     with open(output_path, "wb") as f:
         pickle.dump(payload, f)
@@ -160,8 +176,8 @@ async def main() -> None:
     print(f"[split] train={len(train_df)} rows ({train_df['entry_date'].min()} → {train_df['entry_date'].max()}), "
           f"val={len(val_df)} rows ({val_df['entry_date'].min()} → {val_df['entry_date'].max()})")
 
-    if len(val_df) < 10:
-        print("\n❌ Validation split too small to trust — collect more data (wider date range).")
+    if len(train_df) < MIN_TRAINING_ROWS or len(val_df) < 10:
+        print("\n❌ Training or validation split too small after purging — collect more data (wider date range).")
         return
 
     model = train(train_df, FEATURE_NAMES)
@@ -188,14 +204,26 @@ async def main() -> None:
             "engineering (vix_term_slope is a constant right now; see ml/features.py)."
         )
 
+    from ml import evaluate_signal_scorer as evaluator
+
+    report = evaluator.evaluate(evaluator.trades_to_frame(trades))
+    evaluation = {"verdict": report["verdict"], "n_oof": report.get("n_oof", 0), "n_trades": report["n_trades"],
+                  "gate_cutoff": evaluator.GATE_CUTOFF, "cost_ror_per_trade": evaluator.COST_ROR_PER_TRADE,
+                  "feature_names": list(FEATURE_NAMES)}
+
     output_path = Path(settings.model_path)
     if not output_path.is_absolute():
         output_path = Path(__file__).resolve().parents[1] / output_path
+    output_path = candidate_path(output_path)
     cutoff = pd.to_datetime(df["entry_date"].max()).date()
     save_model(model, FEATURE_NAMES, output_path, DEFAULT_ROR_THRESHOLD, cutoff,
-               metrics, len(train_df), len(val_df))
+               metrics, len(train_df), len(val_df), evaluation,
+               {"train_from": train_df["entry_date"].min().date().isoformat(),
+                "train_to": train_df["entry_date"].max().date().isoformat(),
+                "validation_from": val_df["entry_date"].min().date().isoformat()})
     print(f"\n✅ Saved: {output_path}")
-    print("   Restart the backend (or let the next scan cycle pick it up) to load the new model.")
+    print(f"   Evaluation verdict: {evaluation['verdict']}. This is a research candidate: the backend "
+          "does not load it, and no promotion step exists yet.")
 
 
 if __name__ == "__main__":
