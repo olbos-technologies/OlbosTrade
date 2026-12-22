@@ -110,7 +110,7 @@ class SimHost(Host):
         return SimpleNamespace(returncode=0, stdout=json.dumps([doc(tuple(k)) for k in payload["tables"]]))
 
 
-class InstallTests(unittest.TestCase):
+class InstallFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -158,6 +158,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.host.filter, Host().filter)
         self.assertEqual((self.host.host_tables, self.host.ns_tables), ({}, {}))
 
+class InstallTests(InstallFixture):
     def test_disabled_and_dry_run_change_nothing(self):
         self.assertFalse(inst.LIVE_APPLY_ENABLED)
         sealed = self.approve()
