@@ -8,6 +8,7 @@ import ibkr_bridge_layout as filter_layout
 from ibkr_compatibility_scratch import canonical_owned
 from ibkr_compatibility_plan import prepare as prepare_compatibility
 from ibkr_compatibility_adapter import filter_argv
+import ibkr_compatibility_nft as nft_guard
 from ibkr_compatibility_transaction import _operations, _stage
 import os
 import select
@@ -267,6 +268,27 @@ def experiment(run, output, docker, dout):
             holder_netns=os.readlink(f"/proc/{holder_pid}/ns/net"),
             filter_before=filter_before, filter_recheck=output("iptables", "-S"))
         canonical = canonical.rstrip() + "\n"
+
+        # Independent nft expectation and exact inverse, all behind quarantine
+        # in this disposable Docker daemon. No operational mutation entrypoint.
+        guard_proof = nft_guard.expected_proof(compat_plan)
+        observed = nft_guard.capture(compat_plan)
+        assert nft_guard.snapshot_fingerprints(observed) == (*guard_proof.per_table[:2], None)
+        def apply_holder(policy):
+            run("nsenter", "-t", str(holder_pid), "-n", "nft", "-c", "-f", "-", input=policy)
+            run("nsenter", "-t", str(holder_pid), "-n", "nft", "-f", "-", input=policy)
+        apply_holder(compat_plan.namespace_nft)
+        observed = nft_guard.capture(compat_plan)
+        assert nft_guard.expected_installed(compat_plan, guard_proof, observed) == guard_proof.combined
+        for scope, inverse in nft_guard.recovery_batches(compat_plan, guard_proof, observed):
+            (apply_holder if scope == "namespace" else apply)(inverse)
+            observed = nft_guard.capture(compat_plan)
+            if scope == "namespace":
+                assert nft_guard.snapshot_fingerprints(observed) == (*guard_proof.per_table[:2], None)
+        nft_guard.initial_absent(compat_plan, guard_proof, observed)
+        apply(compat_plan.host_nft)
+        assert nft_guard.snapshot_fingerprints(nft_guard.capture(compat_plan)) == (*guard_proof.per_table[:2], None)
+        print("PASS scoped nft guard proof, exact inverse and reinstall behind quarantine", flush=True)
 
         def install_candidate():
             for index, (forward, _) in enumerate(_operations(compat_plan)):
