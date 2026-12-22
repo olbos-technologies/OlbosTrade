@@ -104,7 +104,10 @@ class TransactionTests(unittest.TestCase):
 
     def test_success_keeps_quarantine_and_exact_child(self):
         h = Host()
-        self.assertEqual(h.run().status, "verified_quarantined")
+        result = h.run()
+        self.assertEqual(result.status, "verified_quarantined")
+        self.assertEqual((result.sealed, result.activation, result.guard_fingerprints),
+                         (h.sealed, h.approval, WANT))
         self.assertTrue(h.quarantined)
         self.assertEqual(h.guards, WANT)
         self.assertEqual(tx._stage(h.plan, h.canonical, h.filter), 5)
@@ -116,7 +119,9 @@ class TransactionTests(unittest.TestCase):
                 with self.subTest(stage=stage, after=after):
                     h = Host()
                     h.fail_stage, h.fail_after_effect = stage, after
-                    self.assertEqual(h.run().status, "rolled_back_quarantined")
+                    result = h.run()
+                    self.assertEqual(result.status, "rolled_back_quarantined")
+                    self.assertEqual((result.sealed, result.activation, result.guard_fingerprints), (None, None, None))
                     self.assertEqual((h.filter, h.guards), (BASE, OLD))
                     self.assertTrue(h.quarantined)
 
