@@ -20,6 +20,8 @@ class Api(BaseHTTPRequestHandler):
     seen: list = []
     live: set = set()
     authoritative = True
+    logout_works = True
+    logins = 0
 
     def log_message(self, *a):
         pass
@@ -39,12 +41,16 @@ class Api(BaseHTTPRequestHandler):
         if self.path == "/api/auth/login":
             if body["password"] != PASSWORD:
                 return self.reply(401, {})
-            self.live.add(TOKEN)
-            return self.reply(200, {}, TOKEN)
+            type(self).logins += 1
+            token = TOKEN if self.logins == 1 else f"{TOKEN}-{self.logins}"
+            self.live.add(token)
+            return self.reply(200, {}, token)
         if not signed:
             return self.reply(401, {})
         if self.path == "/api/auth/logout":
-            self.live.clear()
+            if not self.logout_works:
+                return self.reply(503, {"ok": False})
+            self.live.discard(self.headers["Cookie"].removeprefix("olbos_session="))
             return self.reply(200, {"ok": True})
         return self.reply(200, {"authoritative": self.authoritative, "reasons": [], "fingerprint": "f" * 64, "positions": 1,
                                 "resting_orders": 1, "unprotected_positions": [], "orphan_orders": []})
@@ -52,7 +58,7 @@ class Api(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def box(tmp_path):
-    Api.seen, Api.live, Api.authoritative = [], set(), True
+    Api.seen, Api.live, Api.authoritative, Api.logout_works, Api.logins = [], set(), True, True, 0
     server = HTTPServer(("127.0.0.1", 0), Api)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     session = tmp_path / "session"
@@ -61,8 +67,8 @@ def box(tmp_path):
     (bin_dir / "docker").write_text(f'#!/bin/bash\necho "$*" >> {tmp_path}/argv.log\n[ "$1" = exec ] || exit 9\nshift; [ "$1" = -i ] && shift; shift\nexec "$@"\n')
     (bin_dir / "docker").chmod(0o755)
 
-    def run(name, *args, stdin=""):
-        text = SCRIPTS[name].replace("127.0.0.1:8000", f"127.0.0.1:{server.server_port}").replace("/tmp/cutover-session", str(session))
+    def run(name, *args, stdin="", session_path=None):
+        text = SCRIPTS[name].replace("127.0.0.1:8000", f"127.0.0.1:{server.server_port}").replace("/tmp/cutover-session", str(session_path or session))
         script = tmp_path / name
         script.write_text(text)
         return subprocess.run(["bash", str(script), *args], input=stdin, capture_output=True, text=True, timeout=30,
@@ -99,6 +105,42 @@ def test_a_wrong_password_an_unsigned_read_and_a_doubtful_verdict_all_stop(box):
     doubtful = run("read-reconciliation.sh", "contabo-1", stdin=f"{ACCOUNT}\n")
     assert doubtful.returncode != 0 and not (tmp / "work" / "reconciliation-contabo-1.json").exists()
     assert run("read-reconciliation.sh", "elsewhere").returncode == 2
+
+
+def test_a_second_sign_in_is_refused_before_it_reaches_the_server(box):
+    run, session, _ = box
+    creds = f"owner@example.com\n{PASSWORD}\n"
+    assert run("a0-login.sh", stdin=creds).returncode == 0
+    again = run("a0-login.sh", stdin=creds)
+    assert again.returncode != 0 and "run a0-logout.sh first" in again.stderr
+    assert Api.logins == 1 and Api.live == {TOKEN} and session.read_text() == TOKEN
+    session.unlink()
+    session.symlink_to(session.parent / "nowhere")                                     # a dangling link counts as existing
+    assert run("a0-login.sh", stdin=creds).returncode != 0 and Api.logins == 1
+
+
+@pytest.mark.parametrize("revoke_works", [True, False])
+def test_a_session_that_cannot_be_saved_is_revoked_or_named(box, revoke_works):
+    run, _, tmp = box
+    Api.logout_works = revoke_works
+    done = run("a0-login.sh", stdin=f"owner@example.com\n{PASSWORD}\n", session_path=tmp / "no-such-dir" / "session")
+    assert done.returncode != 0 and "HARD STOP" in done.stderr
+    assert (Api.live == set()) is revoke_works
+    assert ("neither saved nor revoked" in done.stderr) is (not revoke_works)
+
+
+def test_a_failed_sign_out_keeps_the_file_so_the_backend_cannot_be_stopped(box):
+    run, session, _ = box
+    run("a0-login.sh", stdin=f"owner@example.com\n{PASSWORD}\n")
+    Api.logout_works = False
+    out = run("a0-logout.sh")
+    assert out.returncode != 0 and session.read_text() == TOKEN and Api.live == {TOKEN}
+
+
+def test_the_preflight_waives_no_failure():
+    flat = " ".join(SHEET.split())
+    assert "No `FAIL` is excused" in flat and "run `a0-login.sh` first, then the collector" in flat
+    assert "that is expected, and is cleared only by" not in flat
 
 
 def test_the_freeze_and_snapshot_send_the_session_and_the_backend_cannot_stop_while_signed_in():

@@ -105,8 +105,9 @@ specification, not a runnable procedure, until they are.
 3. **Run the scripts' safe parts against the actual stack before approval.** The tests use stubs. On the live hosts, read-only: the real
    container, network and service names, the `docker inspect` JSON shapes, the authentication of the routes used (GET only), the `crontab`
    and timer shapes, and the `ss`/`nsenter` output. Fix any mismatch. No transfer, stop, start or login is authorised by this item.
-   With dashboard login on, the collector's `C06` keyed routes report HTTP 401 and fail: that is expected, and is cleared only by a
-   signed-in `a0-login.sh` and `a2-snapshot.sh S0` run that succeeds, followed by `a0-logout.sh`. No other `FAIL` is excused.
+   With dashboard login on, run `a0-login.sh` first, then the collector (it sends that session on its four keyed reads), then
+   `a0-logout.sh`. **No `FAIL` is excused.** Signing in and out writes a session row in the database: that, with its credentials, is the
+   one write the owner approves in this otherwise read-only preflight. The freeze POST is never a preflight test.
    **Use the collector:** as root on **Hetzner only**, outside any cutover window, run `python3 deploy/hetzner/preflight_collector.py`. It is
    read-only by construction (every command is checked against an allowlist; the only request it sends to the application is HTTP GET, from
    inside the backend container), it refuses to run on the Contabo manual-start host, and its report is paste-safe: no secret, key, order or
@@ -170,7 +171,9 @@ echo "prepared: policy=$(cat prior-restart-policy.txt) containers=$(wc -l < a1-c
 
 **A0. Sign in (dashboard login is on: the operator key alone gets HTTP 401).** `a0-login.sh` asks for your dashboard email and
 password at the keyboard, keeps only the session token, in a file inside the backend container, and prints neither. Sign out with
-`a0-logout.sh` as soon as the reads are done: the session is a database row and must not travel in the dump. The same three scripts
+`a0-logout.sh` as soon as the reads are done: a **live** session must not travel in the dump (signing out revokes the row; it does not
+delete it). Never remove the session file by hand. If `a0-logout.sh` fails, stop; if it cannot be made to work, revoke the session in
+the dashboard (Account Center, sessions) and confirm it is gone before continuing. The same three scripts
 work on Contabo (C13) with `OLBOS_BACKEND=<the Coolify backend container's name>`.
 ```bash
 # FILE: a0-login.sh
@@ -178,6 +181,10 @@ set -euo pipefail
 BACKEND="${OLBOS_BACKEND:-olbostrade-backend}"
 PROG=$(cat <<'PY'
 import json, os, sys, urllib.error, urllib.request
+SESSION = "/tmp/cutover-session"
+if os.path.lexists(SESSION):
+    # signing in again would orphan that session: it stays live, unrevoked, and would travel in the database dump
+    sys.exit("HARD STOP: a session file already exists; run a0-logout.sh first")
 email, password = sys.stdin.read().split("\n")[:2]
 req = urllib.request.Request("http://127.0.0.1:8000/api/auth/login", method="POST",
                              data=json.dumps({"email": email, "password": password}).encode(),
@@ -185,17 +192,24 @@ req = urllib.request.Request("http://127.0.0.1:8000/api/auth/login", method="POS
 try:
     reply = urllib.request.urlopen(req, timeout=15)
 except urllib.error.HTTPError as e:
-    if e.code == 404:
-        print("dashboard login is off here; no session is needed"); sys.exit(0)
-    sys.exit(f"HARD STOP: sign-in refused (HTTP {e.code})")
+    sys.exit(f"HARD STOP: sign-in refused (HTTP {e.code}); 404 means dashboard login is off, which this migration does not expect")
 tokens = [h.split(";", 1)[0].split("=", 1)[1] for h in reply.headers.get_all("Set-Cookie") or [] if h.startswith("olbos_session=")]
 if len(tokens) != 1 or not tokens[0]:
     sys.exit("HARD STOP: no session was returned")
-if os.path.lexists("/tmp/cutover-session"):
-    os.remove("/tmp/cutover-session")
-fd = os.open("/tmp/cutover-session", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-with os.fdopen(fd, "w") as handle:
-    handle.write(tokens[0])
+try:
+    fd = os.open(SESSION, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(tokens[0])
+except BaseException:
+    try:                                           # never leave a live session nobody holds
+        out = urllib.request.Request("http://127.0.0.1:8000/api/auth/logout", method="POST", data=b"",
+                                     headers={"Cookie": "olbos_session=" + tokens[0]})
+        assert json.load(urllib.request.urlopen(out, timeout=15)).get("ok") is True
+    except BaseException:
+        sys.exit("HARD STOP: the session was neither saved nor revoked. Revoke it in the dashboard (Account Center, sessions) before any dump")
+    if os.path.isfile(SESSION):
+        os.remove(SESSION)
+    sys.exit("HARD STOP: the session could not be saved, so it was revoked")
 print("signed in")
 PY
 )

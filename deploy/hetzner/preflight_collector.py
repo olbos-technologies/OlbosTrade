@@ -76,13 +76,21 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 KEY = os.environ.get("SECRET_KEY", "")
+SESSION = "/tmp/cutover-session"          # the operator's own sign-in (operator sheet a0-login.sh), only read here
 SAFE_STATUS = {"PreSubmitted", "Submitted", "Cancelled", "Filled", "Inactive", "PendingSubmit", "PendingCancel", "ApiPending", "ApiCancelled"}
 SAFE_TYPES = {"STP", "STP LMT", "LMT", "MKT", "TRAIL", "TRAIL LIMIT", "MOC", "LOC"}
 REQUIRED = ("symbol", "action", "order_type", "quantity", "remaining", "status")
 TOP = ("available", "source", "unprotected_is_reliable", "order_count", "protective_order_count", "open_position_count",
        "positions_without_stop", "orders")
+def session():
+    try:
+        with open(SESSION) as f:
+            token = f.read(4096).strip()
+    except OSError:
+        return {}
+    return {"Cookie": "olbos_session=" + token} if token.isascii() and token.isprintable() and token else {}
 def get(path, keyed):
-    req = urllib.request.Request(BASE + path, method="GET", headers={"X-Api-Key": KEY} if keyed else {})
+    req = urllib.request.Request(BASE + path, method="GET", headers={"X-Api-Key": KEY, **session()} if keyed else {})
     try:
         with OPENER.open(req, timeout=15) as r:
             if not r.geturl().startswith(BASE + "/"):
