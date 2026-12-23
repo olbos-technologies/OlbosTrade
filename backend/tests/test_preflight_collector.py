@@ -562,3 +562,34 @@ def test_the_marker_and_identity_constants_are_fixed():
     assert pc.MARKER == "/etc/olbos/gateway-manual-start"
     assert pc.HETZNER_IP == "46.224.0.213"
     assert pc.DOCKER == ["docker", "--host", "unix:///var/run/docker.sock"]
+
+
+def test_the_keyed_reads_carry_the_operator_session_and_a_failing_one_still_fails(tmp_path, monkeypatch):
+    """A signed-in run sends the cookie on all four keyed routes (never on /health); no route's failure is hidden by another."""
+    import urllib.error
+    token = tmp_path / "session"
+    token.write_text("synthetic-token\n")
+    monkeypatch.setattr(pc, "BACKEND_PROBE", pc.BACKEND_PROBE.replace("/tmp/cutover-session", str(token)))
+    seen = {}
+
+    class Watch(dict):
+        def __getitem__(self, path):
+            return super().__getitem__(path)
+    real = urllib.request.Request
+
+    def spy(url, **kw):
+        seen[url.removeprefix("http://127.0.0.1:8000")] = kw.get("headers", {})
+        return real(url, **kw)
+    monkeypatch.setattr(urllib.request, "Request", spy)
+    failing = _good_responses(**{"/api/trade-desk/kill-switch": urllib.error.HTTPError("u", 500, "x", {}, None)})
+    out = _run_probe(failing)
+    data = pc.validate_probe(out)
+    assert data["kill_switch"] == {"status": 500, "summary": None} and data["open_orders"]["status"] == 200
+    assert "synthetic-token" not in out
+    keyed = [p for p in seen if p != "/health"]
+    assert len(keyed) == 4 and all(seen[p].get("Cookie") == "olbos_session=synthetic-token" for p in keyed)
+    assert "Cookie" not in seen["/health"]
+    token.unlink()
+    seen.clear()
+    _run_probe(_good_responses())
+    assert all("Cookie" not in h for h in seen.values())

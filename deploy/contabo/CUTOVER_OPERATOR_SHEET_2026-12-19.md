@@ -105,6 +105,9 @@ specification, not a runnable procedure, until they are.
 3. **Run the scripts' safe parts against the actual stack before approval.** The tests use stubs. On the live hosts, read-only: the real
    container, network and service names, the `docker inspect` JSON shapes, the authentication of the routes used (GET only), the `crontab`
    and timer shapes, and the `ss`/`nsenter` output. Fix any mismatch. No transfer, stop, start or login is authorised by this item.
+   With dashboard login on, run `a0-login.sh` first, then the collector (it sends that session on its four keyed reads), then
+   `a0-logout.sh`. **No `FAIL` is excused.** Signing in and out writes a session row in the database: that, with its credentials, is the
+   one write the owner approves in this otherwise read-only preflight. The freeze POST is never a preflight test.
    **Use the collector:** as root on **Hetzner only**, outside any cutover window, run `python3 deploy/hetzner/preflight_collector.py`. It is
    read-only by construction (every command is checked against an allowlist; the only request it sends to the application is HTTP GET, from
    inside the backend container), it refuses to run on the Contabo manual-start host, and its report is paste-safe: no secret, key, order or
@@ -166,6 +169,106 @@ test -s a1-containers.txt
 echo "prepared: policy=$(cat prior-restart-policy.txt) containers=$(wc -l < a1-containers.txt)"
 ```
 
+**A0. Sign in (dashboard login is on: the operator key alone gets HTTP 401).** `a0-login.sh` asks for your dashboard email and
+password at the keyboard, keeps only the session token, in a file inside the backend container, and prints neither. Sign out with
+`a0-logout.sh` as soon as the reads are done: a **live** session must not travel in the dump (signing out revokes the row; it does not
+delete it). Never remove the session file by hand. If `a0-logout.sh` fails, stop; if it cannot be made to work, revoke the session in
+the dashboard (Account Center, sessions) and confirm it is gone before continuing. The same three scripts
+work on Contabo (C13) with `OLBOS_BACKEND=<the Coolify backend container's name>`.
+```bash
+# FILE: a0-login.sh
+set -euo pipefail
+BACKEND="${OLBOS_BACKEND:-olbostrade-backend}"
+PROG=$(cat <<'PY'
+import json, os, sys, urllib.error, urllib.request
+SESSION = "/tmp/cutover-session"
+if os.path.lexists(SESSION):
+    # signing in again would orphan that session: it stays live, unrevoked, and would travel in the database dump
+    sys.exit("HARD STOP: a session file already exists; run a0-logout.sh first")
+email, password = sys.stdin.read().split("\n")[:2]
+req = urllib.request.Request("http://127.0.0.1:8000/api/auth/login", method="POST",
+                             data=json.dumps({"email": email, "password": password}).encode(),
+                             headers={"Content-Type": "application/json"})
+try:
+    reply = urllib.request.urlopen(req, timeout=15)
+except urllib.error.HTTPError as e:
+    sys.exit(f"HARD STOP: sign-in refused (HTTP {e.code}); 404 means dashboard login is off, which this migration does not expect")
+tokens = [h.split(";", 1)[0].split("=", 1)[1] for h in reply.headers.get_all("Set-Cookie") or [] if h.startswith("olbos_session=")]
+if len(tokens) != 1 or not tokens[0]:
+    sys.exit("HARD STOP: no session was returned")
+try:
+    fd = os.open(SESSION, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(tokens[0])
+except BaseException:
+    try:                                           # never leave a live session nobody holds
+        out = urllib.request.Request("http://127.0.0.1:8000/api/auth/logout", method="POST", data=b"",
+                                     headers={"Cookie": "olbos_session=" + tokens[0]})
+        assert json.load(urllib.request.urlopen(out, timeout=15)).get("ok") is True
+    except BaseException:
+        sys.exit("HARD STOP: the session was neither saved nor revoked. Revoke it in the dashboard (Account Center, sessions) before any dump")
+    if os.path.isfile(SESSION):
+        os.remove(SESSION)
+    sys.exit("HARD STOP: the session could not be saved, so it was revoked")
+print("signed in")
+PY
+)
+read -r -p 'Dashboard email: ' EMAIL
+read -r -s -p 'Dashboard password: ' PASSWORD
+echo
+printf '%s\n%s\n' "$EMAIL" "$PASSWORD" | docker exec -i "$BACKEND" python3 -c "$PROG"
+unset PASSWORD
+```
+```bash
+# FILE: a0-logout.sh
+set -euo pipefail
+BACKEND="${OLBOS_BACKEND:-olbostrade-backend}"
+docker exec -i "$BACKEND" python3 - <<'PY'
+import json, os, sys, urllib.request
+if not os.path.exists("/tmp/cutover-session"):
+    print("no session file; nothing to sign out"); sys.exit(0)
+req = urllib.request.Request("http://127.0.0.1:8000/api/auth/logout", method="POST", data=b"",
+                             headers={"Cookie": "olbos_session=" + open("/tmp/cutover-session").read().strip()})
+assert json.load(urllib.request.urlopen(req, timeout=15)).get("ok") is True, "HARD STOP: the session was not revoked"
+os.remove("/tmp/cutover-session")
+print("signed out and the session revoked")
+PY
+```
+**Authoritative read** (Hetzner before A4, and twice on Contabo at C13). It asks for the paper account number without echoing it,
+saves the whole answer to a root-only file and prints only the verdict.
+```bash
+# FILE: read-reconciliation.sh
+set -euo pipefail
+umask 077
+WORK="${CUTOVER_WORK:-/root/cutover}"
+BACKEND="${OLBOS_BACKEND:-olbostrade-backend}"
+LABEL="${1:-}"; ATTESTATION="${2:-}"
+case "$LABEL" in hetzner|contabo-1|contabo-2) ;; *) echo "usage: read-reconciliation.sh hetzner|contabo-1|contabo-2 [attestation.json]" >&2; exit 2 ;; esac
+[ -z "$ATTESTATION" ] || test -f "$ATTESTATION"
+PROG=$(cat <<'PY'
+import json, os, sys, time, urllib.request
+account, _, attested = sys.stdin.read().partition("\n")
+body = {"expected_account": account.strip(), "attestation": json.loads(attested) if attested.strip() else None}
+req = urllib.request.Request("http://127.0.0.1:8000/api/risk/reconciliation/authoritative", method="POST",
+    data=json.dumps(body).encode(),
+    headers={"Content-Type": "application/json", "X-Api-Key": os.environ["SECRET_KEY"],
+             "Cookie": "olbos_session=" + open("/tmp/cutover-session").read().strip()})
+verdict = json.load(urllib.request.urlopen(req, timeout=60))
+json.dump({"verdict": verdict, "read_at": int(time.time())}, sys.stdout)
+for key in ("authoritative", "reasons", "fingerprint", "positions", "resting_orders"):
+    print(f"{key}: {verdict.get(key)}", file=sys.stderr)
+print("unprotected positions:", len(verdict.get("unprotected_positions") or []), "orphan orders:", len(verdict.get("orphan_orders") or []), file=sys.stderr)
+sys.exit(0 if verdict.get("authoritative") is True else 1)
+PY
+)
+install -d -m 700 "$WORK"
+read -r -s -p 'IBKR paper account number: ' ACCOUNT
+echo
+{ printf '%s\n' "$ACCOUNT"; [ -z "$ATTESTATION" ] || cat "$ATTESTATION"; } | docker exec -i "$BACKEND" python3 -c "$PROG" > "$WORK/reconciliation-$LABEL.json.partial"
+mv "$WORK/reconciliation-$LABEL.json.partial" "$WORK/reconciliation-$LABEL.json"
+echo "saved $WORK/reconciliation-$LABEL.json"
+```
+
 **A2. Snapshot script (used for S0 now, and S1 later).** It writes the normalised order lines to a restricted file and
 **never prints them**; it aborts if the book was not freshly read, if any position lacks a stop, or if any non-protective
 order is working.
@@ -179,8 +282,10 @@ case "$NAME" in S0|S1) ;; *) echo "usage: a2-snapshot.sh S0|S1" >&2; exit 2 ;; e
 cd "$WORK"
 docker exec -i olbostrade-backend python3 - > "$NAME-orders.txt.partial" <<'PY'
 import json, os, sys, urllib.request
+SESSION = "/tmp/cutover-session"                     # written by a0-login.sh inside this container, removed by a0-logout.sh
+signed = {"Cookie": "olbos_session=" + open(SESSION).read().strip()} if os.path.exists(SESSION) else {}
 req = urllib.request.Request("http://127.0.0.1:8000/api/portfolio/open-orders",
-                             headers={"X-Api-Key": os.environ["SECRET_KEY"]})
+                             headers={"X-Api-Key": os.environ["SECRET_KEY"], **signed})
 d = json.load(urllib.request.urlopen(req, timeout=15))
 problems = []
 if d.get("available") is not True:
@@ -217,7 +322,7 @@ PY
 mv "$NAME-orders.txt.partial" "$NAME-orders.txt"
 echo "$NAME recorded: $(grep -c . "$NAME-orders.txt" || true) resting orders in $WORK/$NAME-orders.txt (not printed)"
 ```
-If the call returns 401, **do not look for a key**: take the order lines by hand from the IBKR app (view only) into
+Run `bash a0-login.sh` first. If the call still returns 401, **do not look for a key**: take the order lines by hand from the IBKR app (view only) into
 `S0-orders.txt` in the same format, and tell Claude. Then the owner writes `S0-positions.txt` (`symbol quantity`) from the IBKR
 app. **S0 is taken now: run this and the positions transcription immediately before A3.**
 ```bash
@@ -243,10 +348,12 @@ cd "$WORK"
 date -u +%FT%TZ > freeze-time.txt
 docker exec -i olbostrade-backend python3 - <<'PY'
 import json, os, sys, urllib.request
+SESSION = "/tmp/cutover-session"                     # written by a0-login.sh inside this container, removed by a0-logout.sh
+signed = {"Cookie": "olbos_session=" + open(SESSION).read().strip()} if os.path.exists(SESSION) else {}
 def call(method, path, body=None):
     req = urllib.request.Request("http://127.0.0.1:8000" + path, method=method,
         data=json.dumps(body).encode() if body is not None else None,
-        headers={"Content-Type": "application/json", "X-Api-Key": os.environ["SECRET_KEY"]})
+        headers={"Content-Type": "application/json", "X-Api-Key": os.environ["SECRET_KEY"], **signed})
     return json.load(urllib.request.urlopen(req, timeout=15))
 r = call("POST", "/api/trade-desk/execution-mode", {"mode": "manual"})
 assert r.get("mode") == "manual" and r.get("persistence") == "confirmed", "freeze not confirmed and durable"
@@ -319,11 +426,15 @@ done
 echo "no unresolved claims, twice"
 ```
 
+**Before A4:** `bash read-reconciliation.sh hetzner` (must be authoritative; this is the `hetzner` evidence section), then
+`bash a0-logout.sh`.
+
 **A4. Stop the backend; confirm; S2.**
 ```bash
 # FILE: a4-stop-backend.sh
 set -euo pipefail
 cd "${OLBOS_APP_DIR:-/opt/olbostrade}"
+docker exec olbostrade-backend test ! -e /tmp/cutover-session || { echo "HARD STOP: sign out first (bash a0-logout.sh)" >&2; exit 1; }
 docker compose -f docker-compose.hetzner.yml --env-file backend/.env.prod stop backend
 listing=$(docker ps -a --format '{{.Names}} {{.State}}')
 test -n "$listing"                                              # docker answered
