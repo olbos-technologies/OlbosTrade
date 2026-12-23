@@ -14,10 +14,12 @@ reuses the existing authoritative snapshot validator and refuses:
   or order IDs rejected by the authoritative validator);
 - resting orders without a held contract or on the opening side;
 - contradictory instrument metadata for the same contract identifier;
-- more or fewer than one resting order per held contract;
-- any parent-linked or OCA-group order, even a single member; type-1 OCA
-  membership does not establish continuing cover following a partial fill;
-- any order that is not an observed active plain stop, with exact remaining
+- anything but exactly one stop per held contract, optionally with one take-profit;
+- a take-profit that is not an active, unrestricted GTC limit order of the exact position
+  size in the same two-member OCA group of type 3 as the stop (type 3 reduces the other
+  order in proportion; type 1 may cancel the stop after a partial fill and is refused);
+- any parent-linked order, or an OCA group with another member;
+- any other order that is not an observed active plain stop, with exact remaining
   quantity matching the absolute held quantity, positive perm ID and GTC;
 - resting stops that have partially filled (total quantity differs from remaining).
 
@@ -28,6 +30,9 @@ does not prove scheduled-window or transmission state, outside-hours
 execution, stop execution price, cross-session visibility, or the absence of
 changes between sequential reads. It does not itself validate capture
 provenance or freshness beyond the existing snapshot schema.
+
+`POST /api/risk/reconciliation/authoritative` returns `screen` for its own snapshot as
+`order_screen`; that is the gate's evidence section.
 
 Use `screen_pair(first, second, expected_account)` to require two separately
 captured passing reads with the same authoritative fingerprint; this helper refuses
@@ -46,7 +51,7 @@ all startup and write barriers, backup/restore and rollback readiness, and
 obtain explicit owner approval. None of that is implemented by this PR.
 
 **Refusal means stop.** No order cancellation, modification, creation or
-flattening is authorized to make the screen pass. In particular, normal
+flattening is authorized to make the screen pass. In particular, other
 bracket layouts may be refused; the owner must not dismantle protective
 orders to satisfy this candidate. Preserve all protective orders and do not
 proceed with migration until a reviewed safe plan exists. No new broker login

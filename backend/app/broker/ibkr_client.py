@@ -1680,7 +1680,8 @@ class IBKRClient(BrokerInterface):
                     "why_held": getattr(st, "whyHeld", None),
                     # scheduled activation/expiry windows, triggered mutation and allocation: any of them makes a stop's cover uncertain
                     "active_start_time": getattr(o, "activeStartTime", "") or None, "active_stop_time": getattr(o, "activeStopTime", "") or None,
-                    "adjusted_order_type": getattr(o, "adjustedOrderType", "") or None, "trigger_price": _price_or_none(getattr(o, "triggerPrice", None)),
+                    # IBKR sends the literal text "None" when there is no adjustment
+                    "adjusted_order_type": None if getattr(o, "adjustedOrderType", "") in ("", "None", None) else o.adjustedOrderType, "trigger_price": _price_or_none(getattr(o, "triggerPrice", None)),
                     "adjusted_stop_price": _price_or_none(getattr(o, "adjustedStopPrice", None)),
                     "trigger_method": getattr(o, "triggerMethod", None), "lmt_price_offset": _price_or_none(getattr(o, "lmtPriceOffset", None)),
                     "fa_group": getattr(o, "faGroup", "") or None, "fa_profile": getattr(o, "faProfile", "") or None,

@@ -258,9 +258,10 @@ def _stop_valid(order: dict) -> bool:
     price = _num(order.get("stop_price"), 0.0, _MAX_PRICE)
     # Only plain stops are supported as proof of protection. Limit and
     # trailing orders remain visible exposure until separately verified.
+    # Seen on real orders (2026-12-23): IBKR reports why_held "trigger" on a stop simply waiting for its price, and echoes a
+    # trail_stop_price on a plain STP, whose type alone decides that it does not trail. Any other hold reason still refuses.
     return (order.get("order_type") == "STP" and price is not None and price > 0.0
-            and order.get("why_held") == "" and order.get("trailing_percent") is None
-            and order.get("trail_stop_price") is None)
+            and order.get("why_held") in ("", "trigger") and order.get("trailing_percent") is None)
 
 
 _SAFE_TIF = frozenset({"GTC", "DAY"})
