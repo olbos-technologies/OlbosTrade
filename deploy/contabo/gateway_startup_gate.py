@@ -700,7 +700,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
          context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS,
          management=None, management_approved=None, management_cron=None,
          filter_baseline=gateway_path_checks.FILTER_BASELINE, filter_owned=gateway_path_checks.FILTER_OWNED,
-         endpoint_binding=gateway_path_checks.ENDPOINT_BINDING) -> Result:
+         endpoint_binding=gateway_path_checks.ENDPOINT_BINDING, path_readlink=os.readlink) -> Result:
     res = Result()
     res.pinned = {}                                   # identities and digests this run verified, for drift detection
     audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs,
@@ -729,18 +729,6 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
     ns_installed = namespace_policy_fingerprint(runner, holder_pid) if holder_pid else None
     res.check("namespace-local nft policy readable inside the holder", ns_installed is not None)
     res.check("namespace-local policy fingerprint equals the approved one", bool(approved and ns_installed and approved["namespace"] == ns_installed))
-    def inspect_pid(cid):
-        r = _inspect(runner, "{{.State.Pid}}", cid)
-        return r.stdout.strip() if _ok(r) else None
-    guards_verified = bool(approved and installed and approved["host"] == installed
-                           and ns_installed and approved["namespace"] == ns_installed)
-    path_results, path_digest = gateway_path_checks.check(
-        runner, docker=DOCKER, trusted_bytes=_bounded_trusted_bytes, inspect_pid=inspect_pid, holder_id=holder_id,
-        holder_pid=holder_pid, guards_verified=guards_verified, owner_uid=owner_uid, lstat=lstat,
-        filter_baseline=filter_baseline, filter_owned=filter_owned, endpoint_binding=endpoint_binding)
-    for label, passed, detail in path_results:
-        res.check(label, passed, detail)
-    res.pinned["path"] = path_digest
     gw = [cid for cid, name in rows if name == GATEWAY_NAME]
     res.check("exactly one gateway container, created and not running", len(gw) == 1)
     pin = compose_pin(compose)
@@ -789,6 +777,16 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         verified = bool(_FULL_ID.fullmatch(full_id) and full_id.startswith(g))
         res.check("full gateway identity matches the selected container", verified)
         res.pinned.update(gateway_id=full_id if verified else None)
+    guards_verified = bool(approved and installed and approved["host"] == installed
+                           and ns_installed and approved["namespace"] == ns_installed)
+    path_results, path_digest = gateway_path_checks.check(
+        runner, docker=DOCKER, trusted_bytes=_bounded_trusted_bytes, holder_id=holder_id,
+        gateway_id=res.pinned.get("gateway_id"), host_fingerprint=installed, namespace_fingerprint=ns_installed,
+        guards_verified=guards_verified, owner_uid=owner_uid, lstat=lstat, readlink=path_readlink,
+        filter_baseline=filter_baseline, filter_owned=filter_owned, endpoint_binding=endpoint_binding)
+    for label, passed, detail in path_results:
+        res.check(label, passed, detail)
+    res.pinned["path"] = path_digest
     approval = _read_text(start_approval, owner_uid, lstat)
     digest = pin.split("@", 1)[1] if pin else None
     expected = (approval_value(approved["host"], approved["namespace"], digest, cmd_digest, gateway_cfg, holder_cfg)

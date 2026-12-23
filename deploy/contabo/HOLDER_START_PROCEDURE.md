@@ -21,7 +21,7 @@ the Gateway or the backend; a cutover step.
 ## Residual risk of the window, stated plainly
 
 From the holder's start until the firewall tool has applied the three tables there is no namespace-local policy and no host guard on the egress bridge
-(`olbosibkr1` is deliberately not `--internal`). The only process in the holder is `sleep`; it has no listener, no DNS (`dns: 127.0.0.1`) and no
+(`olbosibkr1` is deliberately not `--internal`); the quarantine, which must be verified before anything is created, drops traffic on both bridges throughout. The only process in the holder is `sleep`; it has no listener, no DNS (`dns: 127.0.0.1`) and no
 credentials; IPv6 is disabled by sysctl. The window is therefore a configuration risk (a wrong compose file), not a traffic risk, which is why steps 5
 and 6 verify the effective configuration of the created holder before it is started, and why the stop rule below is one command.
 
@@ -47,42 +47,43 @@ python3 deploy/contabo/g4_host_netfacts.py || true
 Expected: the audit still shows only the failures already recorded (the Coolify proxy/sentinel socket and host-pid peers, `mcfinancial-app-1`'s read-only
 bind, the `staticroute` boot entry, until the owner approves their exact identities). A failure that is **new** compared with the recorded run is a stop.
 
-**Step 1a — the quarantine must be verified before anything is created (read-only).** Before any container that can join a dedicated bridge is created or started, this must end
-with `RESULT: verified_present`; it exits non-zero otherwise. Anything else is a stop: do not create, attach or start anything. Installing the quarantine is a
-separate act, disabled in this revision (`quarantine_apply.py install`), so **this procedure cannot proceed until that is approved and done**. A past success
-(including a boot unit's) is not current evidence: run it again immediately before step 7.
+**Step 1a — the two dedicated networks must already exist, and the quarantine must be verified (read-only).** This procedure is for the host where the owner
+has already created both networks; it creates none. If either is missing or differs, stop: creating networks is not part of this procedure. The quarantine
+check must end with `RESULT: verified_present` (it needs both networks readable and exits non-zero otherwise). Installing the quarantine is a separate act,
+disabled in this revision (`quarantine_apply.py install`), so **this procedure cannot proceed until that is approved and done**. The quarantine tables are not
+the guard tables: at this stage the guard and namespace tables are expected to be absent. A past success (including a boot unit's) is not current evidence, so
+each step below that creates or starts anything checks again, in the same shell, immediately before it. That narrows the window; it is not an atomic
+guarantee, so run the procedure in the reviewed quiet window with no other firewall or deployment change in progress.
 
 ```bash
 set -euo pipefail
 cd /root/olbos-holder-start
-python3 deploy/contabo/quarantine_apply.py status
+facts='{{.Name}} {{.Driver}} internal={{.Internal}} ipv6={{.EnableIPv6}} bridge={{index .Options "com.docker.network.bridge.name"}} icc={{index .Options "com.docker.network.bridge.enable_icc"}}'
+test "$(docker network inspect -f "$facts" olbostrade_contabo_broker_private)" = "olbostrade_contabo_broker_private bridge internal=true ipv6=false bridge=olbosibkr0 icc=false" || { echo "STOP: broker network"; exit 1; }
+test "$(docker network inspect -f "$facts" olbostrade_contabo_ibkr_egress)" = "olbostrade_contabo_ibkr_egress bridge internal=false ipv6=false bridge=olbosibkr1 icc=false" || { echo "STOP: egress network"; exit 1; }
+python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
 ```
 
-**Step 2 — choose two unused subnets (read-only).** The two networks need reviewed IPv4 subnets that overlap nothing else on this shared host:
+**Step 2 — record the existing subnets and choose the two addresses (read-only):**
 
 ```bash
 set -euo pipefail
-docker network ls -q | xargs -r docker network inspect -f '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+docker network inspect -f '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}members={{len .Containers}}' olbostrade_contabo_broker_private olbostrade_contabo_ibkr_egress
 ip -4 route
 ```
 
-Write the two chosen subnets (`<broker-subnet>`, `<egress-subnet>`) and the two addresses you will give the Gateway (`PRIVATE_GATEWAY_IP`, inside the broker subnet) and
-the backend (`PRIVATE_BACKEND_IP`, inside the broker subnet, different) into your notes. Do not reuse any subnet from the output above.
+Expected: both networks with `members=0`. Write into your notes the address you will give the Gateway (`PRIVATE_GATEWAY_IP`) and the one for the backend
+(`PRIVATE_BACKEND_IP`), both inside the broker subnet and different.
 
-**Step 3 — create the two networks.** These are the exact options `IBKR_EGRESS.md` and the validators require; the names and bridge names are fixed:
+**Step 3 — host facts (read-only):**
 
 ```bash
 set -euo pipefail
-docker network create --driver bridge --ipv6=false --internal --subnet <broker-subnet> \
-  --opt com.docker.network.bridge.name=olbosibkr0 --opt com.docker.network.bridge.enable_icc=false olbostrade_contabo_broker_private
-docker network create --driver bridge --ipv6=false --subnet <egress-subnet> \
-  --opt com.docker.network.bridge.name=olbosibkr1 --opt com.docker.network.bridge.enable_icc=false olbostrade_contabo_ibkr_egress
 python3 /root/olbos-holder-start/deploy/contabo/g4_host_netfacts.py || true
 ```
 
-Replace the two `<…-subnet>` placeholders before running. Expected: both networks present with the expected driver, internal flag, IPv6 off, bridge names and
-`enable_icc=false`, zero members each. **If the verdict is `BLOCKED`, stop**: `br_netfilter` is applying forward rules to bridged traffic and the private path needs a design
-decision (not a host-wide sysctl change on this Coolify host). `NOT_SHOWN_TO_BLOCK` is one fact, not proof.
+Expected: `BLOCKED`, the recorded result on this host (`br_netfilter` applies forward rules to bridged traffic). It means the reviewed compatibility path is
+required before the path is ever opened; it is not a reason to change a host-wide sysctl. Any other difference from the recorded result is a stop.
 
 **Step 4 — prepare the seeded settings volume and the secret file.** The volume name is fixed by the Gateway compose file. Pull the pinned image (its digest is the pin), seed, then verify:
 
@@ -91,6 +92,7 @@ set -euo pipefail
 cd /root/olbos-holder-start
 docker pull ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
 python3 deploy/contabo/gateway_settings_seed.py --volume olbostrade_contabo_ibkr_settings
+python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
 python3 deploy/contabo/gateway_settings_seed.py --volume olbostrade_contabo_ibkr_settings --execute --confirm olbostrade_contabo_ibkr_settings
 python3 deploy/contabo/gateway_settings_check.py --volume olbostrade_contabo_ibkr_settings
 ```
@@ -117,6 +119,7 @@ Expected: one regular file, `-r--------`, owner `root`, link count 1. Do not pas
 set -euo pipefail
 cd /root/olbos-holder-start
 export PRIVATE_GATEWAY_IP=<gateway-ip> OPS4_PAPER_USER=<paper-username> OPS4_PASSWORD_FILE=/etc/olbos/secrets/ibkr_password
+python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
 docker compose -f docker-compose.coolify.ibkr-isolated.yml --profile paper-handover create
 docker ps -a --format '{{.Names}}  {{.Status}}' | grep -E '^ibkr-'
 ```
@@ -138,7 +141,7 @@ Expected, exactly: user `65534:65534`; `CapDrop` `["ALL"]`; `CapAdd` null; read-
 
 ```bash
 set -euo pipefail
-python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status
+python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
 docker start ibkr-namespace-holder
 ```
 
@@ -165,7 +168,7 @@ python3 deploy/contabo/g4_host_netfacts.py || true
 python3 deploy/contabo/gateway_startup_gate.py gate || true
 ```
 
-Other checks in the gate may also fail; they are listed in the output and sent to me, not worked around. Expected from `g4_host_netfacts`: both networks present, **one member each** (the holder), nft tables still absent, and the `br_netfilter` facts re-read with the bridges present. Expected from the
+Other checks in the gate may also fail; they are listed in the output and sent to me, not worked around. Expected from `g4_host_netfacts`: both networks present, **one member each** (the holder), the quarantine tables present, the guard and namespace tables still absent, and the `br_netfilter` facts re-read with the bridges present. Expected from the
 gate: the holder checks pass (one idle holder, running and healthy, restart policy `no`, identity readable); the namespace-local policy is **not** readable (nothing is installed yet); the
 approved-policy file is absent; the audit still carries its known failures; and the gate still ends `REFUSED`. Send me both outputs.
 
@@ -187,6 +190,6 @@ Also unimplemented: there is no tool for the holder start itself (steps 6 and 7 
 
 ## Rollback of this procedure
 
-Only the holder was started: `docker stop ibkr-namespace-holder`. The created containers, the two networks and the seeded volume are left in place unless you separately decide to remove them
+Only the holder was started: `docker stop ibkr-namespace-holder`. The created containers, the two existing networks, the quarantine and the seeded volume are left in place unless you separately decide to remove them
 (removal is its own authorised step; the volume and networks hold no data of value yet, but a removal mistake on a shared host is the thing to avoid). Hetzner, the Coolify applications and the
 production database were never touched by any step above.

@@ -25,6 +25,7 @@ sys.path.insert(0, str(SCRIPT.parent))
 spec = importlib.util.spec_from_file_location("gateway_startup_gate", SCRIPT)
 g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
+import quarantine_apply as qa  # noqa: E402 - the real receipt snapshot builds the test receipts
 
 UID = os.getuid()
 CID_GW, CID_HOLD, CID_OTHER = "a" * 12, "b" * 12, "c" * 12
@@ -52,6 +53,16 @@ def out(stdout="", rc=0, stderr=""):
 
 
 CID_BACK = "e" * 64
+GW_ID = "a" * 64
+BROKER_ID, EGRESS_ID = "1" * 64, "2" * 64
+BROKER_NET, EGRESS_NET = "olbostrade_contabo_broker_private", "olbostrade_contabo_ibkr_egress"
+
+
+def path_readlink(path):
+    for marker, value in (("/4242/", "net:[4026532001]"), ("/4243/", "net:[4026532002]")):
+        if marker in path:
+            return value
+    return "net:[4026531840]"
 OWNED = ("-N OLBOS_IBKR_BRIDGE\n-A OLBOS_IBKR_BRIDGE -s 10.0.0.2/32 -j ACCEPT\n"
          "-A OLBOS_IBKR_BRIDGE -s 10.0.0.3/32 -j ACCEPT\n-A OLBOS_IBKR_BRIDGE -j DROP\n")
 BASELINE = ("-P INPUT ACCEPT\n-P FORWARD DROP\n-P OUTPUT ACCEPT\n-N DOCKER-USER\n-N DOCKER-FORWARD\n"
@@ -96,10 +107,42 @@ class World:
         self.atq = out("")
         self.docker_ps_fails = self.nft_fails = self.ns_fails = False
         self.filter = installed_filter()
-        self.members = {"olbostrade_contabo_broker_private": {HOLD_FULL: {}, CID_BACK: {}},
-                        "olbostrade_contabo_ibkr_egress": {HOLD_FULL: {}}}
-        self.inspect[(CID_BACK, "{{.State.Pid}}")] = self.inspect[(CID_BACK[:12], "{{.State.Pid}}")] = "4243"
+        self._private_path()
         self.calls = []
+
+    def _private_path(self):
+        """Holder and backend with their interfaces, the never-started gateway and both reviewed networks."""
+        ends = {HOLD_FULL: dict(pid=4242, endpoint="3" * 64, mac="02:00:00:00:00:02", ip="10.250.240.10", veth="vethhold"),
+                CID_BACK: dict(pid=4243, endpoint="4" * 64, mac="02:00:00:00:00:01", ip="10.250.240.20", veth="vethback")}
+        egress = dict(EndpointID="5" * 64, MacAddress="02:00:00:00:00:03", IPv4Address="10.250.241.10/24")
+        self.records, self.links, self.peers = {}, [], {}
+        for index, (cid, e) in enumerate(ends.items()):
+            attached = {BROKER_NET: dict(NetworkID=BROKER_ID, EndpointID=e["endpoint"], MacAddress=e["mac"], IPAddress=e["ip"])}
+            if cid == HOLD_FULL:
+                attached[EGRESS_NET] = dict(NetworkID=EGRESS_ID, EndpointID=egress["EndpointID"],
+                                            MacAddress=egress["MacAddress"], IPAddress="10.250.241.10")
+            self.records[cid[:12]] = dict(
+                Id=cid, State=dict(Running=True, Status="running", Pid=e["pid"], StartedAt="2026-12-21T01:00:00Z"),
+                HostConfig=dict(RestartPolicy=dict(Name="no")),
+                Config=dict(Env=["BROKER_WRITES_ENABLED=false", "EXECUTION_ENABLED=false"]),
+                NetworkSettings=dict(Networks=attached))
+            self.links.append(dict(ifindex=20 + index, link_index=30 + index, master="olbosibkr0", ifname=e["veth"],
+                                   linkinfo=dict(info_kind="veth")))
+            self.peers[str(e["pid"])] = [dict(ifindex=30 + index, link_index=20 + index, ifname="eth0", address=e["mac"],
+                                              addr_info=[dict(family="inet", local=e["ip"])])]
+        self.records[GW_ID[:12]] = dict(
+            Id=GW_ID, State=dict(Running=False, Status="created", Pid=0, StartedAt="0001-01-01T00:00:00Z"),
+            HostConfig=dict(RestartPolicy=dict(Name="no"), NetworkMode="container:" + HOLD_FULL))
+
+        def network(name, ident, subnet, members, internal, bridge):
+            return dict(Name=name, Id=ident, Driver="bridge", Scope="local", Internal=internal, EnableIPv6=False,
+                        Options={"com.docker.network.bridge.name": bridge, "com.docker.network.bridge.enable_icc": "false"},
+                        IPAM={"Config": [{"Subnet": subnet}]}, Containers=members)
+        self.networks = {
+            BROKER_NET: network(BROKER_NET, BROKER_ID, "10.250.240.0/24", {
+                cid: dict(EndpointID=e["endpoint"], MacAddress=e["mac"], IPv4Address=e["ip"] + "/24")
+                for cid, e in ends.items()}, True, "olbosibkr0"),
+            EGRESS_NET: network(EGRESS_NET, EGRESS_ID, "10.250.241.0/24", {HOLD_FULL: egress}, False, "olbosibkr1")}
 
     def __call__(self, argv):
         assert g.allowed(argv), argv
@@ -107,16 +150,21 @@ class World:
         if argv[0] == "docker":
             rest = argv[3:]
             if rest[0] == "network":
-                name = rest[2]
-                if self.members.get(name) is None:
-                    return out(rc=1)
-                return out(json.dumps([{"Name": name, "Containers": self.members[name]}]))
+                net = self.networks.get(rest[2]) or next((n for n in self.networks.values() if n and n["Id"] == rest[2]), None)
+                return out(json.dumps([net])) if net else out(rc=1)
+            if rest[:3] == ["inspect", "--type", "container"]:
+                record = self.records.get(rest[3][:12])
+                return out(json.dumps([record])) if record else out(rc=1)
             if rest[0] == "volume":
                 return out(self.volume)
             if rest[0] == "ps":
                 return out(rc=1) if self.docker_ps_fails else out("".join(f"{c} {n}\n" for c, n in self.containers.items()))
             key = (rest[3], rest[2])
             return out(self.inspect[key]) if key in self.inspect else out(rc=1)
+        if argv == ["ip", "-j", "-d", "link", "show"]:
+            return out(json.dumps(self.links))
+        if argv[0] == "nsenter" and "addr" in argv:
+            return out(json.dumps(self.peers.get(argv[2], [])))
         if argv == ["iptables", "-S"]:
             return out(self.filter) if self.filter is not None else out(rc=1)
         if argv == ["atq"]:
@@ -137,6 +185,21 @@ def mk(tmp_path, content="", mode=0o644):
     return str(p)
 
 
+def _rewrite(path, text):
+    if os.path.exists(path):
+        os.chmod(path, 0o600)
+    pathlib.Path(path).write_text(text)
+    os.chmod(path, 0o600)
+
+
+def receipt(world, host, ns):
+    """A complete receipt, produced by the same snapshot the release tool and the gate compare against."""
+    digest = g.gateway_path_checks.layout.verify_installed(BASELINE, installed_filter(), OWNED)
+    snap = qa.endpoint_snapshot(world, {"holder_id": HOLD_FULL, "backend_id": CID_BACK, "gateway_id": GW_ID}, host, ns, digest,
+                                readlink=path_readlink)
+    return json.dumps(snap, sort_keys=True, separators=(",", ":"))
+
+
 def files(tmp_path, world, *, approved=True, approval=True):
     d = tmp_path
     marker = d / "etc" / "gateway-manual-start"
@@ -154,20 +217,16 @@ def files(tmp_path, world, *, approved=True, approval=True):
     hcfg = g.config_digest(HOLD_HOSTCFG, dict(CFG, Cmd=["sleep", "infinity"]), [])
     appr.write_text(g.approval_value(host, ns, DIGEST, g.command_digest(EP, CMD), gcfg, hcfg))
     os.chmod(appr, 0o644)
-    records = {"filter_baseline": BASELINE, "filter_owned": OWNED,
-               "endpoint_binding": json.dumps({"processes": [{"id": HOLD_FULL, "pid": 4242}, {"id": CID_BACK, "pid": 4243}]})}
     paths = {}
-    for name, content in records.items():
-        path = d / "etc" / name
-        if path.exists():
-            os.chmod(path, 0o600)
-        path.write_text(content)
-        os.chmod(path, 0o600)
-        paths[name] = str(path)
+    for name, content in (("filter_baseline", BASELINE), ("filter_owned", OWNED)):
+        paths[name] = str(d / "etc" / name)
+        _rewrite(paths[name], content)
+    paths["endpoint_binding"] = str(d / "etc" / "endpoint_binding")
+    _rewrite(paths["endpoint_binding"], receipt(world, host, ns))
     return {"marker": str(marker), "approved_policy": str(pol if approved else d / "nopolicy"),
             "start_approval": str(appr if approval else d / "noapproval"), "cron_dirs": (), "crontab_file": str(d / "no-crontab"),
             "boot_paths": (), "linger_dir": str(d / "no-linger"), "context_dirs": (),
-            "docker_daemon_json": str(d / "no-daemon.json"), "docker_unit_paths": (), **paths}
+            "docker_daemon_json": str(d / "no-daemon.json"), "docker_unit_paths": (), "path_readlink": path_readlink, **paths}
 
 
 def labels(res):
@@ -1203,10 +1262,10 @@ def test_foreign_owner_is_refused_by_the_primitive(tmp_path):
     assert not g._secret_bind_ok("not a dict", UID)
 
 
+
 # ── the private path: filter chain, receipt, members, protection ─────────────
 
-LAYOUT_L, BINDING_L, MEMBERS_L, PROTECTED_L = (g.gateway_path_checks.LAYOUT, g.gateway_path_checks.BINDING,
-                                               g.gateway_path_checks.MEMBERS, g.gateway_path_checks.PROTECTED)
+P = g.gateway_path_checks
 
 
 def failed(tmp_path, mutate=None, after=None):
@@ -1220,74 +1279,148 @@ def failed(tmp_path, mutate=None, after=None):
     return res, {k for k, v in res.results.items() if not v}
 
 
-def _rewrite(path, text):
-    os.chmod(path, 0o600)
-    pathlib.Path(path).write_text(text)
+def test_the_complete_positive_world_passes_every_path_check(tmp_path):
+    res, bad = failed(tmp_path)
+    assert not bad & {P.LAYOUT, P.BINDING, P.SAFE, P.MEMBERS, P.PROTECTED}, bad
 
 
-@pytest.mark.parametrize("name,mutate,expected", [
-    ("no owned hook", lambda w: setattr(w, "filter", BASELINE), LAYOUT_L),
-    ("extra filter rule", lambda w: setattr(w, "filter", w.filter + "-A DOCKER-FORWARD -j ACCEPT\n"), LAYOUT_L),
-    ("iptables unreadable", lambda w: setattr(w, "filter", None), LAYOUT_L),
-    ("stranger attached", lambda w: w.members["olbostrade_contabo_broker_private"].update({"f" * 64: {}}), MEMBERS_L),
-    ("backend missing", lambda w: w.members["olbostrade_contabo_broker_private"].pop(CID_BACK), MEMBERS_L),
-    ("backend on egress", lambda w: w.members["olbostrade_contabo_ibkr_egress"].update({CID_BACK: {}}), MEMBERS_L),
-    ("network unreadable", lambda w: w.members.update({"olbostrade_contabo_ibkr_egress": None}), MEMBERS_L),
-    ("backend restarted", lambda w: w.inspect.update({(CID_BACK, "{{.State.Pid}}"): "999"}), BINDING_L),
-])
-def test_each_private_path_defect_refuses(tmp_path, name, mutate, expected):
-    res, bad = failed(tmp_path, mutate)
-    assert expected in bad, (name, bad)
+def _state(w, cid, **kw):
+    w.records[cid[:12]]["State"].update(**kw)
 
 
-@pytest.mark.parametrize("key,expected", [("filter_baseline", LAYOUT_L), ("filter_owned", LAYOUT_L),
-                                          ("endpoint_binding", BINDING_L)])
-def test_a_missing_or_exposed_record_refuses(tmp_path, key, expected):
-    assert expected in failed(tmp_path, after=lambda f: os.chmod(f[key], 0o644))[1]
-    assert expected in failed(tmp_path, after=lambda f: os.remove(f[key]))[1]
+def _attach(w, cid, key, **kw):
+    w.records[cid[:12]]["NetworkSettings"]["Networks"][BROKER_NET].update(**{key: kw["value"]})
+    w.networks[BROKER_NET]["Containers"][cid][{"EndpointID": "EndpointID", "MacAddress": "MacAddress",
+                                               "IPAddress": "IPv4Address"}[key]] = kw["value"] + ("/24" if key == "IPAddress" else "")
 
 
-@pytest.mark.parametrize("content", ["not json", "{}", '{"processes": []}',
-                                     json.dumps({"processes": [{"id": "0" * 64, "pid": 4242}, {"id": CID_BACK, "pid": 4243}]})])
-def test_a_receipt_for_other_processes_refuses(tmp_path, content):
-    assert BINDING_L in failed(tmp_path, after=lambda f: _rewrite(f["endpoint_binding"], content))[1]
+def _move_network(w):
+    w.networks[BROKER_NET]["Id"] = "6" * 64
+    for cid in (HOLD_FULL, CID_BACK):
+        w.records[cid[:12]]["NetworkSettings"]["Networks"][BROKER_NET]["NetworkID"] = "6" * 64
 
 
-def test_attached_endpoints_without_verified_guards_are_reported_unprotected(tmp_path):
-    res, bad = failed(tmp_path, lambda w: setattr(w, "filter", BASELINE))
-    assert PROTECTED_L in bad
-    assert any("quarantine_apply.py status" in line for line in res.lines)
+BINDING_DEFECTS = {
+    "same pid, restarted": lambda w: _state(w, CID_BACK, StartedAt="2026-12-22T09:00:00Z"),
+    "holder restarted": lambda w: _state(w, HOLD_FULL, StartedAt="2026-12-22T09:00:00Z"),
+    "backend new pid": lambda w: _state(w, CID_BACK, Pid=5555),
+    "replaced network": _move_network,
+    "new endpoint": lambda w: _attach(w, CID_BACK, "EndpointID", value="7" * 64),
+    "new mac": lambda w: (_attach(w, CID_BACK, "MacAddress", value="02:00:00:00:00:09"),
+                          w.peers["4243"][0].update(address="02:00:00:00:00:09")),
+    "new address": lambda w: (_attach(w, CID_BACK, "IPAddress", value="10.250.240.99"),
+                              w.peers["4243"][0].update(addr_info=[dict(family="inet", local="10.250.240.99")])),
+    "new veth": lambda w: w.links[1].update(ifname="vethnew"),
+    "holder interface renamed": lambda w: w.peers["4242"][0].update(ifname="eth7"),
+    "gateway has started": lambda w: _state(w, GW_ID, Status="exited", StartedAt="2026-12-22T09:00:00Z"),
+    "gateway left the holder": lambda w: w.records[GW_ID[:12]]["HostConfig"].update(NetworkMode="bridge"),
+    "restart policy changed": lambda w: w.records[CID_BACK[:12]]["HostConfig"]["RestartPolicy"].update(Name="always"),
+    "backend unreadable": lambda w: w.records.pop(CID_BACK[:12]),
+}
 
-    def empty(w):
-        w.filter = BASELINE
-        w.members = {name: {} for name in w.members}
-    assert PROTECTED_L not in failed(tmp_path, empty)[1]     # nothing attached: nothing to protect, still refused elsewhere
+
+@pytest.mark.parametrize("name", sorted(BINDING_DEFECTS))
+def test_any_live_change_voids_the_receipt_and_protection(tmp_path, name):
+    bad = failed(tmp_path, BINDING_DEFECTS[name])[1]
+    assert {P.BINDING, P.PROTECTED} <= bad, (name, bad)
 
 
-def test_a_change_of_path_between_the_two_passes_is_drift(tmp_path):
+def test_a_changed_namespace_voids_the_receipt(tmp_path):
     w = World(tmp_path)
     f = files(tmp_path, w)
-    seen = []
-
-    def drifting(argv):
-        if argv == ["iptables", "-S"]:
-            seen.append(argv)
-            if len(seen) == 2:
-                w.members["olbostrade_contabo_broker_private"]["f" * 64] = {}
-        return w(argv)
-    res = g.gate_stable(drifting, owner_uid=UID, **f)
-    assert any("identical across two consecutive runs" in k and not v for k, v in res.results.items())
+    f["path_readlink"] = lambda p: "net:[4026539999]" if "/4243/" in p else path_readlink(p)
+    res = run_gate(w, f)
+    assert res.results[P.BINDING] is False and res.results[P.PROTECTED] is False
 
 
-def test_the_path_commands_are_read_only_and_the_record_paths_match_the_quarantine_tool():
-    import quarantine_apply as qa
-    p = g.gateway_path_checks
-    assert (p.FILTER_BASELINE, p.FILTER_OWNED, p.ENDPOINT_BINDING) == (qa.FILTER_BASELINE, qa.FILTER_OWNED, qa.ENDPOINT_BINDING)
-    assert g.allowed(["iptables", "-S"]) and g.allowed(g.DOCKER + ["network", "inspect", p.NETWORKS[0]])
-    for argv in (["iptables", "-F"], ["iptables", "-S", "x"], ["iptables", "-A", "FORWARD"],
-                 g.DOCKER + ["network", "inspect", "bridge"], g.DOCKER + ["network", "disconnect", p.NETWORKS[0]],
-                 g.DOCKER + ["network", "rm", p.NETWORKS[0]]):
-        assert not g.allowed(argv), argv
+def _edit_receipt(change):
+    def after(f):
+        body = json.loads(pathlib.Path(f["endpoint_binding"]).read_text())
+        change(body)
+        _rewrite(f["endpoint_binding"], json.dumps(body))
+    return after
+
+
+RECEIPTS = {
+    "processes only": _edit_receipt(lambda b: [b.pop(k) for k in list(b) if k != "processes"]),
+    "no start time": _edit_receipt(lambda b: b["processes"][1].pop("started")),
+    "no namespace": _edit_receipt(lambda b: b["processes"][0].pop("netns")),
+    "other guard fingerprint": _edit_receipt(lambda b: b.update(host="0" * 64)),
+    "other layout": _edit_receipt(lambda b: b.update(filter_layout="0" * 64)),
+    "other gateway": _edit_receipt(lambda b: b.update(gateway_id="8" * 64)),
+    "extra field": _edit_receipt(lambda b: b.update(note="x")),
+    "duplicate key": lambda f: _rewrite(f["endpoint_binding"], pathlib.Path(f["endpoint_binding"]).read_text()
+                                        .replace('{"actual"', '{"schema":1,"actual"', 1)),
+    "not json": lambda f: _rewrite(f["endpoint_binding"], "nonsense"),
+    "exposed": lambda f: os.chmod(f["endpoint_binding"], 0o644),
+    "missing": lambda f: os.remove(f["endpoint_binding"]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RECEIPTS))
+def test_an_incomplete_or_altered_receipt_refuses(tmp_path, name):
+    bad = failed(tmp_path, after=RECEIPTS[name])[1]
+    assert {P.BINDING, P.PROTECTED} <= bad, (name, bad)
+
+
+@pytest.mark.parametrize("key", ["BROKER_WRITES_ENABLED", "EXECUTION_ENABLED"])
+def test_a_backend_that_is_not_read_only_refuses(tmp_path, key):
+    def unsafe(w):
+        env = w.records[CID_BACK[:12]]["Config"]["Env"]
+        env[:] = [e for e in env if not e.startswith(key)] + [key + "=true"]
+    assert {P.SAFE, P.PROTECTED} <= failed(tmp_path, unsafe)[1]
+
+
+def _net(name, **kw):
+    return lambda w: w.networks[name].update(**kw)
+
+
+TOPOLOGY = {
+    "command fails": lambda w: w.networks.update({EGRESS_NET: None}),
+    "wrong name": _net(EGRESS_NET, Name="other"),
+    "bad id": _net(EGRESS_NET, Id="short"),
+    "broker not internal": _net(BROKER_NET, Internal=False),
+    "ipv6 on": _net(BROKER_NET, EnableIPv6=True),
+    "wrong bridge": _net(BROKER_NET, Options={"com.docker.network.bridge.name": "br0",
+                                              "com.docker.network.bridge.enable_icc": "false"}),
+    "icc on": _net(EGRESS_NET, Options={"com.docker.network.bridge.name": "olbosibkr1",
+                                        "com.docker.network.bridge.enable_icc": "true"}),
+    "malformed member": lambda w: w.networks[BROKER_NET]["Containers"].update({"f" * 64: {}}),
+    "stranger": lambda w: w.networks[BROKER_NET]["Containers"].update(
+        {"f" * 64: dict(EndpointID="9" * 64, MacAddress="02:00:00:00:00:08", IPv4Address="10.250.240.50/24")}),
+    "backend on egress": lambda w: w.networks[EGRESS_NET]["Containers"].update(
+        {CID_BACK: dict(EndpointID="9" * 64, MacAddress="02:00:00:00:00:08", IPv4Address="10.250.241.50/24")}),
+    "backend missing": lambda w: w.networks[BROKER_NET]["Containers"].pop(CID_BACK),
+}
+
+
+@pytest.mark.parametrize("name", sorted(TOPOLOGY))
+def test_an_unverified_or_unplanned_topology_is_never_protected(tmp_path, name):
+    bad = failed(tmp_path, TOPOLOGY[name])[1]
+    assert {P.MEMBERS, P.PROTECTED} <= bad, (name, bad)
+
+
+def test_only_a_verified_empty_topology_is_protected_without_guards(tmp_path):
+    def empty(w):
+        w.filter = BASELINE
+        for net in w.networks.values():
+            net["Containers"] = None
+    res, bad = failed(tmp_path, empty)
+    assert P.PROTECTED not in bad and {P.BINDING, P.MEMBERS, P.LAYOUT} <= bad       # still refused elsewhere
+
+    def empty_but_unreadable(w):
+        empty(w)
+        w.networks[EGRESS_NET] = None
+    res, bad = failed(tmp_path, empty_but_unreadable)
+    assert P.PROTECTED in bad and any("quarantine_apply.py status" in line for line in res.lines)
+
+
+def test_attached_endpoints_without_verified_guards_are_never_protected(tmp_path):
+    assert P.PROTECTED in failed(tmp_path, lambda w: setattr(w, "filter", BASELINE))[1]
+    assert P.LAYOUT in failed(tmp_path, lambda w: setattr(w, "filter", w.filter + "-A DOCKER-FORWARD -j ACCEPT\n"))[1]
+    assert P.LAYOUT in failed(tmp_path, lambda w: setattr(w, "filter", None))[1]
+    for key in ("filter_baseline", "filter_owned"):
+        assert P.PROTECTED in failed(tmp_path, after=lambda f, key=key: os.remove(f[key]))[1]
 
 
 def test_a_republished_receipt_between_the_passes_is_drift_even_though_each_pass_is_valid(tmp_path):
@@ -1298,11 +1431,42 @@ def test_a_republished_receipt_between_the_passes_is_drift_even_though_each_pass
     def republished(argv):
         if argv == ["iptables", "-S"]:
             seen.append(argv)
-            if len(seen) == 2:        # the backend was replaced and a matching receipt published
-                w.inspect[(CID_BACK, "{{.State.Pid}}")] = "5555"
-                _rewrite(f["endpoint_binding"], json.dumps(
-                    {"processes": [{"id": HOLD_FULL, "pid": 4242}, {"id": CID_BACK, "pid": 5555}]}))
+            if len(seen) == 2:        # the backend restarted and a matching receipt was published
+                _state(w, CID_BACK, StartedAt="2026-12-22T09:00:00Z")
+                body = json.loads(pathlib.Path(f["endpoint_binding"]).read_text())
+                body["processes"][1]["started"] = "2026-12-22T09:00:00Z"
+                _rewrite(f["endpoint_binding"], json.dumps(body))
         return w(argv)
     res = g.gate_stable(republished, owner_uid=UID, **f)
-    assert res.results[BINDING_L] is True and res.results[MEMBERS_L] is True
+    assert res.results[P.BINDING] is True and res.results[P.MEMBERS] is True
     assert any("identical across two consecutive runs" in k and not v for k, v in res.results.items())
+
+
+def test_the_path_commands_are_read_only_and_the_record_paths_match_the_quarantine_tool():
+    assert (P.FILTER_BASELINE, P.FILTER_OWNED, P.ENDPOINT_BINDING) == (qa.FILTER_BASELINE, qa.FILTER_OWNED, qa.ENDPOINT_BINDING)
+    for argv in (["iptables", "-S"], ["ip", "-j", "-d", "link", "show"], g.DOCKER + ["network", "inspect", P.NETWORKS[0]],
+                 g.DOCKER + ["inspect", "--type", "container", "a" * 64], ["nsenter", "-t", "4242", "-n", "ip", "-j", "addr", "show"]):
+        assert g.allowed(argv), argv
+    for argv in (["iptables", "-F"], ["iptables", "-S", "x"], ["iptables", "-A", "FORWARD"], ["ip", "link", "set", "x", "down"],
+                 g.DOCKER + ["network", "inspect", "bridge"], g.DOCKER + ["network", "disconnect", P.NETWORKS[0]],
+                 g.DOCKER + ["network", "rm", P.NETWORKS[0]], g.DOCKER + ["inspect", "--type", "container", "short"],
+                 g.DOCKER + ["inspect", "--type", "image", "a" * 64],
+                 ["nsenter", "-t", "4242", "-n", "ip", "link", "set", "eth0", "down"]):
+        assert not g.allowed(argv), argv
+
+
+EMPTY_DEFECTS = ["wrong name", "bad id", "broker not internal", "ipv6 on", "wrong bridge", "icc on", "command fails", "same id"]
+
+
+@pytest.mark.parametrize("name", EMPTY_DEFECTS)
+def test_an_empty_but_unreviewed_topology_is_not_protected(tmp_path, name):
+    """With nothing attached there is no receipt to lean on: the topology check alone decides."""
+    def mutate(w):
+        w.filter = BASELINE
+        for net in w.networks.values():
+            net["Containers"] = {}
+        if name == "same id":
+            w.networks[EGRESS_NET]["Id"] = BROKER_ID
+        else:
+            TOPOLOGY[name](w)
+    assert P.PROTECTED in failed(tmp_path, mutate)[1]

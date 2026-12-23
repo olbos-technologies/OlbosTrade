@@ -338,7 +338,7 @@ def endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, *, readlink=os.
             "host": host_fp, "namespace": ns_fp, "filter_layout": layout_digest}
 
 
-def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_uid, lstat, readlink=os.readlink):
+def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_uid, lstat, readlink=os.readlink, path=None):
     """Compare to the trusted receipt of the independently approved firewall plan.
 
     The future installer must bind its verified, rendered policy to these exact fields.
@@ -347,7 +347,7 @@ def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_
     try:
         if not all(isinstance(v, str) and _FULL.fullmatch(v) for v in (host_fp, ns_fp, layout_digest)):
             return None
-        raw = gate._bounded_trusted_bytes(ENDPOINT_BINDING, owner_uid, lstat, private=True)
+        raw = gate._bounded_trusted_bytes(path or ENDPOINT_BINDING, owner_uid, lstat, private=True)
         if raw is None:
             return None
 

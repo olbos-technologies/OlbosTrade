@@ -33,8 +33,10 @@ def test_names_and_variables_match_the_compose_file_and_the_validators():
         assert name in DOC
     assert ibkr_egress.BROKER in CODE and ibkr_egress.EGRESS in CODE
     for bridge in ibkr_egress.BRIDGES.values():
-        assert f"bridge.name={bridge}" in CODE
-    assert CODE.count("enable_icc=false") == 2 and CODE.count("--ipv6=false") == 2 and CODE.count("--internal") == 1
+        assert f"bridge={bridge} " in CODE
+    assert "internal=true ipv6=false bridge=olbosibkr0 icc=false" in CODE
+    assert "internal=false ipv6=false bridge=olbosibkr1 icc=false" in CODE
+    assert "docker network create" not in CODE                          # the existing topology is required, never made here
     for var in ("PRIVATE_GATEWAY_IP", "OPS4_PAPER_USER", "OPS4_PASSWORD_FILE"):
         assert var in COMPOSE and var in CODE
     assert "OPS4_HANDOVER_APPROVED" not in CODE                                            # stays at its default, no
@@ -57,14 +59,52 @@ def test_the_blocker_and_the_limits_are_stated():
         assert phrase in DOC, phrase
 
 
-def test_nothing_is_created_or_started_before_the_quarantine_is_verified():
-    check = "quarantine_apply.py status"
-    gate = next(i for i, block in enumerate(BLOCKS) if check in block)
-    assert "set -euo pipefail" in BLOCKS[gate]                      # status exits non-zero unless verified
-    assert CODE.index("git clone") < CODE.index(check)              # it runs from the fresh clone
-    for creating in ("docker network create", "docker start ibkr-namespace-holder"):
-        assert CODE.index(check) < CODE.index(creating), creating
-    starting = next(b for b in BLOCKS if "docker start ibkr-namespace-holder" in b)
-    assert "set -euo pipefail" in starting
-    assert starting.index(check) < starting.index("docker start ibkr-namespace-holder")   # checked again at the start
-    assert "RESULT: verified_present" in DOC and "cannot proceed until" in DOC
+MUTATIONS = ("seed.py --volume olbostrade_contabo_ibkr_settings --execute", "--profile paper-handover create",
+             "docker start ibkr-namespace-holder")
+FACTS = {"olbostrade_contabo_broker_private": "bridge internal=true ipv6=false bridge=olbosibkr0 icc=false",
+         "olbostrade_contabo_ibkr_egress": "bridge internal=false ipv6=false bridge=olbosibkr1 icc=false"}
+
+
+def _run(tmp_path, block, *, quarantine_ok, facts=FACTS):
+    """Execute one documented block with stubbed docker and python3, returning (exit code, what ran)."""
+    bin_dir, log = tmp_path / "bin", tmp_path / "log"
+    bin_dir.mkdir(exist_ok=True)
+    log.write_text("")
+    cases = "".join(f'  *" {name}") echo "{name} {value}" ;;\n' for name, value in facts.items())
+    (bin_dir / "docker").write_text(f'#!/bin/bash\necho "docker $*" >> {log}\nif [ "$1 $2" = "network inspect" ]; then case " $*" in\n{cases}  esac; fi\n')
+    (bin_dir / "python3").write_text(
+        f'#!/bin/bash\necho "python3 $*" >> {log}\ncase "$*" in *quarantine_apply.py*) exit {0 if quarantine_ok else 1} ;; esac\n')
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    script = block.replace("/root/olbos-holder-start", str(tmp_path)).replace("<gateway-ip>", "10.0.0.2").replace("<paper-username>", "u")
+    done = subprocess.run(["bash", "-c", script], env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, text=True, capture_output=True, timeout=30)
+    return done.returncode, log.read_text()
+
+
+def test_every_mutating_block_does_nothing_when_the_quarantine_check_fails(tmp_path):
+    for mutation in MUTATIONS:
+        block = next(b for b in BLOCKS if mutation in b)
+        assert block.index("quarantine_apply.py status") < block.index(mutation), mutation
+        code, ran = _run(tmp_path, block, quarantine_ok=False)
+        assert code != 0 and mutation not in ran, (mutation, ran)
+        # positive control: the same block does reach the action when the check passes
+        code, ran = _run(tmp_path, block, quarantine_ok=True)
+        assert mutation in ran, (mutation, ran)
+
+
+def test_no_command_that_creates_or_starts_is_outside_a_guarded_block():
+    for block in BLOCKS:
+        if any(word in block for word in ("docker start", "docker create", " create\n", "--execute", "docker run", "network connect")):
+            assert "quarantine_apply.py status ||" in block, block
+
+
+def test_a_missing_or_changed_network_stops_before_anything_else(tmp_path):
+    block = next(b for b in BLOCKS if "facts=" in b)
+    code, ran = _run(tmp_path, block, quarantine_ok=True)
+    assert code == 0 and "quarantine_apply.py status" in ran
+    for name in FACTS:
+        for broken in ({k: v for k, v in FACTS.items() if k != name}, {**FACTS, name: FACTS[name].replace("icc=false", "icc=true")}):
+            code, ran = _run(tmp_path, block, quarantine_ok=True, facts=broken)
+            assert code != 0 and "quarantine_apply.py" not in ran, (name, ran)
+    assert CODE.index("git clone") < CODE.index("quarantine_apply.py status")
+    assert "cannot proceed until" in DOC and "not an atomic" in DOC

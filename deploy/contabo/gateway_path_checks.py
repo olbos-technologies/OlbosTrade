@@ -1,11 +1,12 @@
 """Read-only checks of the private path for the Gateway startup gate. Part of ``gateway_startup_gate``; no command of its own.
 
-They add what the nft fingerprints cannot show: the owned iptables chain still matches the recorded baseline, the two dedicated
-networks hold exactly the planned endpoints, those endpoints are still the processes the approved receipt recorded, and nothing
-is attached while the guards do not verify. A missing record or an unreadable read is a failure, never a pass.
+They add what the nft fingerprints cannot show: the owned iptables chain still matches the recorded baseline; the complete
+approved receipt still equals the live containers, interfaces, addresses, process start times, namespaces and guards (by the same
+verifier quarantine release uses); the backend is read-only; and the two dedicated networks are the reviewed ones holding exactly
+those endpoints. A missing record, a missing field or an unreadable read is a failure, never a pass.
 
 The quarantine is not inspected here: proving it needs the fingerprint from a scratch namespace, which the gate does not create.
-When endpoints are attached and the guards do not verify, the gate refuses and says to check it with ``quarantine_apply.py status``.
+When containment cannot be established, the gate refuses and says to check it with ``quarantine_apply.py status``.
 """
 from __future__ import annotations
 
@@ -22,41 +23,82 @@ FILTER_OWNED = "/etc/olbos/filter-owned.iptables"
 ENDPOINT_BINDING = "/etc/olbos/quarantine-endpoint-binding.json"
 NETWORKS = (ibkr_egress.BROKER, ibkr_egress.EGRESS)
 _FULL = re.compile(r"[0-9a-f]{64}")
+_PID = re.compile(r"[1-9][0-9]{1,6}")
 
 LAYOUT = "compatibility filter chain matches the recorded baseline and owned chain"
-BINDING = "approved endpoint receipt names the running holder and backend processes"
+BINDING = "complete approved receipt equals the live gateway, holder, backend, interfaces and guards"
+SAFE = "backend broker writes and execution are exactly false"
 MEMBERS = "dedicated networks hold exactly the planned endpoints"
-PROTECTED = "no dedicated-bridge endpoint is attached without verified guards"
-UNPROTECTED = ("endpoints may be UNPROTECTED: run quarantine_apply.py status and, unless it says verified_present, "
+PROTECTED = "dedicated bridges are verifiably empty, or their endpoints are fully verified behind verified guards"
+UNPROTECTED = ("containment is UNVERIFIED: run quarantine_apply.py status and, unless it says verified_present, "
                "quarantine_apply.py install; attach and start nothing")
 
 
 def read_allowed(argv, docker) -> bool:
-    """The two extra read-only commands these checks need."""
-    if argv == ["iptables", "-S"]:
+    """The exact extra read-only commands these checks (and the receipt verifier they share) need."""
+    if argv in (["iptables", "-S"], ["ip", "-j", "-d", "link", "show"]):
         return True
-    return argv[:-1] == docker + ["network", "inspect"] and argv[-1] in NETWORKS
+    if argv[:1] == ["nsenter"]:
+        return (len(argv) == 8 and argv[1] == "-t" and _PID.fullmatch(argv[2]) is not None
+                and argv[3:] == ["-n", "ip", "-j", "addr", "show"])
+    if argv[:3] != docker:
+        return False
+    rest = argv[3:]
+    if len(rest) == 3 and rest[:2] == ["network", "inspect"]:
+        return rest[2] in NETWORKS or _FULL.fullmatch(rest[2]) is not None
+    return len(rest) == 4 and rest[:3] == ["inspect", "--type", "container"] and _FULL.fullmatch(rest[3]) is not None
 
 
-def _members(read, docker):
-    """{network: set of container ids}, or None when either network cannot be read."""
-    out = {}
-    for name in NETWORKS:
-        result = read(docker + ["network", "inspect", name])
-        try:
-            data = json.loads(result.stdout) if result.returncode == 0 else None
-            containers = data[0]["Containers"]
-            if len(data) != 1 or not (containers is None or isinstance(containers, dict)):
+def _one(read, argv):
+    result = read(argv)
+    data = json.loads(result.stdout) if result.returncode == 0 else None
+    if not (isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict)):
+        raise ValueError("unreadable")
+    return data[0]
+
+
+def topology(read, docker):
+    """{network: set of member ids} only if BOTH networks are positively the reviewed ones, else None."""
+    out, idents = {}, set()
+    try:
+        for name in NETWORKS:
+            net = _one(read, docker + ["network", "inspect", name])
+            options, containers = net["Options"], net["Containers"]
+            if (net["Name"] != name or not _FULL.fullmatch(net["Id"]) or net["Driver"] != "bridge"
+                    or net["Internal"] is not (name == ibkr_egress.BROKER) or net["EnableIPv6"] is not False
+                    or options["com.docker.network.bridge.name"] != ibkr_egress.BRIDGES[name]
+                    or options["com.docker.network.bridge.enable_icc"] != "false"):
                 return None
-        except (ValueError, TypeError, KeyError, IndexError):
-            return None
-        out[name] = set(containers or {})
-    return out
+            if containers is None:
+                containers = {}
+            if not isinstance(containers, dict) or not all(
+                    _FULL.fullmatch(ident) and all(isinstance(member[key], str) and member[key]
+                                                   for key in ("EndpointID", "MacAddress", "IPv4Address"))
+                    for ident, member in containers.items()):
+                return None
+            idents.add(net["Id"])
+            out[name] = set(containers)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return out if len(idents) == len(NETWORKS) else None
 
 
-def check(read, *, docker, trusted_bytes, inspect_pid, holder_id, holder_pid, guards_verified, owner_uid, lstat,
-          filter_baseline=FILTER_BASELINE, filter_owned=FILTER_OWNED, endpoint_binding=ENDPOINT_BINDING):
+def _backend_safe(read, docker, backend_id) -> bool:
+    try:
+        env = _one(read, docker + ["inspect", "--type", "container", backend_id])["Config"]["Env"]
+        return isinstance(env, list) and all(
+            [e for e in env if e.startswith(key + "=")] == [key + "=false"]
+            for key in ("BROKER_WRITES_ENABLED", "EXECUTION_ENABLED"))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
+def check(read, *, docker, trusted_bytes, holder_id, gateway_id, host_fingerprint, namespace_fingerprint, guards_verified,
+          owner_uid, lstat, readlink, filter_baseline=FILTER_BASELINE, filter_owned=FILTER_OWNED,
+          endpoint_binding=ENDPOINT_BINDING):
     """([(label, ok, detail)], digest of the verified path state or None)."""
+    import quarantine_apply as qa        # here, not at import time: it imports the gate, which imports this module
+
     layout_digest = None
     baseline = trusted_bytes(filter_baseline, owner_uid, lstat, private=True)
     owned = trusted_bytes(filter_owned, owner_uid, lstat, private=True)
@@ -67,28 +109,32 @@ def check(read, *, docker, trusted_bytes, inspect_pid, holder_id, holder_pid, gu
         except (ValueError, UnicodeDecodeError):
             layout_digest = None
 
-    processes = None
+    # The receipt only names which backend to look at; the shared release verifier then compares the whole receipt to live state.
+    backend_id = binding_digest = None
     raw = trusted_bytes(endpoint_binding, owner_uid, lstat, private=True)
     try:
-        recorded = json.loads(raw)["processes"] if raw is not None else None
-        holder, backend = recorded
-        ids_ok = all(_FULL.fullmatch(p["id"]) and type(p["pid"]) is int and p["pid"] > 1 for p in recorded)
-        if (ids_ok and holder["id"] != backend["id"] and holder["id"] == holder_id and str(holder["pid"]) == holder_pid
-                and inspect_pid(backend["id"]) == str(backend["pid"])):
-            processes = [(holder["id"], holder["pid"]), (backend["id"], backend["pid"])]
-    except (ValueError, TypeError, KeyError, AttributeError):
-        processes = None
+        backend_id = json.loads(raw)["processes"][1]["id"] if raw is not None else None
+        if not (isinstance(backend_id, str) and _FULL.fullmatch(backend_id)):
+            backend_id = None
+    except (ValueError, TypeError, KeyError, IndexError):
+        backend_id = None
+    if backend_id and holder_id and gateway_id and layout_digest:
+        binding_digest = qa.verify_endpoint_binding(
+            read, {"holder_id": holder_id, "backend_id": backend_id, "gateway_id": gateway_id}, host_fingerprint,
+            namespace_fingerprint, layout_digest, owner_uid=owner_uid, lstat=lstat, readlink=readlink, path=endpoint_binding)
+    safe = bool(backend_id) and _backend_safe(read, docker, backend_id)
 
-    members = _members(read, docker)
-    planned = bool(processes and members is not None
-                   and members[ibkr_egress.BROKER] == {processes[0][0], processes[1][0]}
-                   and members[ibkr_egress.EGRESS] == {processes[0][0]})
-    nothing_attached = members is not None and not any(members.values())
-    protected = nothing_attached or bool(guards_verified and layout_digest)
+    members = topology(read, docker)
+    planned = bool(binding_digest and members is not None
+                   and members[ibkr_egress.BROKER] == {holder_id, backend_id}
+                   and members[ibkr_egress.EGRESS] == {holder_id})
+    empty = members is not None and not any(members.values())
+    protected = empty or bool(members is not None and guards_verified and layout_digest and planned and safe)
 
-    results = [(LAYOUT, layout_digest is not None, ""), (BINDING, processes is not None, ""),
+    results = [(LAYOUT, layout_digest is not None, ""), (BINDING, binding_digest is not None, ""), (SAFE, safe, ""),
                (MEMBERS, planned, ""), (PROTECTED, protected, "" if protected else UNPROTECTED)]
     digest = None
-    if layout_digest and planned:
-        digest = hashlib.sha256(json.dumps([layout_digest, processes], separators=(",", ":")).encode()).hexdigest()
+    if layout_digest and planned and safe:
+        digest = hashlib.sha256(json.dumps([layout_digest, binding_digest, host_fingerprint, namespace_fingerprint],
+                                           separators=(",", ":")).encode()).hexdigest()
     return results, digest
