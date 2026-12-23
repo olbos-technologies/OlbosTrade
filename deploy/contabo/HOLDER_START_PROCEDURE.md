@@ -109,12 +109,13 @@ test ! -e /etc/olbos/secrets/ibkr_password || { echo "STOP: a password file alre
 read -rs -p 'IBKR paper password: ' IBKR_PW
 printf '%s' "$IBKR_PW" > /etc/olbos/secrets/ibkr_password
 unset IBKR_PW
-chown root:root /etc/olbos/secrets/ibkr_password
+chown 1000:1000 /etc/olbos/secrets/ibkr_password   # the image user; the root-only directory keeps every other account out
 chmod 0400 /etc/olbos/secrets/ibkr_password
 ls -l /etc/olbos/secrets/ibkr_password
 ```
 
-Expected: one regular file, `-r--------`, owner `root`, link count 1. Do not paste the password anywhere, including this conversation.
+Expected: one regular file, `-r--------`, owner `1000`, link count 1. Confirm the pinned image still runs as that user with
+`docker image inspect -f '{{.Config.User}}' ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf` (expected `1000:1000`). Do not paste the password anywhere, including this conversation.
 
 **Step 5 — create (never start) the holder and the Gateway.** `create` builds the containers and starts nothing; the Gateway's own command is the startup lock in any case:
 

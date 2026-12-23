@@ -115,6 +115,20 @@ class BackendOverlay(unittest.TestCase):
             self.assertIn(missing, out.stderr)
 
 
+class CombinedForCoolify(unittest.TestCase):
+    COMBINED = ROOT / "docker-compose.coolify.prod-private-combined.yml"
+
+    def test_the_backend_command_is_the_overlays(self):
+        self.assertEqual(command_block(self.COMBINED.read_text(), "  backend:"), command_block(OVERLAY.read_text(), "  backend:"))
+
+    @unittest.skipUnless(have_compose(), "docker compose CLI absent; CI has it")
+    def test_it_renders_exactly_as_base_plus_overlay(self):
+        want, got = (compose_json(*files, profile="commission") for files in ((BASE, OVERLAY), (self.COMBINED,)))
+        for doc in (want, got):
+            doc.pop("name", None)
+        self.assertEqual(got, want)
+
+
 class IsolatedGateway(unittest.TestCase):
     def test_names_match_the_startup_gate(self):
         text = ISOLATED.read_text()

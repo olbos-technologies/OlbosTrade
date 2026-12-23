@@ -1,0 +1,36 @@
+# OFF BY DEFAULT. Overlay that replaces the Gateway's unconditional startup lock with the vendor entrypoint. Nothing references it:
+#   docker compose -f docker-compose.coolify.ibkr-isolated.yml -f docker-compose.coolify.ibkr-start.yml --profile paper-handover create
+# Use it only on the owner's separate approval, at CREATE time (a later recreate changes the container id that every approval
+# binds). `create` starts nothing, BUT a container created with both flags yes is unlocked: a plain `docker start`, `compose up` or
+# `compose start` would run the vendor with no gate, approval or activation. The checks in `gateway_start.py` are the only approved way
+# to start it; they do not intercept Docker.
+# The checks are the base command's, unchanged; a test derives this block from the base file and fails on any other difference.
+services:
+  ibkr-gateway:
+    environment:
+      OPS4_START_UNLOCKED: "${OPS4_START_UNLOCKED:-no}"
+    command:
+      - |
+        fail() { echo "OPS-4.1 preflight rejected: $$1" >&2; exit 1; }
+        [ "$$OPS4_HANDOVER_APPROVED" = yes ] || fail approval
+        [ "$$TRADING_MODE" = paper ] || fail trading-mode
+        [ "$$DUAL_MODE" = no ] || fail dual-mode
+        [ "$$GATEWAY_OR_TWS" = gateway ] || fail gateway-type
+        [ "$$CUSTOM_CONFIG" = no ] || fail custom-config
+        [ "$$READ_ONLY_API" = yes ] || fail read-only
+        [ "$$EXISTING_SESSION_DETECTED_ACTION" = secondary ] || fail session-policy
+        [ "$$TWOFA_TIMEOUT_ACTION" = exit ] || fail mfa-timeout
+        [ "$$RELOGIN_AFTER_TWOFA_TIMEOUT" = no ] || fail mfa-relogin
+        [ "$$ALLOW_BLIND_TRADING" = no ] || fail blind-trading
+        [ -z "$$VNC_SERVER_PASSWORD" ] || fail vnc
+        [ -n "$$TWS_USERID" ] || fail username
+        [ -z "$$TWS_PASSWORD" ] || fail inline-password
+        [ "$$TWS_PASSWORD_FILE" = /run/secrets/ibkr_password ] || fail password-path
+        [ -f "$$TWS_PASSWORD_FILE" ] && [ ! -L "$$TWS_PASSWORD_FILE" ] && [ -r "$$TWS_PASSWORD_FILE" ] && [ -s "$$TWS_PASSWORD_FILE" ] || fail password-file
+        case "$$(stat -c %a "$$TWS_PASSWORD_FILE")" in
+          400|600) ;;
+          *) fail password-permissions ;;
+        esac
+        [ "$$OPS4_START_UNLOCKED" = yes ] || fail start-not-approved
+        # Verified vendor Cmd of the pinned image.
+        exec /home/ibgateway/scripts/run.sh

@@ -27,8 +27,8 @@ it" must be demonstrated, not assumed, so this module has two subcommands and ne
          policy fingerprints, image digest, entrypoint/command digest AND a digest of the whole effective configuration (HostConfig,
          the defining parts of Config, resolved mounts) of both the gateway and the holder, so a field no individual check looks at
          still breaks the approval. The gateway (never the holder) may carry exactly ONE bind: its password secret, destination
-         /run/secrets/ibkr_password, read-only, private propagation, source a single-link regular file reached through no symlink, root-owned,
-         mode 0400/0600, in a root-owned directory nobody else can write to (file content never read; the source path is part of the
+         /run/secrets/ibkr_password, read-only, private propagation, source a single-link regular file reached through no symlink, owned by the image user (1000),
+         mode 0400/0600, in a root-owned directory closed to group and others (file content never read; the source path is part of the
          approved digest). Explicit checks also reject a shared pid/ipc/user namespace, devices, a missing
          no-new-privileges and a mounted Docker socket or system path, for the holder as well as the gateway. `gate_stable` runs the
          gate twice and refuses on any difference in verified ids or digests; both subcommands hold an exclusive lock so a second
@@ -115,12 +115,14 @@ def _bind_reason(source: str) -> str | None:
 
 
 SECRET_DEST = "/run/secrets/ibkr_password"
+# The pinned image runs as 1000:1000 (ibgateway) and a bind mount does not remap owners: a root-owned password is unreadable to it.
+GATEWAY_UID = 1000
 
 
 def _secret_bind_ok(m, owner_uid: int = 0, lstat=os.lstat) -> bool:
     """The gateway's ONE allowed bind: its password file, exactly as Compose renders a file secret. Read-only, destination fixed,
-    private propagation, and the source is a regular file reached without any symlink, root-owned, mode 0400/0600, a single link,
-    in a root-owned directory nobody else can write to. Anything else (or a missing file, such as the unprovisioned placeholder) is
+    private propagation, and the source is a regular file reached without any symlink, owned by the image's user, mode 0400/0600, a
+    single link, in a root-owned directory closed to everyone else (so that no other host account can reach the file). Anything else (or a missing file, such as the unprovisioned placeholder) is
     rejected. The file's content is never read here."""
     if not isinstance(m, dict) or m.get("Type") != "bind" or m.get("Destination") != SECRET_DEST or m.get("RW") is not False:
         return False
@@ -135,8 +137,13 @@ def _secret_bind_ok(m, owner_uid: int = 0, lstat=os.lstat) -> bool:
             return False
     except (OSError, ValueError):
         return False
-    return (statmod.S_ISREG(st.st_mode) and st.st_uid == owner_uid and statmod.S_IMODE(st.st_mode) in (0o400, 0o600)
-            and st.st_nlink == 1 and _trusted_dir(os.path.dirname(source), owner_uid, lstat))
+    parent = os.path.dirname(source)
+    try:
+        closed = not statmod.S_IMODE(lstat(parent).st_mode) & 0o077
+    except OSError:
+        return False
+    return (statmod.S_ISREG(st.st_mode) and st.st_uid == GATEWAY_UID and statmod.S_IMODE(st.st_mode) in (0o400, 0o600)
+            and st.st_nlink == 1 and closed and _trusted_dir(parent, owner_uid, lstat))
 
 
 def _check_mounts(runner, mounts, *, strict, allow_secret=False, owner_uid: int = 0, lstat=os.lstat):
@@ -642,6 +649,9 @@ def command_digest(entrypoint, cmd) -> str:
     return hashlib.sha256(json.dumps([entrypoint, cmd], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+APPROVAL_LABEL = "root-owned start approval binds the policies, image digest, command and both effective configurations"
+
+
 def approval_value(host: str, namespace: str, image_digest: str, cmd_digest: str, gateway_cfg: str, holder_cfg: str) -> str:
     return hashlib.sha256(f"{host}|{namespace}|{image_digest}|{cmd_digest}|{gateway_cfg}|{holder_cfg}".encode()).hexdigest()
 
@@ -791,8 +801,8 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
     digest = pin.split("@", 1)[1] if pin else None
     expected = (approval_value(approved["host"], approved["namespace"], digest, cmd_digest, gateway_cfg, holder_cfg)
                 if approved and digest and cmd_digest and gateway_cfg and holder_cfg else None)
-    res.check("root-owned start approval binds the policies, image digest, command and both effective configurations",
-              bool(expected and approval == expected))
+    res.check(APPROVAL_LABEL, bool(expected and approval == expected))
+    res.pinned["start_approval"] = expected                     # not printed; only ``gateway_start.py`` drafts it for the owner
     res.pinned.update(installed_host=installed, installed_namespace=ns_installed, gateway_cfg=gateway_cfg, holder_cfg=holder_cfg, command=cmd_digest)
     # Unconditional in this change (see the module docstring): the isolation design is not wired and no start is authorised.
     res.check(START_LABEL, False,

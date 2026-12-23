@@ -37,11 +37,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import gateway_startup_gate as gate
 from gateway_seed_verify import verify as seed_verify
@@ -50,6 +52,11 @@ START_ENABLED = False          # reviewed change + owner activation approval (D4
 ACTIVATION_FILE = "/etc/olbos/gateway-activation"
 MAX_VALIDITY_SECONDS = 3600
 SETTLE_SECONDS = 2.0
+# What a start approval may be drafted for: the reviewed overlay's exact command, both flags, and the image's own user.
+REVIEWED_OVERLAY = Path(__file__).resolve().parents[2] / "docker-compose.coolify.ibkr-start.yml"
+REVIEWED_ENTRYPOINT = ["/bin/sh", "-ec"]
+REVIEWED_FLAGS = ("OPS4_HANDOVER_APPROVED", "OPS4_START_UNLOCKED")
+IMAGE_USERS = ("1000", "1000:1000")
 _FULL = re.compile(r"[0-9a-f]{64}")
 _HEX = re.compile(r"[0-9a-f]{64}")
 PINNED_KEYS = ("gateway_id", "holder_id", "holder_pid", "holder_netns", "installed_host", "installed_namespace", "gateway_cfg", "holder_cfg",
@@ -166,7 +173,8 @@ def _stop_confirmed(read, act, cid):
 
 
 def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time, owner_uid=0, lstat=os.lstat,
-          activation_file=ACTIVATION_FILE, enabled=None, readlink=os.readlink, sleep=time.sleep, **gate_kw) -> Outcome:
+          activation_file=ACTIVATION_FILE, enabled=None, readlink=os.readlink, sleep=time.sleep, activation_draft=None,
+          minutes=30, **gate_kw) -> Outcome:
     """Verify, and (only when every condition holds) start the one verified gateway container. A failing read or action is contained,
     never an escaping exception after an action was attempted."""
     out = Outcome()
@@ -180,6 +188,17 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
             return out
         cid = pinned["gateway_id"]
         out.say("gate checks passed (all but the gate's own unconditional last check), twice, with identical identities and digests")
+        if activation_draft is not None:
+            if execute:
+                out.say("REFUSED: --draft-activation is a dry-run option; nothing was started")
+                return out
+            import activation_draft as drafts                   # here: that module imports this one
+            expires = drafts.write(activation_draft, lambda e: activation_digest(pinned, e), minutes,
+                                   official_file=activation_file, owner_uid=owner_uid, lstat=lstat, clock=clock)
+            out.status = "drafted"
+            out.say(f"activation DRAFT written to {activation_draft}, expires at epoch {expires}; it approves nothing yet")
+            out.say(f"after reading it, install it yourself: ln -T {activation_draft} {activation_file}")
+            return out
 
         def authorised(state, label):
             digest, expires = _activation(activation_file, owner_uid, lstat)
@@ -298,11 +317,71 @@ def _contain(out, read, act, cid, why, unverified=False):
     return out
 
 
+def reviewed_command() -> list[str]:
+    """The overlay's command as the container receives it: the YAML block, with Compose's ``$$`` as ``$``."""
+    _, marker, block = REVIEWED_OVERLAY.read_text().partition("    command:\n      - |\n")
+    lines = block.splitlines()
+    if not marker or not lines or not all(line.startswith(" " * 8) for line in lines):
+        raise ValueError("reviewed command unreadable")
+    return ["".join(line[8:] + "\n" for line in lines).replace("$$", "$")]
+
+
+def _unreviewed(read, cid, pinned) -> list[str]:
+    """Why this container is not the reviewed one. Values are never echoed: its environment holds the account name."""
+    config = json.loads(_inspect(read, "{{json .Config}}", cid) or "null")
+    env = config.get("Env") if isinstance(config, dict) else None
+    if not isinstance(env, list) or not all(isinstance(e, str) for e in env):
+        return ["the container configuration is unreadable"]
+    why = []
+    if pinned["command"] != gate.command_digest(REVIEWED_ENTRYPOINT, reviewed_command()):
+        why.append("the entrypoint and command are not the reviewed ones")
+    why.extend(f"{name} must be set exactly once, to yes" for name in REVIEWED_FLAGS
+               if [e for e in env if e.split("=", 1)[0] == name] != [f"{name}=yes"])
+    if config.get("User") not in IMAGE_USERS:
+        why.append("the configured user is not the image's (1000)")
+    return why
+
+
+def draft_start_approval(path, read=gate.run, *, owner_uid=0, lstat=os.lstat, readlink=os.readlink, approval_file=gate.START_APPROVAL,
+                         **gate_kw) -> Outcome:
+    """Write a DRAFT of the start approval. Only when that approval is the single thing the gate still misses."""
+    out = Outcome()
+    try:
+        bad, pinned = _verified(read, dict(gate_kw, start_approval=approval_file), owner_uid, lstat, readlink)
+        if bad != [gate.APPROVAL_LABEL] or not pinned.get("start_approval"):
+            out.say("REFUSED: the start approval must be the only failing check; nothing was written")
+            out.lines.extend(f"  [FAIL] {label}" for label in bad)
+            return out
+        why = _unreviewed(read, pinned["gateway_id"], pinned)
+        if why:
+            out.say("REFUSED: this is not the reviewed Gateway; nothing was written")
+            out.lines.extend(f"  [FAIL] {reason}" for reason in why)
+            return out
+        import activation_draft as drafts                       # here: that module imports this one
+        drafts.write_value(path, pinned["start_approval"], official_file=approval_file, owner_uid=owner_uid, lstat=lstat)
+        out.status = "drafted"
+        out.say("reviewed command, both start flags and image user 1000 confirmed; the approval binds:")
+        for label, key in (("command", "command"), ("host policy", "installed_host"), ("namespace policy", "installed_namespace"),
+                           ("gateway configuration", "gateway_cfg"), ("holder configuration", "holder_cfg")):
+            out.say(f"  {label}: {pinned[key]}")
+        out.say(f"  image: {gate.compose_pin(gate_kw.get('compose', gate.COMPOSE))}")
+        out.say(f"start approval DRAFT written to {path}; it approves nothing yet")
+        out.say(f"after checking the image, command and policies it binds, install it yourself: ln -T {path} {approval_file}")
+    except Exception as exc:                                    # noqa: BLE001 - nothing here changes a container
+        out.say(f"REFUSED: {type(exc).__name__}; nothing was written")
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--execute", action="store_true", help="actually start (still needs START_ENABLED, the activation file and --confirm)")
     ap.add_argument("--confirm", default="", help="first twelve characters of the verified gateway id")
+    ap.add_argument("--draft-start-approval", metavar="PATH", help="write a draft of the start approval to this new file")
+    ap.add_argument("--draft-activation", metavar="PATH", help="dry run: write a draft activation to this new file")
+    ap.add_argument("--minutes", type=int, default=30, help="validity of the drafted activation (1 to 60)")
     args = ap.parse_args(argv)
+    if args.draft_start_approval and (args.execute or args.draft_activation):
+        ap.error("--draft-start-approval stands alone")
     if os.geteuid() != 0:
         print("refused: run as root.", file=sys.stderr)
         return 2
@@ -312,11 +391,15 @@ def main(argv=None) -> int:
         print("refused: another gateway gate, audit or start run holds the lock.", file=sys.stderr)
         return 2
     try:
-        outcome = start(execute=args.execute, confirm=args.confirm, **gate.management_kwargs())
+        if args.draft_start_approval:
+            outcome = draft_start_approval(args.draft_start_approval, **gate.management_kwargs())
+        else:
+            outcome = start(execute=args.execute, confirm=args.confirm, activation_draft=args.draft_activation, minutes=args.minutes,
+                            **gate.management_kwargs())
     finally:
         os.close(fd)
     print("\n".join(outcome.lines))
-    return 0 if outcome.status == "started_verified" else 1
+    return 0 if outcome.status in ("started_verified", "drafted") else 1
 
 
 if __name__ == "__main__":

@@ -1,0 +1,150 @@
+# GENERATED from docker-compose.coolify.prod.yml + docker-compose.coolify.prod-private.yml, for Coolify, which takes ONE Compose file.
+# Do not edit by hand: a test fails if this renders differently from those two together. NOT deployed; pointing Coolify at it is the
+# owner's separate, approved step. Execution and broker writes stay off, and the backend refuses to start unless
+# PRIVATE_PATH_APPROVED=yes. Raw Compose required.
+services:
+  backend:
+    profiles: [commission]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: "no"
+    environment:
+      DATABASE_URL: "postgresql+asyncpg://olbosquant:${PROD_DB_PASSWORD:?set production-only hex password}@db:5432/olbostrade"
+      PROD_DB_PASSWORD: "${PROD_DB_PASSWORD:?set production-only hex password}"
+      PROD_COMMISSION_APPROVED: "${PROD_COMMISSION_APPROVED:-no}"
+      AUTH_ENABLED: "true"
+      SECRET_KEY: "${PROD_OPERATOR_KEY:?set production-only operator key}"
+      TRUSTED_PROXY_SECRET: "${PROD_PROXY_SECRET:?set production-only proxy secret}"
+      EXECUTION_ENABLED: "false"
+      # R1: zero broker writes (place, modify, cancel, flatten) until the owner's separate activation approval. Pinned off
+      # here, asserted by test_broker_write_guard.py. The marker directory is the host's /etc/olbos mounted read-only
+      # below; if it is unreadable the backend refuses to start, and it also refuses to start with writes on while
+      # the gateway manual-start marker is visible.
+      BROKER_WRITES_ENABLED: "false"
+      BROKER_WRITES_HOST_MARKER_DIR: "/host-olbos"
+      EXECUTION_TEST_MODE: "false"
+      PAPER_TRADE_VISIBILITY_MODE: "false"
+      BROKER: ibkr
+      IBKR_HOST: "${PRIVATE_GATEWAY_IP:?set the reviewed Gateway broker-bridge IPv4}"
+      IBKR_PORT: "4004"
+      PRIVATE_PATH_APPROVED: "${PRIVATE_PATH_APPROVED:-no}"
+      IBKR_TRADING_MODE: paper
+      BROKER_ENCRYPTION_KEY: "" # preserved offline; never inject during commissioning
+      ALPACA_API_KEY: ""
+      ALPACA_SECRET_KEY: ""
+      ALPACA_BASE_URL: https://paper-api.alpaca.markets
+      ALPACA_OAUTH_CLIENT_ID: ""
+      ALPACA_OAUTH_CLIENT_SECRET: ""
+      ALPACA_OAUTH_REDIRECT_URI: ""
+      SENDGRID_API_KEY: ""
+      ALERT_EMAIL: ""
+      GEMINI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        set -- /sys/class/net/*
+        test "$$#" -eq 3 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
+        test -d /sys/class/net/lo
+        awk 'NR > 1 && $$2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
+        awk '$$1 == "00000000000000000000000000000000" && $$2 == "00" && $$10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
+        case "$$PROD_DB_PASSWORD" in
+          *[!0-9a-f]*|'') echo "PROD_DB_PASSWORD must be lowercase hex" >&2; exit 1 ;;
+        esac
+        test "$${#PROD_DB_PASSWORD}" -ge 64
+        test "$$EXECUTION_ENABLED" = false
+        test "$$BROKER_WRITES_ENABLED" = false
+        test "$$PRIVATE_PATH_APPROVED" = yes
+        test "$$AUTH_ENABLED" = true
+        test -n "$$SECRET_KEY"
+        test -z "$$BROKER_ENCRYPTION_KEY"
+        test -z "$$ALPACA_API_KEY"
+        test -z "$$ALPACA_SECRET_KEY"
+        test "$$PROD_COMMISSION_APPROVED" = yes
+        python -m alembic upgrade head
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --loop uvloop --access-log
+    volumes:
+      - production_models:/app/ml/model_registry:ro
+      # The host's marker directory, read-only. create_host_path:false means a missing /etc/olbos is a START FAILURE
+      # (fail closed), never a silently created empty directory that would read as "marker absent".
+      - type: bind
+        source: /etc/olbos
+        target: /host-olbos
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      isolated:
+        aliases: [olbostrade-backend]
+      broker:
+        ipv4_address: "${PRIVATE_BACKEND_IP:?set the reviewed backend broker-bridge IPv4}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    mem_limit: 3000m
+    cpus: 1.5
+  frontend:
+    profiles: [commission]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: "no"
+    environment:
+      DASH_USER: "${PROD_DASH_USER:?set production dashboard username}"
+      DASH_PASS: "${PROD_DASH_PASS:?set production dashboard password}"
+      TRUSTED_PROXY_SECRET: "${PROD_PROXY_SECRET:?set production-only proxy secret}"
+      TRUSTED_PROXY_CIDR: ""
+    expose: ["3000"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [isolated]
+    mem_limit: 512m
+    cpus: 0.5
+  db:
+    image: postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        set -- /sys/class/net/*
+        test "$$#" -eq 2 || { echo "Unexpected network interfaces; require Raw Compose" >&2; exit 1; }
+        test -d /sys/class/net/lo
+        awk 'NR > 1 && $$2 == "00000000" { bad=1 } END { exit bad }' /proc/net/route
+        awk '$$1 == "00000000000000000000000000000000" && $$2 == "00" && $$10 != "lo" { bad=1 } END { exit bad }' /proc/net/ipv6_route
+        exec docker-entrypoint.sh postgres
+    restart: "no"
+    environment:
+      POSTGRES_USER: olbosquant
+      POSTGRES_PASSWORD: "${PROD_DB_PASSWORD:?set production-only hex password}"
+      POSTGRES_DB: olbostrade
+    volumes:
+      - production_pgdata:/var/lib/postgresql/data
+    networks: [isolated]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U olbosquant -d olbostrade"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+networks:
+  isolated:
+    internal: true
+  broker:
+    external: true
+    name: olbostrade_contabo_broker_private
+volumes:
+  production_pgdata:
+    external: true
+    name: olbostrade_contabo_prod_pgdata
+  production_models:
+    external: true
+    name: olbostrade_contabo_prod_models

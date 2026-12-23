@@ -1,0 +1,62 @@
+"""docker-compose.coolify.ibkr-start.yml: the only difference from the locked command is the approved vendor start."""
+from __future__ import annotations
+
+import os
+import pathlib
+import subprocess
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BASE = (ROOT / "docker-compose.coolify.ibkr-isolated.yml").read_text()
+OVERLAY = (ROOT / "docker-compose.coolify.ibkr-start.yml").read_text()
+VENDOR = "/home/ibgateway/scripts/run.sh"
+LOCK = '''# Verified vendor Cmd: /home/ibgateway/scripts/run.sh
+# Intentionally NO invocation, even with valid settings and approval.
+echo "OPS-4.1 preflight passed; unconditional startup lock remains" >&2
+exit 1
+'''
+START = '''[ "$$OPS4_START_UNLOCKED" = yes ] || fail start-not-approved
+# Verified vendor Cmd of the pinned image.
+exec /home/ibgateway/scripts/run.sh
+'''
+
+
+def script(text):
+    block = text.split("    command:\n      - |\n", 1)[1].split("    secrets:\n", 1)[0]
+    return "".join(line[8:] + "\n" for line in block.splitlines())
+
+
+def test_only_the_lock_is_replaced_and_the_locked_files_stay_locked():
+    base = script(BASE)
+    assert base.count(LOCK) == 1 and script(OVERLAY) == base.replace(LOCK, START)
+    for name in ("docker-compose.coolify.ibkr.yml", "docker-compose.coolify.ibkr-isolated.yml"):
+        assert "exec " + VENDOR not in (ROOT / name).read_text()
+    assert 'OPS4_START_UNLOCKED: "${OPS4_START_UNLOCKED:-no}"' in OVERLAY
+
+
+def test_no_script_or_unit_uses_the_overlay_by_itself():
+    users = [p for p in (ROOT / "deploy").rglob("*") if p.suffix in (".sh", ".py", ".service", ".yml")
+             and "ibkr-start.yml" in p.read_text(errors="ignore")]
+    reader = ROOT / "deploy/contabo/gateway_start.py"
+    assert users == [reader]                           # it only reads the file, to compare a container's command with it
+    assert [l for l in reader.read_text().splitlines() if "REVIEWED_OVERLAY." in l] == [
+        '    _, marker, block = REVIEWED_OVERLAY.read_text().partition("    command:\\n      - |\\n")']
+
+
+@pytest.mark.parametrize("unlocked,password_ok,code,said", [("no", True, 1, "start-not-approved"), ("yes", False, 1, "password-file"),
+                                                            ("yes", True, 0, "VENDOR STARTED")])
+def test_the_command_reaches_the_vendor_only_when_approved_and_every_check_passes(tmp_path, unlocked, password_ok, code, said):
+    password, vendor = tmp_path / "password", tmp_path / "run.sh"
+    if password_ok:
+        password.write_text("synthetic")
+        password.chmod(0o400)
+    vendor.write_text("#!/bin/sh\necho VENDOR STARTED\n")
+    vendor.chmod(0o700)
+    body = script(OVERLAY).replace("$$", "$").replace("/run/secrets/ibkr_password", str(password)).replace("exec " + VENDOR, f"exec {vendor}")
+    env = dict(PATH=os.defpath, OPS4_HANDOVER_APPROVED="yes", OPS4_START_UNLOCKED=unlocked, TRADING_MODE="paper", DUAL_MODE="no",
+               GATEWAY_OR_TWS="gateway", CUSTOM_CONFIG="no", READ_ONLY_API="yes", EXISTING_SESSION_DETECTED_ACTION="secondary",
+               TWOFA_TIMEOUT_ACTION="exit", RELOGIN_AFTER_TWOFA_TIMEOUT="no", ALLOW_BLIND_TRADING="no", VNC_SERVER_PASSWORD="",
+               TWS_USERID="dummy", TWS_PASSWORD="", TWS_PASSWORD_FILE=str(password))
+    done = subprocess.run(["/bin/sh", "-ec", body], env=env, capture_output=True, text=True, timeout=5)
+    assert done.returncode == code and said in done.stdout + done.stderr and "synthetic" not in done.stdout + done.stderr

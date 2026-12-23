@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from test_gateway_startup_gate import CID_GW, CID_HOLD, HOLD_FULL, UID, World, files, g  # noqa: E402
+from test_gateway_startup_gate import CFG, CID_GW, CID_HOLD, GOOD_ENV, HOLD_FULL, UID, World, files, g  # noqa: E402
 
 import gateway_start as gs  # noqa: E402  (deploy/contabo is on sys.path via the gate test import)
 
@@ -96,6 +96,9 @@ def world(tmp_path):
 
 def text(out):
     return "\n".join(out.lines)
+
+
+text_of = text
 
 
 def test_the_module_ships_disabled_and_the_gate_still_never_authorises():
@@ -700,3 +703,115 @@ def test_seed_missing_or_changed_between_prestart_passes_refuses(tmp_path, monke
     out = run(tmp_path, w, f, act, activation=path)
     assert out.status == "refused" and act.calls == []
     assert seen == [GW_FULL, GW_FULL]
+
+
+# ── drafting the two approvals nothing else can produce ──────────────────────
+
+def _dirs(tmp_path):
+    official, drafts = tmp_path / "official", tmp_path / "drafts"
+    official.mkdir(mode=0o700), drafts.mkdir(mode=0o700)
+    return official, drafts
+
+
+def test_both_drafts_installed_by_the_owner_lead_to_a_start(tmp_path):
+    """The whole chain with no hand-computed digest: draft start approval, install, draft activation, install, start."""
+    w, f = reviewed_world(tmp_path)
+    official, drafts = _dirs(tmp_path)
+    approval, activation = official / "gateway-start-approved", official / "gateway-activation"
+    kw = {k: v for k, v in f.items() if k != "start_approval"}
+    out = gs.draft_start_approval(str(drafts / "approval"), w, owner_uid=UID, readlink=make_readlink(), approval_file=str(approval), **kw)
+    assert out.status == "drafted" and not approval.exists(), text(out)
+    os.link(drafts / "approval", approval)                                          # the owner's step
+    kw["start_approval"] = str(approval)
+    act = Actor(w)
+    common = dict(clock=lambda: NOW, owner_uid=UID, readlink=make_readlink(), activation_file=str(activation), sleep=lambda s: None)
+    drafted = gs.start(w, act, activation_draft=str(drafts / "activation"), minutes=10, **common, **kw)
+    assert drafted.status == "drafted" and act.calls == [] and not activation.exists(), text(drafted)
+    os.link(drafts / "activation", activation)                                      # the owner's step
+    done = gs.start(w, act, execute=True, confirm=GW_FULL[:12], enabled=True, **common, **kw)
+    assert done.status == "started_verified" and act.calls == [["start", GW_FULL]], text(done)
+
+
+@pytest.mark.parametrize("why", ["already_approved", "another_check_fails", "exists", "official_dir"])
+def test_the_start_approval_is_drafted_only_when_it_is_the_one_thing_missing(tmp_path, why):
+    w, _ = world(tmp_path)
+    f = files(tmp_path, w, approval=False)
+    official, drafts = _dirs(tmp_path)
+    path, approval = drafts / "approval", official / "gateway-start-approved"
+    kw = {k: v for k, v in f.items() if k != "start_approval"}
+    if why == "already_approved":
+        approval = pathlib.Path(files(tmp_path, w)["start_approval"])
+    elif why == "another_check_fails":
+        os.remove(kw["marker"])
+    elif why == "exists":
+        path.write_text("mine")
+    else:
+        approval = drafts / "gateway-start-approved"
+    out = gs.draft_start_approval(str(path), w, owner_uid=UID, readlink=make_readlink(), approval_file=str(approval), **kw)
+    assert out.status == "refused", text(out)
+    assert path.read_text() == "mine" if why == "exists" else not path.exists()
+
+
+def test_an_activation_is_never_drafted_while_executing_or_with_a_failing_gate(tmp_path):
+    w, f = world(tmp_path)
+    official, drafts = _dirs(tmp_path)
+    path = drafts / "activation"
+    act = Actor(w)
+    common = dict(clock=lambda: NOW, owner_uid=UID, readlink=make_readlink(), activation_file=str(official / "gateway-activation"),
+                  activation_draft=str(path))
+    assert gs.start(w, act, execute=True, enabled=True, **common, **f).status == "refused"
+    os.remove(f["marker"])
+    assert gs.start(w, act, **common, **f).status == "refused" and not path.exists() and act.calls == []
+
+
+# ── a start approval is drafted only for the reviewed Gateway ────────────────
+
+REVIEWED_ENV = GOOD_ENV + ["OPS4_HANDOVER_APPROVED=yes", "OPS4_START_UNLOCKED=yes"]
+
+
+def reviewed_world(tmp_path, *, env=REVIEWED_ENV, user="1000:1000", cmd=None, entrypoint=None):
+    w, _ = world(tmp_path)
+    cmd = gs.reviewed_command() if cmd is None else cmd
+    entrypoint = gs.REVIEWED_ENTRYPOINT if entrypoint is None else entrypoint
+    w.inspect[(CID_GW, "{{json .Config.Entrypoint}}")] = json.dumps(entrypoint)
+    w.inspect[(CID_GW, "{{json .Config.Cmd}}")] = json.dumps(cmd)
+    w.inspect[(CID_GW, "{{json .Config.Env}}")] = json.dumps(env)
+    w.inspect[(CID_GW, "{{json .Config}}")] = json.dumps(dict(CFG, Env=env, Entrypoint=entrypoint, Cmd=cmd, User=user))
+    return w, files(tmp_path, w, approval=False)
+
+
+def _draft_approval(tmp_path, w, f, approval):
+    kw = {k: v for k, v in f.items() if k != "start_approval"}
+    return gs.draft_start_approval(str(tmp_path / "drafts" / "approval"), w, owner_uid=UID, readlink=make_readlink(),
+                                   approval_file=str(approval), **kw)
+
+
+@pytest.mark.parametrize("change", [
+    {"cmd": ["echo locked"]},                                                                   # any other command
+    {"cmd": "locked"},                                                                          # the shipped lock
+    {"entrypoint": ["/bin/bash", "-c"]},
+    {"env": GOOD_ENV + ["OPS4_HANDOVER_APPROVED=yes"]},                                         # unlock flag missing
+    {"env": REVIEWED_ENV + ["OPS4_START_UNLOCKED=yes"]},                                        # duplicated
+    {"env": REVIEWED_ENV + ["OPS4_START_UNLOCKED=no"]},
+    {"env": GOOD_ENV + ["OPS4_START_UNLOCKED=yes"]},                                            # handover flag missing
+    {"user": "0"}, {"user": ""},
+])
+def test_no_start_approval_is_drafted_for_anything_but_the_reviewed_gateway(tmp_path, change):
+    if change.get("cmd") == "locked":
+        text = (gs.REVIEWED_OVERLAY.parent / "docker-compose.coolify.ibkr-isolated.yml").read_text()
+        block = text.split("    command:\n      - |\n", 1)[1].split("    secrets:\n", 1)[0]
+        change = {"cmd": ["".join(line[8:] + "\n" for line in block.splitlines()).replace("$$", "$")]}
+        assert change["cmd"] != gs.reviewed_command()
+    w, f = reviewed_world(tmp_path, **change)
+    official, _drafts = _dirs(tmp_path)
+    out = _draft_approval(tmp_path, w, f, official / "gateway-start-approved")
+    assert out.status == "refused" and "not the reviewed Gateway" in text_of(out), text_of(out)
+    assert not (tmp_path / "drafts" / "approval").exists()
+
+
+def test_a_draft_shows_what_it_binds_without_the_account_name(tmp_path):
+    w, f = reviewed_world(tmp_path, env=REVIEWED_ENV + ["TWS_USERID=synthetic-account-name"])
+    official, _drafts = _dirs(tmp_path)
+    out = _draft_approval(tmp_path, w, f, official / "gateway-start-approved")
+    said = text_of(out)
+    assert out.status == "drafted" and "command: " in said and "image: " in said and "synthetic-account-name" not in said, said

@@ -549,6 +549,16 @@ runs with synthetic containers. Every `--execute` needs its tool enabled by a re
 Any other result is a stop. After a reboot or a Docker restart the Gateway stays down and nothing attaches until the quarantine is
 verified again.
 
+**Gateway creation.** Create it with the lock removed only on the owner's separate approval, and before C4 (the approvals bind its container id):
+`OPS4_START_UNLOCKED=yes OPS4_HANDOVER_APPROVED=yes docker compose -f docker-compose.coolify.ibkr-isolated.yml -f
+docker-compose.coolify.ibkr-start.yml --profile paper-handover create`, with the variables of `HOLDER_START_PROCEDURE.md` step 5. `create`
+starts nothing. The password file is owned by uid 1000 (the image user), mode 0400, in the root-only `/etc/olbos/secrets`.
+
+**This removes the lock.** Once created this way, a plain `docker start`, `compose up` or `compose start` runs the vendor even with
+`START_ENABLED` False and no approval or activation file: the Python gate does not intercept Docker. Never run any of them on the Gateway,
+never hand it to Coolify, and start it only with `gateway_start.py --execute`. Creating it is a separate owner decision.
+**Owner decision, 2026-12-23:** this residual risk is accepted and documented; no runtime interlock is required for this migration.
+
 **C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
 `cdc1`; see `G2_ALLOWLIST_OPTIONS.md`), not live login sufficiency. Seed the NEW external Gateway settings volume before Gateway creation in C3,
 using the reviewed `gateway_settings_seed.py` procedure (dry run first, then separately approved `--execute --confirm <volume name>`, require `seeded_verified`).
@@ -556,7 +566,10 @@ Do not copy the Hetzner volume or overwrite existing settings. Require reviewed 
 this verification is not yet a tool and re-running the seed on an existing volume is refused. Record volume and image identity, and re-verify
 `8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours of any use. Other destinations stay denied. If login fails, stop.
 
-**C6 — Gateway start (owner at the keyboard, 2FA ready).** First re-read the seeded settings, read-only: `python3 deploy/contabo/gateway_settings_check.py --volume <the Gateway settings volume>` must print `RESULT: verified` (the vendor may have rewritten the file; any other result is a stop). Then run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed
+**C6 — Gateway start (owner at the keyboard, 2FA ready).** **Approvals first**, both as drafts the owner installs with the printed
+`ln -T` command: `gateway_start.py --draft-start-approval /root/cutover-drafts/start-approval` (only works while that approval is the one failing
+check), then `gateway_start.py --draft-activation /root/cutover-drafts/activation --minutes 30`. Keep the `gate` output taken here, before the
+start, as the `startup_gate` evidence for C9 (a running Gateway fails the "never started" checks). First re-read the seeded settings, read-only: `python3 deploy/contabo/gateway_settings_check.py --volume <the Gateway settings volume>` must print `RESULT: verified` (the vendor may have rewritten the file; any other result is a stop). Then run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed
 check other than its own unconditional last one. Then the start tool's dry run: `python3 deploy/contabo/gateway_start.py` (prints
 what it verified, starts nothing). Only with the reviewed unlocked command in place, `START_ENABLED` flipped by a reviewed change, and the owner's
 activation file bound to the verified state does `--execute --confirm <first 12 characters of the gateway id>` start it. Success is only
