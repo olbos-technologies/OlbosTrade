@@ -44,8 +44,10 @@ python3 deploy/contabo/gateway_startup_gate.py audit || true
 python3 deploy/contabo/g4_host_netfacts.py || true
 ```
 
-Expected: the audit still shows only the failures already recorded (the Coolify proxy/sentinel socket and host-pid peers, `mcfinancial-app-1`'s read-only
-bind, the `staticroute` boot entry, until the owner approves their exact identities). A failure that is **new** compared with the recorded run is a stop.
+Expected: with a valid, unexpired management approval installed (you reported it installed and the automated checks passing), the automated checks pass and only the
+manual rows remain to be checked by you. The approval expires (it was drafted for 7 days); once expired, the four recorded exceptions (the Coolify proxy and
+sentinel peers, `coolify`, `mcfinancial-app-1`) and the `staticroute` boot entry fail again, and it must be renewed through `G4_HOST_EVIDENCE.md` first. Any
+other failure is a stop.
 
 **Step 1a — the two dedicated networks must already exist, and the quarantine must be verified (read-only).** This procedure is for the host where the owner
 has already created both networks; it creates none. If either is missing or differs, stop: creating networks is not part of this procedure. The quarantine
