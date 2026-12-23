@@ -558,11 +558,23 @@ and start it only with `gateway_start.py --execute`.
 **C7 — Restore verified.** Part B's restore checks must have passed. The backend runs database migrations at startup, so it must not
 start before this.
 
-**C8 — Start the backend under quarantine (separate owner approval; one Coolify deploy).** Point the resource at
-`docker-compose.coolify.prod-private-combined.yml` with `PRIVATE_GATEWAY_IP`, `PRIVATE_BACKEND_IP`, `PRIVATE_PATH_APPROVED=yes`;
-`EXECUTION_ENABLED` and `BROKER_WRITES_ENABLED` stay `false` and the manual-start marker present. `quarantine_apply.py status` must
-still say `verified_present` immediately before and after. Verify Manual mode and zero broker writes. The broker shows disconnected
-until C12; the backend retries by itself. After this, **do not redeploy or restart it**: the approvals bind it.
+**C8 — Start the backend under quarantine (separate owner approval; one Coolify deploy).** Only after Part A has frozen Hetzner and
+C7 is reviewed. `quarantine_apply.py status` must say `verified_present` immediately before and after.
+- **Resource settings:** the existing production resource, commit pinned to the reviewed one, Raw Compose ("deploy file as-is"), compose
+  file `docker-compose.coolify.prod-private-combined.yml`, "Connect to predefined network", auto deploy and previews all off.
+- **The commissioning gate** (backend and frontend are in the `commission` profile and the backend refuses to start without approval):
+  set the runtime variables `COMPOSE_PROFILES=commission`, `PROD_COMMISSION_APPROVED=yes` (the owner's separate approval for this
+  restored data), `PRIVATE_PATH_APPROVED=yes`, `PRIVATE_GATEWAY_IP` and `PRIVATE_BACKEND_IP`. `EXECUTION_ENABLED` and
+  `BROKER_WRITES_ENABLED` are fixed `false` in the file; the manual-start marker stays.
+- **Before deploying:** `docker compose -f docker-compose.coolify.prod-private-combined.yml --profile commission config` must render
+  exactly `db`, `backend` and `frontend`, with the same pinned database image and the volume `olbostrade_contabo_prod_pgdata`.
+- **After deploying, before C9:** all three are running and the backend healthy; the backend is on its internal network and the broker
+  network only, `db` and `frontend` on the internal one only; `db` still has that image and volume; both write flags read `false`;
+  Manual mode. If only `db` came up, Coolify did not apply the profile: stop, do not improvise. **Coolify's profile handling is untested
+  here**: prove it with dummy data before cutover day.
+
+The broker shows disconnected until C12; the backend retries by itself. After this, **do not redeploy or restart it**: the approvals bind
+it. From this step Contabo counts as having written data (see Part D).
 
 **C9 — Inventory and compatibility install** (`firewall_apply.py` does not apply on this host).
 `ibkr_endpoint_inventory.py --holder-id … --backend-id … --out /root/cutover-drafts/inventory.json`; the owner reads it. Then
@@ -588,7 +600,9 @@ stays down and nothing attaches until the quarantine is verified again.
 5. `gateway_start.py --execute --confirm <first 12 of the gateway id>`; approve 2FA in the IBKR app.
 
 Success is only `started_verified`. `contained`, `containment_unverified`, `start_failed` and `exited_after_start` are stops;
-`containment_unverified` means treat the container as possibly running and check by hand. If login fails, stop: Rollback A applies.
+`containment_unverified` means treat the container as possibly running and check by hand. If login fails, stop, and choose the rollback
+by Part D: **A only with positive proof** that Contabo wrote no data, had no broker activity and no DNS change; otherwise, including when
+unsure, **B, and never restart Hetzner's stale database**. A backend started at C8 normally rules A out.
 
 **C13 — Read-only validation on the Contabo session.** Confirm only the backend reaches the Gateway on 4004 and the Gateway reaches
 only the approved address. Take two reads of `POST /api/risk/reconciliation/authoritative`, compare with S0, and have the owner inspect
@@ -607,7 +621,8 @@ and the removal of the marker are not part of this sheet).
 
 ## Part D — Rollback (H and C)
 
-**Rollback A — before any Contabo broker activity or DNS change.** Hetzner's restart policy and cron stay **suppressed** until step 6.
+**Rollback A — only with positive proof of no Contabo data write, broker activity or DNS change** (a backend that has started normally
+rules this out). Hetzner's restart policy and cron stay **suppressed** until step 6.
 1. **Contabo first**: stop the Contabo backend, then its gateway, preserving volumes, then run `bash c-isolation-check.sh` on **C**. Do not
    touch Hetzner until it prints `no gateway or backend running on Contabo`.
 2. **Start Hetzner's gateway only** (its restart policy is still `no`) and record the time:

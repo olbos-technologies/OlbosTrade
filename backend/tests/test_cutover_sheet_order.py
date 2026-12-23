@@ -47,3 +47,22 @@ def test_the_stop_conditions_and_approvals_are_still_there_and_nothing_stale_is(
         assert phrase in flat, phrase
     for stale in ("blocked pending", "root-owned, mode 0400/0600, in a root-owned", "not yet a tool", "**not written**", "If the facts verdict is `BLOCKED`"):
         assert stale not in flat, stale
+
+
+def test_the_backend_step_names_the_commissioning_gate_and_what_to_check():
+    c8 = " ".join(STEPS["C8"].split())
+    for phrase in ("COMPOSE_PROFILES=commission", "PROD_COMMISSION_APPROVED=yes", "owner's separate approval", "Raw Compose",
+                   "auto deploy and previews all off", "exactly `db`, `backend` and `frontend`", "olbostrade_contabo_prod_pgdata",
+                   "backend healthy", "Coolify did not apply the profile: stop", "both write flags read `false`"):
+        assert phrase in c8, phrase
+    combined = (ROOT / "docker-compose.coolify.prod-private-combined.yml").read_text()
+    assert "profiles: [commission]" in combined and "${PROD_COMMISSION_APPROVED:-no}" in combined       # why the gate must be named
+
+
+def test_a_failed_login_never_defaults_to_restarting_the_old_database():
+    c12 = " ".join(STEPS["C12"].split())
+    assert "Rollback A applies" not in c12
+    for phrase in ("A only with positive proof", "no DNS change", "otherwise, including when unsure", "never restart Hetzner's stale database"):
+        assert phrase in c12, phrase
+    part_d = " ".join(SHEET[SHEET.index("## Part D"):].split())
+    assert "Rollback A — only with positive proof of no Contabo data write" in part_d and "do **not** restart Hetzner's stale database" in part_d
