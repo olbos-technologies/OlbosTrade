@@ -31,6 +31,7 @@ itself a non-authoritative verdict. It cannot write to the broker; a test scans 
 """
 from __future__ import annotations
 
+import re
 import hashlib
 import json
 import math
@@ -112,8 +113,12 @@ def _opt_text(v: Any, n: int = 64) -> bool:
     return v is None or (isinstance(v, str) and len(v) <= n and v.isprintable())
 
 
+# IBKR paper accounts are "DU" and digits, some with one more capital letter in between. A live account ("U...") never matches.
+_PAPER_ACCOUNT = re.compile(r"DU[A-Z]?[0-9]+")
+
+
 def is_paper_account(account: Any) -> bool:
-    return isinstance(account, str) and len(account) >= 3 and account.startswith("DU") and account[2:].isdigit() and account.isascii()
+    return isinstance(account, str) and _PAPER_ACCOUNT.fullmatch(account) is not None
 
 
 def _contract_problem(row: dict) -> Optional[str]:

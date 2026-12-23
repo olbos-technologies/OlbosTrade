@@ -8,6 +8,7 @@ here can write to the broker.
 """
 from __future__ import annotations
 
+import json
 import ast
 import asyncio
 import copy
@@ -1033,3 +1034,21 @@ def test_the_route_carries_the_protection_limits_and_never_a_verified_claim(monk
         body = _app().post(URL, json={"expected_account": ACCT}, headers=operator_key).json()
     assert body["full_protection_verified"] is False and body["cover_observed_unverified"][0]["symbol"] == "AAA"
     assert "scheduled_activation_window_not_observable" in body["protection_limits"] and body["unprotected_positions"] == []
+
+
+@pytest.mark.parametrize("account", ["DU1234567", "DUA123456", "DUH1"])
+def test_paper_accounts_with_or_without_a_letter_are_accepted(account):
+    assert ar.is_paper_account(account)
+
+
+@pytest.mark.parametrize("account", ["DUAB1234", "DUA", "DUa123456", "DU12A456", "DFA123456", "UA123456", "DUA123456\n", "DUÀ123456"])
+def test_other_shapes_are_still_not_paper_accounts(account):
+    assert not ar.is_paper_account(account)
+
+
+def test_a_lettered_paper_account_gives_an_authoritative_verdict_with_a_digit_suffix():
+    account = "DUA123456"
+    text = json.dumps(snap([pos()], [order(perm_id=11)])).replace(ACCT, account)
+    v = ar.assess(json.loads(text), account)
+    assert v.authoritative, v.reasons
+    assert v.account_suffix == "3456"
