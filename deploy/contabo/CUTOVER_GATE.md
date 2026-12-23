@@ -10,7 +10,7 @@ cancelling, modifying or creating an order to make the gate pass, and protective
 
 | Section | Source | Required |
 |---|---|---|
-| `hetzner` | `POST /api/risk/reconciliation/authoritative` verdict on the Hetzner session, with `read_at` | authoritative, expected account, no under-covered position, no orphan order, fresh |
+| `hetzner` | `POST /api/risk/reconciliation/authoritative` verdict on the Hetzner session, with `read_at` | authoritative, expected account, no under-covered position, no orphan order, under 6 h old and before both Contabo reads |
 | `contabo` | two later verdicts from the Contabo Gateway session, `session: "contabo_gateway"` | same, ordered in time, **one fingerprint with Hetzner** |
 | `order_screen` | the order-layout screen's result (PR #356; it must carry the snapshot `fingerprint`) | passed, same fingerprint, same position count, no authority claimed |
 | `attestation` | `protection` block from the same route, with the operator's fresh attestation | `attested_protected` on that fingerprint, or `no_positions` for a flat account |
@@ -22,7 +22,9 @@ cancelling, modifying or creating an order to make the gate pass, and protective
 
 A reconciliation fingerprint covers every position and every resting order including permanent ids. One fingerprint across the Hetzner
 read and both Contabo-session reads is therefore the evidence of cross-session order visibility and perm-id continuity, not a claim.
-`captured_at` and each `read_at` must be within 15 minutes of judgement.
+`captured_at` and each Contabo `read_at` must be within 15 minutes of judgement. The Hetzner `read_at` may be up to 6 hours old
+(owner decision, 2026-12-23): Hetzner is stopped long before the gate runs. It must precede both Contabo reads, and all three must
+still share one fingerprint.
 
 ## Owner approval
 
