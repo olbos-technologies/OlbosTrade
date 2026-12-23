@@ -131,7 +131,8 @@ class InstallFixture(unittest.TestCase):
     def call(self, **kw):
         defaults = dict(records=self.host.inputs["records"], expected=self.host.inputs["expected"], ids=self.host.ids,
                         clock=lambda: NOW, owner_uid=os.geteuid(), readlink=self.host.readlink,
-                        run_dir=self.run_dir, journal_dir=self.journal_dir, scratch_run=self.host.scratch)
+                        run_dir=self.run_dir, journal_dir=self.journal_dir, scratch_run=self.host.scratch,
+                        review_dir=str(pathlib.Path(self.tmp.name) / "review"))
         return inst.install(self.host.command, **(defaults | kw))
 
     def approve(self):
@@ -152,6 +153,12 @@ class InstallFixture(unittest.TestCase):
     def apply(self, **kw):
         sealed = self.approve()
         return self.call(execute=True, confirm=sealed[:12], enabled=True, **kw)
+
+    def test_no_test_writes_to_the_real_state_directories(self):
+        """A draft left in the real review directory would block a real one (it is never overwritten)."""
+        with mock.patch.object(inst, "review_draft", return_value="0" * 64) as draft:
+            self.assertEqual(self.apply().status, "verified_quarantined")
+        self.assertTrue(draft.call_args.args[5].startswith(self.tmp.name), draft.call_args.args[5])
 
     def assert_untouched(self):
         self.assertEqual(self.host.writes, [])

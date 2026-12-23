@@ -162,6 +162,10 @@ jobs:
         working-directory: .
         run: |
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/ibkr_isolated_daemon_lab.py
+      - name: Private-path rehearsal on a real Docker daemon
+        working-directory: .
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT unshare --net --mount --propagation private python3 deploy/contabo/rehearsal_harness.py
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
