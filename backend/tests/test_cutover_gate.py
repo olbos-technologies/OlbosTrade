@@ -95,7 +95,9 @@ CASES = {
     "stale evidence": mutate(["captured_at"], NOW - 901), "future evidence": mutate(["captured_at"], NOW + 3600),
     "bad suffix": mutate(["expected_account_suffix"], "45x7"), "other account": mutate(["expected_account_suffix"], "9999"),
     "hetzner not authoritative": mutate(["hetzner", "verdict", "authoritative"], False),
-    "hetzner stale read": mutate(["hetzner", "read_at"], NOW - 2000),
+    "hetzner stale read": mutate(["hetzner", "read_at"], NOW - 6 * 3600 - 1),
+    "hetzner read after a contabo read": mutate(["hetzner", "read_at"], NOW - 80),
+    "hetzner read at the same second as the first": mutate(["hetzner", "read_at"], NOW - 100),
     "hetzner under-covered": mutate(["hetzner", "verdict", "unprotected_positions"], [{"symbol": "X"}]),
     "hetzner orphan order": mutate(["hetzner", "verdict", "orphan_orders"], [{"symbol": "X"}]),
     "hetzner verified claim": mutate(["hetzner", "verdict", "full_protection_verified"], True),
@@ -285,4 +287,13 @@ def test_a_release_that_is_not_a_record_is_refused(release):
 def test_only_the_two_verified_apply_results_count(status):
     ev = compatibility()
     ev["firewall"]["status"] = status
+    assert not judge(ev).ready
+
+
+def test_a_hetzner_read_hours_old_counts_only_with_the_same_fingerprint():
+    assert cg.MAX_HETZNER_AGE == 6 * 3600 and cg.MAX_EVIDENCE_AGE == 15 * 60          # the Contabo limit is unchanged
+    ev = build()
+    ev["hetzner"]["read_at"] = NOW - 6 * 3600
+    assert judge(ev).ready
+    ev["hetzner"]["verdict"]["fingerprint"] = "e" * 64
     assert not judge(ev).ready

@@ -41,6 +41,9 @@ CUTOVER_AUTHORIZED = False                     # constant: this module reports r
 APPROVAL_FILE = "/etc/olbos/cutover-approval"
 G2_FILE = Path(__file__).resolve().parent / "ibkr-destinations.primary.json"
 MAX_EVIDENCE_AGE = 15 * 60                     # seconds between assembly and judgement, and between a live read and assembly
+# Hetzner is stopped hours before the gate can run, so its read cannot be 15 minutes old. Owner decision 2026-12-23: 6 hours,
+# and only before the Contabo reads, which must carry the very same fingerprint.
+MAX_HETZNER_AGE = 6 * 3600
 MAX_RELEASE_AGE = 4 * 3600                     # a quarantine release older than this belongs to some earlier attempt
 MAX_REHEARSAL_AGE = 24 * 3600
 MAX_G2_AGE = 24 * 3600
@@ -124,13 +127,14 @@ def evaluate(evidence, *, now: float | None = None, g2_file: Path = G2_FILE) -> 
         r.check("expected account suffix is four characters of a paper account", isinstance(suffix, str) and re.fullmatch(r"[0-9]{4}", suffix) is not None)
 
         hz, cb = evidence["hetzner"], evidence["contabo"]
-        hz_ok = isinstance(hz, dict) and set(hz) == {"verdict", "read_at"} and _verdict_ok(hz["verdict"], suffix) and _fresh(hz["read_at"], now, MAX_EVIDENCE_AGE)
-        r.check("Hetzner verdict is authoritative for the expected account, with no under-covered position and no orphan order, and fresh", hz_ok)
+        hz_ok = isinstance(hz, dict) and set(hz) == {"verdict", "read_at"} and _verdict_ok(hz["verdict"], suffix) and _fresh(hz["read_at"], now, MAX_HETZNER_AGE)
+        r.check("Hetzner verdict is authoritative for the expected account, with no under-covered position and no orphan order, and under 6 hours old", hz_ok)
         reads = cb.get("reads") if isinstance(cb, dict) and set(cb) == {"reads", "session"} else None
         cb_ok = (isinstance(reads, list) and len(reads) == 2 and all(isinstance(x, dict) and set(x) == {"verdict", "read_at"} for x in reads)
                  and all(_verdict_ok(x["verdict"], suffix) and _fresh(x["read_at"], now, MAX_EVIDENCE_AGE) for x in reads)
                  and reads[0]["read_at"] < reads[1]["read_at"] and cb["session"] == "contabo_gateway")
         r.check("two later Contabo-session verdicts are authoritative, ordered in time, fresh, with no under-covered position and no orphan order", cb_ok)
+        r.check("the Hetzner read was taken before both Contabo reads", hz_ok and cb_ok and hz["read_at"] < reads[0]["read_at"])
         fingerprints = {hz["verdict"]["fingerprint"], *[x["verdict"]["fingerprint"] for x in reads]} if hz_ok and cb_ok else None
         same = fingerprints is not None and len(fingerprints) == 1
         r.check("Hetzner and both Contabo reads have ONE fingerprint (same positions, orders and permanent ids across sessions)", same)
