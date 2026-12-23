@@ -51,6 +51,21 @@ def out(stdout="", rc=0, stderr=""):
     return SimpleNamespace(stdout=stdout, returncode=rc, stderr=stderr)
 
 
+CID_BACK = "e" * 64
+OWNED = ("-N OLBOS_IBKR_BRIDGE\n-A OLBOS_IBKR_BRIDGE -s 10.0.0.2/32 -j ACCEPT\n"
+         "-A OLBOS_IBKR_BRIDGE -s 10.0.0.3/32 -j ACCEPT\n-A OLBOS_IBKR_BRIDGE -j DROP\n")
+BASELINE = ("-P INPUT ACCEPT\n-P FORWARD DROP\n-P OUTPUT ACCEPT\n-N DOCKER-USER\n-N DOCKER-FORWARD\n"
+            "-A FORWARD -j DOCKER-USER\n-A FORWARD -j DOCKER-FORWARD\n-A DOCKER-USER -i unrelated -j RETURN\n")
+
+
+def installed_filter():
+    lines = BASELINE.splitlines()
+    lines.insert(lines.index("-N DOCKER-FORWARD") + 1, "-N OLBOS_IBKR_BRIDGE")
+    at = lines.index("-A DOCKER-USER -i unrelated -j RETURN")
+    lines.insert(at, "-A DOCKER-USER -i olbosibkr0 -o olbosibkr0 -j OLBOS_IBKR_BRIDGE")
+    return "\n".join(lines + OWNED.splitlines()[1:]) + "\n"
+
+
 class World:
     """A scripted host. Override any entry to inject a defect; every command must match the allowlist or the test fails."""
     def __init__(self, tmp_path):
@@ -80,6 +95,10 @@ class World:
         self.ns_nft = NS_DOC
         self.atq = out("")
         self.docker_ps_fails = self.nft_fails = self.ns_fails = False
+        self.filter = installed_filter()
+        self.members = {"olbostrade_contabo_broker_private": {HOLD_FULL: {}, CID_BACK: {}},
+                        "olbostrade_contabo_ibkr_egress": {HOLD_FULL: {}}}
+        self.inspect[(CID_BACK, "{{.State.Pid}}")] = self.inspect[(CID_BACK[:12], "{{.State.Pid}}")] = "4243"
         self.calls = []
 
     def __call__(self, argv):
@@ -87,12 +106,19 @@ class World:
         self.calls.append(argv)
         if argv[0] == "docker":
             rest = argv[3:]
+            if rest[0] == "network":
+                name = rest[2]
+                if self.members.get(name) is None:
+                    return out(rc=1)
+                return out(json.dumps([{"Name": name, "Containers": self.members[name]}]))
             if rest[0] == "volume":
                 return out(self.volume)
             if rest[0] == "ps":
                 return out(rc=1) if self.docker_ps_fails else out("".join(f"{c} {n}\n" for c, n in self.containers.items()))
             key = (rest[3], rest[2])
             return out(self.inspect[key]) if key in self.inspect else out(rc=1)
+        if argv == ["iptables", "-S"]:
+            return out(self.filter) if self.filter is not None else out(rc=1)
         if argv == ["atq"]:
             return self.atq
         if argv[0] == "nsenter":
@@ -128,10 +154,20 @@ def files(tmp_path, world, *, approved=True, approval=True):
     hcfg = g.config_digest(HOLD_HOSTCFG, dict(CFG, Cmd=["sleep", "infinity"]), [])
     appr.write_text(g.approval_value(host, ns, DIGEST, g.command_digest(EP, CMD), gcfg, hcfg))
     os.chmod(appr, 0o644)
+    records = {"filter_baseline": BASELINE, "filter_owned": OWNED,
+               "endpoint_binding": json.dumps({"processes": [{"id": HOLD_FULL, "pid": 4242}, {"id": CID_BACK, "pid": 4243}]})}
+    paths = {}
+    for name, content in records.items():
+        path = d / "etc" / name
+        if path.exists():
+            os.chmod(path, 0o600)
+        path.write_text(content)
+        os.chmod(path, 0o600)
+        paths[name] = str(path)
     return {"marker": str(marker), "approved_policy": str(pol if approved else d / "nopolicy"),
             "start_approval": str(appr if approval else d / "noapproval"), "cron_dirs": (), "crontab_file": str(d / "no-crontab"),
             "boot_paths": (), "linger_dir": str(d / "no-linger"), "context_dirs": (),
-            "docker_daemon_json": str(d / "no-daemon.json"), "docker_unit_paths": ()}
+            "docker_daemon_json": str(d / "no-daemon.json"), "docker_unit_paths": (), **paths}
 
 
 def labels(res):
@@ -1165,3 +1201,108 @@ def test_foreign_owner_is_refused_by_the_primitive(tmp_path):
     assert g._secret_bind_ok(secret_mount(src), UID)
     assert not g._secret_bind_ok(secret_mount(src), UID + 1)
     assert not g._secret_bind_ok("not a dict", UID)
+
+
+# ── the private path: filter chain, receipt, members, protection ─────────────
+
+LAYOUT_L, BINDING_L, MEMBERS_L, PROTECTED_L = (g.gateway_path_checks.LAYOUT, g.gateway_path_checks.BINDING,
+                                               g.gateway_path_checks.MEMBERS, g.gateway_path_checks.PROTECTED)
+
+
+def failed(tmp_path, mutate=None, after=None):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    if mutate:
+        mutate(w)
+    if after:
+        after(f)
+    res = run_gate(w, f)
+    return res, {k for k, v in res.results.items() if not v}
+
+
+def _rewrite(path, text):
+    os.chmod(path, 0o600)
+    pathlib.Path(path).write_text(text)
+
+
+@pytest.mark.parametrize("name,mutate,expected", [
+    ("no owned hook", lambda w: setattr(w, "filter", BASELINE), LAYOUT_L),
+    ("extra filter rule", lambda w: setattr(w, "filter", w.filter + "-A DOCKER-FORWARD -j ACCEPT\n"), LAYOUT_L),
+    ("iptables unreadable", lambda w: setattr(w, "filter", None), LAYOUT_L),
+    ("stranger attached", lambda w: w.members["olbostrade_contabo_broker_private"].update({"f" * 64: {}}), MEMBERS_L),
+    ("backend missing", lambda w: w.members["olbostrade_contabo_broker_private"].pop(CID_BACK), MEMBERS_L),
+    ("backend on egress", lambda w: w.members["olbostrade_contabo_ibkr_egress"].update({CID_BACK: {}}), MEMBERS_L),
+    ("network unreadable", lambda w: w.members.update({"olbostrade_contabo_ibkr_egress": None}), MEMBERS_L),
+    ("backend restarted", lambda w: w.inspect.update({(CID_BACK, "{{.State.Pid}}"): "999"}), BINDING_L),
+])
+def test_each_private_path_defect_refuses(tmp_path, name, mutate, expected):
+    res, bad = failed(tmp_path, mutate)
+    assert expected in bad, (name, bad)
+
+
+@pytest.mark.parametrize("key,expected", [("filter_baseline", LAYOUT_L), ("filter_owned", LAYOUT_L),
+                                          ("endpoint_binding", BINDING_L)])
+def test_a_missing_or_exposed_record_refuses(tmp_path, key, expected):
+    assert expected in failed(tmp_path, after=lambda f: os.chmod(f[key], 0o644))[1]
+    assert expected in failed(tmp_path, after=lambda f: os.remove(f[key]))[1]
+
+
+@pytest.mark.parametrize("content", ["not json", "{}", '{"processes": []}',
+                                     json.dumps({"processes": [{"id": "0" * 64, "pid": 4242}, {"id": CID_BACK, "pid": 4243}]})])
+def test_a_receipt_for_other_processes_refuses(tmp_path, content):
+    assert BINDING_L in failed(tmp_path, after=lambda f: _rewrite(f["endpoint_binding"], content))[1]
+
+
+def test_attached_endpoints_without_verified_guards_are_reported_unprotected(tmp_path):
+    res, bad = failed(tmp_path, lambda w: setattr(w, "filter", BASELINE))
+    assert PROTECTED_L in bad
+    assert any("quarantine_apply.py status" in line for line in res.lines)
+
+    def empty(w):
+        w.filter = BASELINE
+        w.members = {name: {} for name in w.members}
+    assert PROTECTED_L not in failed(tmp_path, empty)[1]     # nothing attached: nothing to protect, still refused elsewhere
+
+
+def test_a_change_of_path_between_the_two_passes_is_drift(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    seen = []
+
+    def drifting(argv):
+        if argv == ["iptables", "-S"]:
+            seen.append(argv)
+            if len(seen) == 2:
+                w.members["olbostrade_contabo_broker_private"]["f" * 64] = {}
+        return w(argv)
+    res = g.gate_stable(drifting, owner_uid=UID, **f)
+    assert any("identical across two consecutive runs" in k and not v for k, v in res.results.items())
+
+
+def test_the_path_commands_are_read_only_and_the_record_paths_match_the_quarantine_tool():
+    import quarantine_apply as qa
+    p = g.gateway_path_checks
+    assert (p.FILTER_BASELINE, p.FILTER_OWNED, p.ENDPOINT_BINDING) == (qa.FILTER_BASELINE, qa.FILTER_OWNED, qa.ENDPOINT_BINDING)
+    assert g.allowed(["iptables", "-S"]) and g.allowed(g.DOCKER + ["network", "inspect", p.NETWORKS[0]])
+    for argv in (["iptables", "-F"], ["iptables", "-S", "x"], ["iptables", "-A", "FORWARD"],
+                 g.DOCKER + ["network", "inspect", "bridge"], g.DOCKER + ["network", "disconnect", p.NETWORKS[0]],
+                 g.DOCKER + ["network", "rm", p.NETWORKS[0]]):
+        assert not g.allowed(argv), argv
+
+
+def test_a_republished_receipt_between_the_passes_is_drift_even_though_each_pass_is_valid(tmp_path):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    seen = []
+
+    def republished(argv):
+        if argv == ["iptables", "-S"]:
+            seen.append(argv)
+            if len(seen) == 2:        # the backend was replaced and a matching receipt published
+                w.inspect[(CID_BACK, "{{.State.Pid}}")] = "5555"
+                _rewrite(f["endpoint_binding"], json.dumps(
+                    {"processes": [{"id": HOLD_FULL, "pid": 4242}, {"id": CID_BACK, "pid": 5555}]}))
+        return w(argv)
+    res = g.gate_stable(republished, owner_uid=UID, **f)
+    assert res.results[BINDING_L] is True and res.results[MEMBERS_L] is True
+    assert any("identical across two consecutive runs" in k and not v for k, v in res.results.items())

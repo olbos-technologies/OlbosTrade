@@ -49,6 +49,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gateway_path_checks
+
 import peer_risk
 import reviewed_app_bind
 
@@ -253,6 +256,8 @@ def allowed(argv: list) -> bool:
     """Exact read-only command templates; nothing else can run."""
     if not argv or not all(isinstance(a, str) for a in argv):
         return False
+    if gateway_path_checks.read_allowed(argv, DOCKER):
+        return True
     if argv[0] == "docker":
         if argv[:3] != DOCKER:
             return False
@@ -693,7 +698,9 @@ def _isolation_problems(host_config, mounts, allow_secret=False, owner_uid: int 
 def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_approval=START_APPROVAL, compose=COMPOSE, lstat=os.lstat,
          owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab", boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR,
          context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS,
-         management=None, management_approved=None, management_cron=None) -> Result:
+         management=None, management_approved=None, management_cron=None,
+         filter_baseline=gateway_path_checks.FILTER_BASELINE, filter_owned=gateway_path_checks.FILTER_OWNED,
+         endpoint_binding=gateway_path_checks.ENDPOINT_BINDING) -> Result:
     res = Result()
     res.pinned = {}                                   # identities and digests this run verified, for drift detection
     audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs,
@@ -722,6 +729,18 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
     ns_installed = namespace_policy_fingerprint(runner, holder_pid) if holder_pid else None
     res.check("namespace-local nft policy readable inside the holder", ns_installed is not None)
     res.check("namespace-local policy fingerprint equals the approved one", bool(approved and ns_installed and approved["namespace"] == ns_installed))
+    def inspect_pid(cid):
+        r = _inspect(runner, "{{.State.Pid}}", cid)
+        return r.stdout.strip() if _ok(r) else None
+    guards_verified = bool(approved and installed and approved["host"] == installed
+                           and ns_installed and approved["namespace"] == ns_installed)
+    path_results, path_digest = gateway_path_checks.check(
+        runner, docker=DOCKER, trusted_bytes=_bounded_trusted_bytes, inspect_pid=inspect_pid, holder_id=holder_id,
+        holder_pid=holder_pid, guards_verified=guards_verified, owner_uid=owner_uid, lstat=lstat,
+        filter_baseline=filter_baseline, filter_owned=filter_owned, endpoint_binding=endpoint_binding)
+    for label, passed, detail in path_results:
+        res.check(label, passed, detail)
+    res.pinned["path"] = path_digest
     gw = [cid for cid, name in rows if name == GATEWAY_NAME]
     res.check("exactly one gateway container, created and not running", len(gw) == 1)
     pin = compose_pin(compose)

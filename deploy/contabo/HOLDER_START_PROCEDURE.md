@@ -47,6 +47,17 @@ python3 deploy/contabo/g4_host_netfacts.py || true
 Expected: the audit still shows only the failures already recorded (the Coolify proxy/sentinel socket and host-pid peers, `mcfinancial-app-1`'s read-only
 bind, the `staticroute` boot entry, until the owner approves their exact identities). A failure that is **new** compared with the recorded run is a stop.
 
+**Step 1a — the quarantine must be verified before anything is created (read-only).** Before any container that can join a dedicated bridge is created or started, this must end
+with `RESULT: verified_present`; it exits non-zero otherwise. Anything else is a stop: do not create, attach or start anything. Installing the quarantine is a
+separate act, disabled in this revision (`quarantine_apply.py install`), so **this procedure cannot proceed until that is approved and done**. A past success
+(including a boot unit's) is not current evidence: run it again immediately before step 7.
+
+```bash
+set -euo pipefail
+cd /root/olbos-holder-start
+python3 deploy/contabo/quarantine_apply.py status
+```
+
 **Step 2 — choose two unused subnets (read-only).** The two networks need reviewed IPv4 subnets that overlap nothing else on this shared host:
 
 ```bash
@@ -126,6 +137,8 @@ Expected, exactly: user `65534:65534`; `CapDrop` `["ALL"]`; `CapAdd` null; read-
 **Step 7 — start the holder, and only the holder:**
 
 ```bash
+set -euo pipefail
+python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status
 docker start ibkr-namespace-holder
 ```
 

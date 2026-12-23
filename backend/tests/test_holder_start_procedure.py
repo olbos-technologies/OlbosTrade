@@ -55,3 +55,16 @@ def test_the_blocker_and_the_limits_are_stated():
     for phrase in ("What this does not solve", "veth name also changes at every backend start", "Step (3) before (4) is a decision",
                    "Nothing here has been run", "starts **no vendor", "Stop rule", "not a traffic risk"):
         assert phrase in DOC, phrase
+
+
+def test_nothing_is_created_or_started_before_the_quarantine_is_verified():
+    check = "quarantine_apply.py status"
+    gate = next(i for i, block in enumerate(BLOCKS) if check in block)
+    assert "set -euo pipefail" in BLOCKS[gate]                      # status exits non-zero unless verified
+    assert CODE.index("git clone") < CODE.index(check)              # it runs from the fresh clone
+    for creating in ("docker network create", "docker start ibkr-namespace-holder"):
+        assert CODE.index(check) < CODE.index(creating), creating
+    starting = next(b for b in BLOCKS if "docker start ibkr-namespace-holder" in b)
+    assert "set -euo pipefail" in starting
+    assert starting.index(check) < starting.index("docker start ibkr-namespace-holder")   # checked again at the start
+    assert "RESULT: verified_present" in DOC and "cannot proceed until" in DOC
