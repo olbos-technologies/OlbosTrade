@@ -211,7 +211,7 @@ def main():
             assert tables(holder_ns) == [], (label, tables(holder_ns))
 
         sealed = approve()
-        out = install(execute=True, confirm=sealed[:12])
+        out = install(execute=True, confirm=sealed[:12], enabled=False)
         assert out.status == "refused" and "LIVE_APPLY_ENABLED is False" in "\n".join(out.lines), out.lines
         clean("disabled")
         print("PASS dry run on the real host tools; disabled apply changes nothing", flush=True)

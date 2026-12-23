@@ -53,7 +53,7 @@ other failure is a stop.
 created both networks; it creates none. The command below ends non-zero unless the quarantine is `verified_present`, both networks are the reviewed
 configuration (names, bridge names, internal flag, IPv6 off, ICC off, one IPv4 subnet each, not overlapping) and neither has a member; it then records their
 identities and subnets. If it refuses, stop: creating or changing networks is not part of this procedure. Compare the printed subnets with what you expect.
-Installing the quarantine is a separate act, disabled in this revision (`quarantine_apply.py install`), so **this procedure cannot proceed until that is
+Installing the quarantine is a separate act that needs the owner's approval (`quarantine_apply.py install --execute`), so **this procedure cannot proceed until that is
 approved and done**. The quarantine tables are not the guard tables, which are expected to be absent here.
 
 A past success (including a boot unit's) is not current evidence, so every step below that creates or starts anything runs `holder_precheck.py check` in the

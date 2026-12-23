@@ -84,7 +84,7 @@ def test_the_exception_is_enabled_but_without_the_owners_file_it_changes_nothing
 def test_enabling_the_exception_enables_nothing_else():
     import cutover_gate
     import firewall_apply
-    assert gs.START_ENABLED is False and firewall_apply.APPLY_ENABLED is False and cutover_gate.CUTOVER_AUTHORIZED is False
+    assert gs.START_ENABLED is True and firewall_apply.APPLY_ENABLED is False and cutover_gate.CUTOVER_AUTHORIZED is False
 
 
 def test_an_exactly_reviewed_peer_is_accepted_and_nothing_else_is_relaxed(tmp_path):

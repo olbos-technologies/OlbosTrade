@@ -46,7 +46,7 @@ class ReceiptTests(unittest.TestCase):
                              clock=kw.get("clock", lambda: NOW))
 
     def test_receipt_matches_existing_gate_inputs(self):
-        self.assertFalse(r.PUBLICATION_ENABLED)
+        self.assertTrue(r.PUBLICATION_ENABLED)
         draft = self.build()
         data = json.loads(draft.contents)
         self.assertEqual(data["status"], "review_only_not_approval")

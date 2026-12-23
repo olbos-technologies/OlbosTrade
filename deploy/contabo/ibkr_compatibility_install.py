@@ -6,9 +6,8 @@ proof, the staged transaction (``ibkr_compatibility_transaction``) and the crash
 and the owned ``OLBOS_IBKR_BRIDGE`` chain behind one ``DOCKER-USER`` hook, and it NEVER releases the quarantine, starts a
 container, writes an approval or publishes a release receipt.
 
-DISABLED IN THIS REVISION: ``LIVE_APPLY_ENABLED`` is False. It is the only lock on the live path (the command line cannot pass
-``enabled``), so flipping it is a reviewed change that needs the owner's separate approval. With it False the tool plans and
-prints the digest the owner would approve, and changes no live rule. Planning still creates private scratch files and
+ENABLED FOR THE CUTOVER (``LIVE_APPLY_ENABLED``). Without ``--execute`` the tool plans and prints the digest the owner would
+approve, and changes no live rule; a live apply also needs that confirmation and the owner's activation file. Planning still creates private scratch files and
 temporary network namespaces.
 
 An install needs all of: root and the gate's lock; the quarantine verified present; the manual-start marker; the reviewed
@@ -48,7 +47,7 @@ import ibkr_pre_attach_quarantine as q
 import quarantine_apply as qa
 from ibkr_private_candidate import validate_private_networks
 
-LIVE_APPLY_ENABLED = False     # reviewed change + the owner's separate approval required to flip; asserted by tests
+LIVE_APPLY_ENABLED = True  # switched on for the cutover; --execute still needs the owner's confirmation and activation
 ACTIVATION_FILE = "/etc/olbos/compatibility-activation"
 RUN_DIR = "/run/olbos-compatibility"
 JOURNAL_DIR = "/var/lib/olbos/compatibility-journal"

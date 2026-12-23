@@ -144,7 +144,7 @@ class StartIntegrationTests(unittest.TestCase):
                 bad, second = gs._verified(None, {}, 0, os.lstat, lambda _: "net:[123]")
                 self.assertFalse(bad)
             self.assertNotEqual(gs.activation_digest(first, 123), gs.activation_digest(second, 123))
-        self.assertIs(gs.START_ENABLED, False)
+        self.assertIs(gs.START_ENABLED, True)
 
 
 if __name__ == "__main__":

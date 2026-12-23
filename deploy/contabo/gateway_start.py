@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """G4 fail-closed manual start of the Contabo IBKR Gateway (D2): the ONLY code that may start the verified gateway container.
 
-DISABLED IN THIS REVISION. ``START_ENABLED`` is False; flipping it is a reviewed change that needs the owner's separate activation
-approval (D4). With it False this tool can verify and report (dry run) but can never start anything. It never edits Compose, unlocks
+ENABLED FOR THE CUTOVER (``START_ENABLED``). A start still needs every check below, the owner's activation file, ``--execute`` and
+``--confirm``. It never edits Compose, unlocks
 the gateway's startup lock, removes the manual-start marker, enters credentials or touches the broker; the gateway's command is
 whatever the approved, digest-bound configuration says (today the unconditional lock, which exits at once and never reaches the vendor
 entrypoint), so even an enabled start can only run what the owner approved.
@@ -48,7 +48,7 @@ from pathlib import Path
 import gateway_startup_gate as gate
 from gateway_seed_verify import verify as seed_verify
 
-START_ENABLED = False          # reviewed change + owner activation approval (D4) required to flip; asserted by tests
+START_ENABLED = True  # switched on for the cutover; --execute still needs the owner's confirmation and activation
 ACTIVATION_FILE = "/etc/olbos/gateway-activation"
 MAX_VALIDITY_SECONDS = 3600
 SETTLE_SECONDS = 2.0

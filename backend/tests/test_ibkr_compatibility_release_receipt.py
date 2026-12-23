@@ -50,10 +50,10 @@ class ReceiptFlowTests(base.InstallFixture):
         return sorted(p.name for p in self.etc.iterdir())
 
     def test_disabled_dry_run_and_wrong_confirm_publish_nothing(self):
-        self.assertFalse(receipt.PUBLICATION_ENABLED)
+        self.assertTrue(receipt.PUBLICATION_ENABLED)
         self.installed()
         self.assertEqual(self.publish().status, "dry_run")
-        out = self.publish(execute=True, confirm=self.confirm())
+        out = self.publish(execute=True, confirm=self.confirm(), enabled=False)
         self.assertIn("PUBLICATION_ENABLED", " ".join(out.lines))
         self.assertEqual(self.publish(execute=True, confirm="0" * 12, enabled=True).status, "refused")
         self.assertEqual(self.published(), [])

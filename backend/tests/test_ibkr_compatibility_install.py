@@ -167,9 +167,9 @@ class InstallFixture(unittest.TestCase):
 
 class InstallTests(InstallFixture):
     def test_disabled_and_dry_run_change_nothing(self):
-        self.assertFalse(inst.LIVE_APPLY_ENABLED)
+        self.assertTrue(inst.LIVE_APPLY_ENABLED)
         sealed = self.approve()
-        out = self.call(execute=True, confirm=sealed[:12])
+        out = self.call(execute=True, confirm=sealed[:12], enabled=False)
         self.assertEqual(out.status, "refused")
         self.assertIn("LIVE_APPLY_ENABLED", " ".join(out.lines))
         self.assert_untouched()

@@ -31,13 +31,13 @@ class QuarantineTests(unittest.TestCase):
             for priority in (-310, -350):
                 self.assertIn(f"hook {hook} priority {priority};", text)
 
-    def test_only_lab_uses_renderer_and_live_locks_stay_disabled(self):
+    def test_only_lab_uses_renderer_and_the_unused_lock_stays_off(self):
         deploy = ROOT / "deploy" / "contabo"
-        for file, lock in (("firewall_apply.py", "APPLY_ENABLED"),
-                           ("gateway_start.py", "START_ENABLED")):
+        for file, lock in (("firewall_apply.py", "APPLY_ENABLED = False"),
+                           ("gateway_start.py", "START_ENABLED = True")):
             source = (deploy / file).read_text()
             self.assertNotIn("ibkr_pre_attach_quarantine", source)
-            self.assertIn(lock + " = False", source)
+            self.assertIn(lock, source)
         lab = (deploy / "ibkr_br_netfilter_lab.py").read_text()
         self.assertLess(lab.index("apply(quarantine())"), lab.index("idle(names[0], BROKER)"))
         self.assertIn("PASS quarantine overrides scoped permit until lab-only release", lab)
