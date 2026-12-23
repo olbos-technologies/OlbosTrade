@@ -52,6 +52,7 @@ ENDPOINT_BINDING = "/etc/olbos/quarantine-endpoint-binding.json"
 NETWORKS = (ibkr_egress.BROKER, ibkr_egress.EGRESS)
 STATUSES = ("refused", "check_failed", "dry_run", "installed_verified", "released_verified",
             "release_reverted", "containment_unverified")
+EVIDENCE_PREFIX = "release evidence: "          # the record ``cutover_gate.py`` takes as ``firewall.release``
 SCRATCH = ("import json,subprocess,sys\n"
            "subprocess.run(['nft','-f',sys.argv[1]],check=True,capture_output=True,text=True,timeout=30)\n"
            "docs=[json.loads(subprocess.run(['nft','-j','list','table',f,n],check=True,capture_output=True,text=True,timeout=30).stdout)"
@@ -515,6 +516,9 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
         if _ok(r) and not problems3 and verified3 == verified and authorised("after releasing", verified3):
             out.status = "released_verified"
             out.say("released: the two quarantine tables are gone and every check passed again; the Gateway start is still refused until its own gate and activation pass")
+            approved = gate._approved(gate._read_text(gate.APPROVED_POLICY, owner_uid, lstat))
+            out.say(EVIDENCE_PREFIX + json.dumps({"status": out.status, "state": verified3, "host": approved["host"],
+                                                  "namespace": approved["namespace"], "released_at": int(clock())}, sort_keys=True))
             return out
         out.say("POST-RELEASE CHECK FAILED or ambiguous: re-establishing the quarantine")
         raise RuntimeError("post-release verification failed")
