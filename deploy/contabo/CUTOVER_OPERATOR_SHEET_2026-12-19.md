@@ -270,8 +270,8 @@ echo "saved $WORK/reconciliation-$LABEL.json"
 ```
 
 **A2. Snapshot script (used for S0 now, and S1 later).** It writes the normalised order lines to a restricted file and
-**never prints them**; it aborts if the book was not freshly read, if any position lacks a stop, or if any non-protective
-order is working.
+**never prints them**; it aborts if the book was not freshly read, if any position lacks a stop, or if any order is working
+that is neither a stop nor the take-profit mirroring one.
 ```bash
 # FILE: a2-snapshot.sh
 set -euo pipefail
@@ -294,9 +294,14 @@ if d.get("source") != "refreshed" or d.get("unprotected_is_reliable") is not Tru
     problems.append("order book not freshly read")
 if d.get("positions_without_stop"):
     problems.append("a position has no stop")
-if d.get("order_count") != d.get("protective_order_count"):
-    problems.append("a non-protective order is working")
 orders = d.get("orders") or []
+key = lambda o: (o.get("symbol"), o.get("action"), o.get("remaining"))
+stops = [key(o) for o in orders if o.get("order_type") in ("STP", "STP LMT")]
+targets = [key(o) for o in orders if o.get("order_type") == "LMT"]
+if d.get("order_count") != len(orders) or d.get("protective_order_count") != len(stops):
+    problems.append("order counts disagree")
+if len(set(targets)) != len(targets) or any(stops.count(t) != 1 for t in targets):      # a take-profit mirrors exactly one stop
+    problems.append("a limit order is not the take-profit of exactly one stop")
 cols = ("symbol", "action", "order_type", "quantity", "remaining", "stop_price", "limit_price", "tif", "status")
 RESTING = {"PreSubmitted", "Submitted"}
 for o in orders:
@@ -307,8 +312,11 @@ for o in orders:
         problems.append("an order is not resting (" + str(o.get("status")) + ")")
     if not (o.get("remaining") or 0) > 0:
         problems.append("an order has no remaining quantity")
-    if o.get("order_type") not in ("STP", "STP LMT"):
-        problems.append("unrecognised protective order type " + str(o.get("order_type")))
+    if o.get("order_type") == "LMT":
+        if not o.get("limit_price"):
+            problems.append("a take-profit has no price")
+    elif o.get("order_type") not in ("STP", "STP LMT"):
+        problems.append("unrecognised order type " + str(o.get("order_type")))
     elif not o.get("stop_price"):
         problems.append("a stop order has no trigger")
 if (d.get("open_position_count") or 0) > 0 and not orders:

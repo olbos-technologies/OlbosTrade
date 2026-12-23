@@ -297,3 +297,26 @@ def test_a_hetzner_read_hours_old_counts_only_with_the_same_fingerprint():
     assert judge(ev).ready
     ev["hetzner"]["verdict"]["fingerprint"] = "e" * 64
     assert not judge(ev).ready
+
+
+def test_the_real_order_layout_passes_from_the_route_to_the_gate(monkeypatch):
+    """Every section taken from the authoritative route's own answer, for the layout the paper account really holds."""
+    from unittest.mock import patch
+    from app.core.config import settings
+    from test_authoritative_reconciliation import URL, RouteBroker, _app
+    from test_cutover_order_screen import pair
+    monkeypatch.setattr(settings, "secret_key", "operator-key")
+
+    def ask(snapshot, attestation=None):
+        with patch("app.broker.broker_factory.get_broker", return_value=RouteBroker(snapshot)):
+            return _app().post(URL, json={"expected_account": ACCT, "attestation": attestation}, headers={"X-Api-Key": "operator-key"}).json()
+    first = ask(pair())
+    attested = ask(pair(), {"fingerprint": first["fingerprint"], "attested_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "attested_by": "owner", "orders": [{"perm_id": 11, "transmitted": True, "no_active_time_window": True}]})
+    ev = build()
+    for section in (ev["hetzner"], *ev["contabo"]["reads"]):
+        section["verdict"] = copy.deepcopy(first)
+    ev["order_screen"], ev["attestation"] = attested["order_screen"], attested["protection"]
+    assert judge(ev).ready, failing(judge(ev))
+    ev["order_screen"] = ask(pair(tp={"oca_type": 1}, stop={"oca_type": 1}))["order_screen"]
+    assert not judge(ev).ready

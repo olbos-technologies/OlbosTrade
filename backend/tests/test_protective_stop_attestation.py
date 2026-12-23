@@ -346,9 +346,9 @@ def test_a_member_on_another_contract_in_the_same_oca_group_is_refused():
     assert out["status"] != "attested_protected"
 
 
-@pytest.mark.parametrize("oca_type", [None, 2, 3, 0, 99])
+@pytest.mark.parametrize("oca_type", [None, 2, 0, 99])
 def test_oca_exclusivity_is_not_assumed_from_the_group_string_or_a_non_cancelling_type(oca_type):
-    # non-blocking / reduce types (3, 2) and an unreported type (None) do not establish that a fill cancels the stop
+    # the reduce-with-block type (2), unknown values and an unreported type (None) do not establish what a fill does
     s = snap([pos()], [order(perm_id=11, oca_group="g", oca_type=oca_type),
                        order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, oca_group="g", oca_type=oca_type)])
     v = ar.assess(s, ACCT)
@@ -470,3 +470,16 @@ def test_the_operator_sheet_records_the_partial_fill_limit_and_that_no_order_may
     for phrase in ("OCA partial fills", "even when one member is only partially filled", "not** a cutover go", "cutover_observations",
                    "no cancellation or modification is authorised", "Cross-session order visibility", "owner's separate approvals"):
         assert phrase in flat, phrase
+
+
+def test_a_type_3_bracket_is_attestable_only_when_both_members_cover_the_position():
+    def layout(tp_qty):
+        return snap([pos()], [order(perm_id=11, oca_group="g", oca_type=3),
+                              order(perm_id=12, order_id=2, otype="LMT", stop_price=None, limit_price=12.0, qty=tp_qty, oca_group="g", oca_type=3)])
+    s = layout(100.0)
+    v = ar.assess(s, ACCT)
+    out = verify(s, v, att(v))
+    assert out["status"] == "attested_protected" and "oca_type_3_does_not_block_simultaneous_fills" in out["limits"]
+    s = layout(1.0)
+    v = ar.assess(s, ACCT)
+    assert "exit_group_member_smaller_than_position" in verify(s, v, att(v))["reasons"]

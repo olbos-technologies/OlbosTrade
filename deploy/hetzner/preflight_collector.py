@@ -461,7 +461,7 @@ def collect(run=_run, which=None, host_checks=None) -> Report:
             odd_status = sorted(set(o["statuses"]) - RESTING)
             (r.passed if not odd_status and o["statuses_unknown"] == 0 else r.fail)(
                 "C06", f"order statuses outside the sheet's resting set: {odd_status or 'none'}; unrecognised status values: {o['statuses_unknown']}")
-            odd_type = sorted(set(o["types"]) - {"STP", "STP LMT"})
+            odd_type = sorted(set(o["types"]) - {"STP", "STP LMT", "LMT"})      # a2 pairs each LMT with a stop
             (r.passed if not odd_type and o["types_unknown"] == 0 else r.fail)(
                 "C06", f"order types the snapshot script would reject: {odd_type or 'none'}; unrecognised type values: {o['types_unknown']}")
         r.info("C06", f"execution mode reads '{(data['execution_mode']['summary'] or {}).get('mode')}'; kill switch engaged="

@@ -761,3 +761,23 @@ def test_the_rollback_list_matches_by_fixed_string_and_is_not_the_contabo_allowl
                    "existing Hetzner gateway session", "Validate the `ss` column and process format", "[::ffff:8.17.22.31]:4001"):
         assert marker in block or marker.replace("`", "") in block, marker
     assert "Mandatory preflight corrections 1 to 7" in SHEET.read_text()
+
+
+def _target(**over):
+    row = {"symbol": "AAA", "action": "SELL", "order_type": "LMT", "quantity": 10.0, "remaining": 10.0, "stop_price": None,
+           "limit_price": 120.0, "tif": "GTC", "status": "PreSubmitted", "is_protective": False}
+    return {**row, **over}
+
+
+def test_the_snapshot_accepts_a_take_profit_only_when_it_mirrors_exactly_one_stop():
+    def book(*targets, **over):
+        stop = _book()["orders"][0]
+        return _book(orders=[stop, *targets], order_count=1 + len(targets), **over)
+    ok = _snapshot(None, book(_target()))
+    assert ok.returncode == 0, ok.stderr
+    assert ok.stdout.splitlines() == ["AAA SELL LMT 10.0 10.0 None 120.0 GTC PreSubmitted", "AAA SELL STP 10.0 10.0 95.0 None GTC PreSubmitted"]
+    for label, bad in (("an entry", book(_target(action="BUY"))), ("another symbol", book(_target(symbol="BBB"))),
+                       ("another size", book(_target(remaining=5.0))), ("two targets", book(_target(), _target())),
+                       ("no price", book(_target(limit_price=None))), ("counts disagree", book(_target(), protective_order_count=2))):
+        result = _snapshot(None, bad)
+        assert result.returncode != 0 and "HARD STOP" in result.stderr, label
