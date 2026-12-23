@@ -151,6 +151,7 @@ jobs:
         working-directory: .
         run: |
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 deploy/contabo/ibkr_ops46_units_lab.py
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 deploy/contabo/quarantine_boot_units_lab.py
       - name: Disposable Docker DNS regression lab
         working-directory: .
         run: |

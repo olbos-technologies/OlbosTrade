@@ -17,6 +17,7 @@ class Host:
     def __init__(self, present=False, load_works=True):
         self.present, self.load_works, self.calls = present, load_works, []
         self.expected_ok = True
+        self.fingerprint, self.unreadable = "f" * 64, None
 
     def read(self, argv):
         self.calls.append(argv)
@@ -27,6 +28,8 @@ class Host:
         if argv[:2] == ["nft", "-f"]:
             self.present = self.present or self.load_works
             return ok if self.load_works else missing
+        if self.unreadable and argv[-2:] == list(self.unreadable):
+            return SimpleNamespace(returncode=1, stdout="", stderr="Error: Operation not permitted")
         return ok if self.present else missing
 
     @property
@@ -39,7 +42,7 @@ class BootTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         for name, value in (("expected_fingerprint", lambda read, path: "f" * 64 if self.host.expected_ok else None),
-                            ("installed_fingerprint", lambda read: "f" * 64 if self.host.present else None)):
+                            ("installed_fingerprint", lambda read: self.host.fingerprint if self.host.present else None)):
             patcher = mock.patch.object(qa, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -82,6 +85,18 @@ class BootTests(unittest.TestCase):
         self.host.read = broken
         self.assertEqual(self.run_boot(enabled=True), boot.EXIT_UNVERIFIED)
 
+    def test_tables_that_load_but_read_back_wrong_are_never_success(self):
+        for name, broken in (("wrong fingerprint", dict(fingerprint="0" * 64)),
+                             ("one table unreadable", dict(unreadable=qa.TABLES[1]))):
+            with self.subTest(name):
+                self.host = Host()
+                vars(self.host).update(broken)
+                self.assertEqual(self.run_boot(enabled=True), boot.EXIT_UNVERIFIED)
+                self.assertEqual(len(self.host.loads), 2)                 # once, and one retry
+                for argv in self.host.calls:
+                    self.assertIn(argv[0], ("nft", "unshare"), argv)
+                    self.assertNotIn("delete", argv)
+
     def test_unit_is_ordered_before_docker_and_cannot_block_or_start_it(self):
         unit = configparser.ConfigParser(strict=False, interpolation=None)
         unit.optionxform = str
@@ -94,6 +109,9 @@ class BootTests(unittest.TestCase):
             self.assertNotIn(key, unit["Unit"])
             self.assertNotIn(key, unit["Install"])
         self.assertEqual(unit["Service"]["Type"], "oneshot")
+        self.assertNotIn("RemainAfterExit", unit["Service"])     # a later Docker start runs it again
+        self.assertEqual(unit["Install"]["WantedBy"].split(),
+                         ["multi-user.target", "docker.service", "docker.socket"])
         self.assertEqual(unit["Service"]["ExecStart"],
                          "/usr/bin/python3 -I /usr/local/lib/olbos/contabo/quarantine_boot.py")
         self.assertNotIn("ExecStop", unit["Service"])
