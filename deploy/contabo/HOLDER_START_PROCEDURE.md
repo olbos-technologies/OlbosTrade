@@ -117,6 +117,9 @@ ls -l /etc/olbos/secrets/ibkr_password
 Expected: one regular file, `-r--------`, owner `1000`, link count 1. Confirm the pinned image still runs as that user with
 `docker image inspect -f '{{.Config.User}}' ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf` (expected `1000:1000`). Do not paste the password anywhere, including this conversation.
 
+**For the cutover, do not run step 5**: the operator sheet's C5 creates the same two containers with the reviewed start command
+instead (same precheck, separate owner approval). Creating them twice is not possible without an authorised removal.
+
 **Step 5 — create (never start) the holder and the Gateway.** `create` builds the containers and starts nothing; the Gateway's own command is the startup lock in any case:
 
 ```bash
@@ -178,6 +181,9 @@ approved-policy file is absent; the audit still carries its known failures; and 
 
 ## What this does not solve (a blocker, not a footnote)
 
+The order is now fixed in the operator sheet's Part C: quarantine first, holder, database restore, backend under quarantine, then the
+compatibility install and release. The paragraphs below record why it has that shape.
+
 The firewall tool cannot plan with the holder alone. `firewall_apply.py` takes a live inventory of **two** endpoints on the broker bridge, backend and Gateway (the holder), and derives each
 one's host-side veth, MAC, IP and endpoint id from the kernel. A veth exists only while its container runs. So the backend must be running, attached to `olbosibkr0`, before the firewall can be
 planned or applied, yet the backend must not start before the production database has been restored and checked (its startup runs migrations), and it refuses to start with
@@ -190,7 +196,7 @@ tool, with the owner's activation and 2FA. Step (3) before (4) is a decision for
 with broker writes off by the R1 guard and nothing to connect to. If that is not acceptable, the alternative is a placeholder container for the backend's role, which needs a reviewed change
 (and still needs a re-apply when the real backend takes its place).
 
-Also unimplemented: there is no tool for the holder start itself (steps 6 and 7 are manual by design), and the unlocked Gateway command does not exist.
+There is no tool for the holder start itself: steps 6 and 7 are manual by design.
 
 ## Rollback of this procedure
 
