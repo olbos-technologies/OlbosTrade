@@ -539,6 +539,11 @@ digest is written, and `--execute --confirm <first 12 characters of the digest>`
 success; `rolled_back` and `rollback_unverified` are stops (the latter means treat the firewall as unknown and re-audit by hand). The printed
 fingerprints are reviewed and recorded by the owner into `/etc/olbos/gateway-policy.fingerprint`; the tool never writes it.
 
+**Gateway creation.** Create it with the lock removed only on the owner's separate approval, and before C4 (the approvals bind its container id):
+`OPS4_START_UNLOCKED=yes OPS4_HANDOVER_APPROVED=yes docker compose -f docker-compose.coolify.ibkr-isolated.yml -f
+docker-compose.coolify.ibkr-start.yml --profile paper-handover create`, with the variables of `HOLDER_START_PROCEDURE.md` step 5. `create`
+starts nothing. The password file is owned by uid 1000 (the image user), mode 0400, in the root-only `/etc/olbos/secrets`.
+
 **C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
 `cdc1`; see `G2_ALLOWLIST_OPTIONS.md`), not live login sufficiency. Seed the NEW external Gateway settings volume before Gateway creation in C3,
 using the reviewed `gateway_settings_seed.py` procedure (dry run first, then separately approved `--execute --confirm <volume name>`, require `seeded_verified`).

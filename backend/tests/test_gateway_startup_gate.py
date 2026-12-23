@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import pathlib
 import subprocess
 import sys
@@ -1112,6 +1113,12 @@ GATEWAY_ISOLATION = "gateway effective configuration cannot defeat the isolation
 GATEWAY_READABLE = "gateway effective configuration readable"
 
 
+@pytest.fixture(autouse=True)
+def image_user_is_the_test_user(monkeypatch):
+    """The test cannot chown to the image's uid, so the test user plays it."""
+    monkeypatch.setattr(g, "GATEWAY_UID", UID)
+
+
 def secret_file(tmp_path, *, mode=0o600, name="ibkr_password"):
     d = tmp_path / "secrets"
     d.mkdir(exist_ok=True)
@@ -1258,7 +1265,7 @@ def test_the_approval_binds_the_secret_source_path(tmp_path):
 def test_foreign_owner_is_refused_by_the_primitive(tmp_path):
     src = secret_file(tmp_path)
     assert g._secret_bind_ok(secret_mount(src), UID)
-    assert not g._secret_bind_ok(secret_mount(src), UID + 1)
+    assert not g._secret_bind_ok(secret_mount(src), UID + 1)          # the directory must be root's
     assert not g._secret_bind_ok("not a dict", UID)
 
 
@@ -1503,3 +1510,19 @@ def test_the_named_network_reads_must_show_the_receipt_endpoints(tmp_path):
     res = g.gate(by_name_differs, owner_uid=UID, **f)
     assert res.results[P.BINDING] is True
     assert res.results[P.MEMBERS] is False and res.results[P.PROTECTED] is False
+
+
+def test_the_password_must_belong_to_the_image_user_in_a_closed_directory(tmp_path, monkeypatch):
+    src = secret_file(tmp_path)
+    monkeypatch.setattr(g, "GATEWAY_UID", UID + 1)                     # owned by someone else, root included: unreadable or foreign
+    assert not g._secret_bind_ok(secret_mount(src), UID)
+    monkeypatch.setattr(g, "GATEWAY_UID", UID)
+    for mode in (0o755, 0o750, 0o705):
+        os.chmod(pathlib.Path(src).parent, mode)
+        assert not g._secret_bind_ok(secret_mount(src), UID), oct(mode)
+    os.chmod(pathlib.Path(src).parent, 0o700)
+    assert g._secret_bind_ok(secret_mount(src), UID)
+
+
+def test_the_shipped_image_user_is_1000():
+    assert re.search(r"(?m)^GATEWAY_UID = 1000$", pathlib.Path(g.__file__).read_text())
