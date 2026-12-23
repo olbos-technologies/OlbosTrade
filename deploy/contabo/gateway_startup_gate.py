@@ -49,6 +49,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gateway_path_checks
+
 import peer_risk
 import reviewed_app_bind
 
@@ -253,6 +256,8 @@ def allowed(argv: list) -> bool:
     """Exact read-only command templates; nothing else can run."""
     if not argv or not all(isinstance(a, str) for a in argv):
         return False
+    if gateway_path_checks.read_allowed(argv, DOCKER):
+        return True
     if argv[0] == "docker":
         if argv[:3] != DOCKER:
             return False
@@ -693,7 +698,9 @@ def _isolation_problems(host_config, mounts, allow_secret=False, owner_uid: int 
 def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_approval=START_APPROVAL, compose=COMPOSE, lstat=os.lstat,
          owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab", boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR,
          context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS,
-         management=None, management_approved=None, management_cron=None) -> Result:
+         management=None, management_approved=None, management_cron=None,
+         filter_baseline=gateway_path_checks.FILTER_BASELINE, filter_owned=gateway_path_checks.FILTER_OWNED,
+         endpoint_binding=gateway_path_checks.ENDPOINT_BINDING, path_readlink=os.readlink) -> Result:
     res = Result()
     res.pinned = {}                                   # identities and digests this run verified, for drift detection
     audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs,
@@ -770,6 +777,16 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         verified = bool(_FULL_ID.fullmatch(full_id) and full_id.startswith(g))
         res.check("full gateway identity matches the selected container", verified)
         res.pinned.update(gateway_id=full_id if verified else None)
+    guards_verified = bool(approved and installed and approved["host"] == installed
+                           and ns_installed and approved["namespace"] == ns_installed)
+    path_results, path_digest = gateway_path_checks.check(
+        runner, docker=DOCKER, trusted_bytes=_bounded_trusted_bytes, holder_id=holder_id,
+        gateway_id=res.pinned.get("gateway_id"), host_fingerprint=installed, namespace_fingerprint=ns_installed,
+        guards_verified=guards_verified, owner_uid=owner_uid, lstat=lstat, readlink=path_readlink,
+        filter_baseline=filter_baseline, filter_owned=filter_owned, endpoint_binding=endpoint_binding)
+    for label, passed, detail in path_results:
+        res.check(label, passed, detail)
+    res.pinned["path"] = path_digest
     approval = _read_text(start_approval, owner_uid, lstat)
     digest = pin.split("@", 1)[1] if pin else None
     expected = (approval_value(approved["host"], approved["namespace"], digest, cmd_digest, gateway_cfg, holder_cfg)

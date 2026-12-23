@@ -82,7 +82,7 @@ def run(tmp_path, w, f, act, *, execute=True, confirm=GW_FULL[:12], enabled=True
 class FullIdWorld(World):
     """Docker accepts a full id where the gate's scripted world keys on the short one."""
     def __call__(self, argv):
-        if argv[:3] == g.DOCKER and argv[3] == "inspect" and len(argv[-1]) == 64:
+        if argv[:3] == g.DOCKER and argv[3:5] == ["inspect", "-f"] and len(argv[-1]) == 64:
             argv = argv[:-1] + [argv[-1][:12]]
         return super().__call__(argv)
 
@@ -618,7 +618,7 @@ def test_an_ambiguous_start_is_decided_before_any_state_read_and_survives_failin
     real = w.__call__
 
     def flaky(argv):
-        docker_inspect = argv[:3] == g.DOCKER and argv[3] == "inspect"
+        docker_inspect = argv[:3] == g.DOCKER and argv[3:5] == ["inspect", "-f"]
         started = any(c[0] == "start" for c in act.calls)
         stopped = any(c[0] == "stop" for c in act.calls)
         if docker_inspect and argv[-1] == GW_FULL and started:
@@ -640,7 +640,7 @@ def test_ambiguous_start_with_a_failing_read_after_the_stop_is_unverified_too(tm
     real = w.__call__
 
     def flaky(argv):
-        docker_inspect = argv[:3] == g.DOCKER and argv[3] == "inspect"
+        docker_inspect = argv[:3] == g.DOCKER and argv[3:5] == ["inspect", "-f"]
         if docker_inspect and argv[-1] == GW_FULL and any(c[0] == "stop" for c in act.calls):
             raise OSError("daemon unreachable")
         return real(argv[:-1] + [argv[-1][:12]] if docker_inspect and len(argv[-1]) == 64 else argv)
@@ -658,7 +658,7 @@ def test_a_state_read_that_fails_without_ambiguity_still_contains_confirmed(tmp_
     calls = {"n": 0}
 
     def flaky(argv):
-        docker_inspect = argv[:3] == g.DOCKER and argv[3] == "inspect"
+        docker_inspect = argv[:3] == g.DOCKER and argv[3:5] == ["inspect", "-f"]
         if docker_inspect and argv[-1] == GW_FULL and any(c[0] == "start" for c in act.calls) and not any(c[0] == "stop" for c in act.calls):
             calls["n"] += 1
             raise OSError("daemon unreachable")
