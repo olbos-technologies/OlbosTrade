@@ -547,6 +547,7 @@ starts nothing. The password file is owned by uid 1000 (the image user), mode 04
 **This removes the lock.** Once created this way, a plain `docker start`, `compose up` or `compose start` runs the vendor even with
 `START_ENABLED` False and no approval or activation file: the Python gate does not intercept Docker. Never run any of them on the Gateway,
 never hand it to Coolify, and start it only with `gateway_start.py --execute`. Creating it is a separate owner decision.
+**Owner decision, 2026-12-23:** this residual risk is accepted and documented; no runtime interlock is required for this migration.
 
 **C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
 `cdc1`; see `G2_ALLOWLIST_OPTIONS.md`), not live login sufficiency. Seed the NEW external Gateway settings volume before Gateway creation in C3,
