@@ -34,6 +34,7 @@ import sys
 import time
 from pathlib import Path
 
+import activation_draft as activation_drafts
 import firewall_apply as fa
 import gateway_start as gs
 import gateway_startup_gate as gate
@@ -272,19 +273,8 @@ def open_journal(directory, owner_uid):
 
 def draft_activation(path, sealed, fingerprints, minutes, *, owner_uid, lstat, clock, activation_file=ACTIVATION_FILE):
     """Exclusively create a draft of the activation file. Installing it is the owner's approval and is never done here."""
-    if type(minutes) is not int or not 1 <= minutes <= gs.MAX_VALIDITY_SECONDS // 60:
-        raise ValueError("validity must be between 1 and 60 minutes")
-    directory, name = os.path.split(os.path.realpath(path))
-    official = os.path.dirname(os.path.realpath(activation_file))
-    if directory == official or directory.startswith(official + os.sep) or name == os.path.basename(activation_file):
-        raise ValueError("this tool never writes the activation file")
-    if not gate._trusted_dir(directory, owner_uid, lstat):
-        raise ValueError("draft directory must be owned by root and closed to group and others")
-    expires = int(clock()) + minutes * 60
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(f"activate={tx.activation_digest(sealed, fingerprints, expires)}\nexpires={expires}\n")
-    return expires
+    return activation_drafts.write(path, lambda expires: tx.activation_digest(sealed, fingerprints, expires), minutes,
+                                   official_file=activation_file, owner_uid=owner_uid, lstat=lstat, clock=clock)
 
 
 def review_draft(ops, plan, canonical, proof, result, review_dir, clock):

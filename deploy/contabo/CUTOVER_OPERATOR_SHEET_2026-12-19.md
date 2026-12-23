@@ -533,7 +533,8 @@ single-link file, root-owned, mode 0400/0600, in a root-owned directory, and its
 
 **C4 — Firewall (dry run first).** `python3 deploy/contabo/firewall_apply.py --destinations deploy/contabo/ibkr-destinations.primary.json
 --expected-inventory <reviewed inventory> --network-id ... --backend-id ... --holder-id ...` (full 64-hex ids) prints the plan digest and
-changes nothing. The owner reviews the digest, then (separately approved) the tool is enabled, a short-lived activation file bound to the
+changes nothing. `<reviewed inventory>` is written by `python3 deploy/contabo/ibkr_endpoint_inventory.py --holder-id ... --backend-id ...
+--out <new file in a root-only directory>` (read-only) and read by the owner before use. The owner reviews the digest, then (separately approved) the tool is enabled, a short-lived activation file bound to the
 digest is written, and `--execute --confirm <first 12 characters of the digest>` applies exactly three tables. Only `applied_verified` is
 success; `rolled_back` and `rollback_unverified` are stops (the latter means treat the firewall as unknown and re-audit by hand). The printed
 fingerprints are reviewed and recorded by the owner into `/etc/olbos/gateway-policy.fingerprint`; the tool never writes it.
