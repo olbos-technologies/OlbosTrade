@@ -23,6 +23,24 @@ def validate_networks(networks, gateway_id=None, *, backend_id=None):
     """Check selected Docker network inspect records; never inspect env."""
     if backend_id is not None and (not gateway_id or backend_id == gateway_id or not backend_id):
         raise ValueError("distinct gateway and backend required")
+    validate_network_configs(networks)
+    for n in networks:
+        name = n["Name"]
+        # Default remains empty or gateway-only. Explicit private-path review
+        # permits the backend on the internal broker bridge only.
+        raw_members = n.get("Containers")
+        if raw_members is not None and not isinstance(raw_members, dict):
+            raise ValueError("invalid member inventory")
+        members = set((raw_members or {}).keys())
+        wanted = {gateway_id} if gateway_id else set()
+        if backend_id is not None and name == BROKER:
+            wanted.add(backend_id)
+        if members != wanted:
+            raise ValueError("unexpected network members: " + name)
+
+
+def validate_network_configs(networks):
+    """The two dedicated networks' own configuration (not their members)."""
     if (not isinstance(networks, list) or len(networks) != 2 or
             any(not isinstance(n, dict) for n in networks) or {n.get("Name") for n in networks} != set(BRIDGES)):
         raise ValueError("exactly two dedicated networks required")
@@ -36,17 +54,6 @@ def validate_networks(networks, gateway_id=None, *, backend_id=None):
                 or n.get("Options", {}).get("com.docker.network.bridge.name") != BRIDGES[name]
                 or n.get("Options", {}).get("com.docker.network.bridge.enable_icc") != "false"):
             raise ValueError("unexpected network configuration: " + name)
-        # Default remains empty or gateway-only. Explicit private-path review
-        # permits the backend on the internal broker bridge only.
-        raw_members = n.get("Containers")
-        if raw_members is not None and not isinstance(raw_members, dict):
-            raise ValueError("invalid member inventory")
-        members = set((raw_members or {}).keys())
-        wanted = {gateway_id} if gateway_id else set()
-        if backend_id is not None and name == BROKER:
-            wanted.add(backend_id)
-        if members != wanted:
-            raise ValueError("unexpected network members: " + name)
         configs = n["IPAM"].get("Config")
         if (not isinstance(configs, list) or len(configs) != 1 or not isinstance(configs[0], dict)
                 or not isinstance(configs[0].get("Subnet"), str) or ipaddress.ip_network(configs[0]["Subnet"]).version != 4):

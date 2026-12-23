@@ -11,6 +11,7 @@ When containment cannot be established, the gate refuses and says to check it wi
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 
@@ -57,30 +58,49 @@ def _one(read, argv):
     return data[0]
 
 
-def topology(read, docker):
-    """{network: set of member ids} only if BOTH networks are positively the reviewed ones, else None."""
-    out, idents = {}, set()
+def read_networks(read, docker):
+    """Both dedicated networks, positively the reviewed ones (the shared configuration validator), else None.
+
+    {name: {"id", "subnet", "members": {container id: (endpoint, mac, address)}}}
+    """
     try:
-        for name in NETWORKS:
-            net = _one(read, docker + ["network", "inspect", name])
-            options, containers = net["Options"], net["Containers"]
-            if (net["Name"] != name or not _FULL.fullmatch(net["Id"]) or net["Driver"] != "bridge"
-                    or net["Internal"] is not (name == ibkr_egress.BROKER) or net["EnableIPv6"] is not False
-                    or options["com.docker.network.bridge.name"] != ibkr_egress.BRIDGES[name]
-                    or options["com.docker.network.bridge.enable_icc"] != "false"):
-                return None
+        nets = [_one(read, docker + ["network", "inspect", name]) for name in NETWORKS]
+        ibkr_egress.validate_network_configs(nets)
+        out = {}
+        for name, net in zip(NETWORKS, nets):
+            containers = net["Containers"]                  # must be present; null is a legitimate empty membership
             if containers is None:
                 containers = {}
-            if not isinstance(containers, dict) or not all(
-                    _FULL.fullmatch(ident) and all(isinstance(member[key], str) and member[key]
-                                                   for key in ("EndpointID", "MacAddress", "IPv4Address"))
-                    for ident, member in containers.items()):
+            if net["Name"] != name or not _FULL.fullmatch(net["Id"]) or not isinstance(containers, dict):
                 return None
-            idents.add(net["Id"])
-            out[name] = set(containers)
-    except (ValueError, TypeError, KeyError, AttributeError):
+            members = {}
+            for ident, member in containers.items():
+                facts = tuple(member[key] for key in ("EndpointID", "MacAddress", "IPv4Address"))
+                if not _FULL.fullmatch(ident) or not all(isinstance(v, str) and v for v in facts):
+                    return None
+                members[ident] = facts
+            out[name] = {"id": net["Id"], "subnet": net["IPAM"]["Config"][0]["Subnet"], "members": members}
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError):
         return None
-    return out if len(idents) == len(NETWORKS) else None
+    return out if len({n["id"] for n in out.values()}) == len(NETWORKS) else None
+
+
+def _matches_receipt(networks, receipt) -> bool:
+    """These reads, by name, show the very networks and endpoints the verified receipt records."""
+    try:
+        evidence, actual = receipt["network_evidence"], receipt["actual"]
+        broker, egress = networks[ibkr_egress.BROKER], networks[ibkr_egress.EGRESS]
+        holder, backend = receipt["processes"][0]["id"], receipt["processes"][1]["id"]
+        expected_broker = {ident: (actual[role]["endpoint"], actual[role]["mac"], actual[role]["ip"])
+                           for ident, role in ((holder, "gateway"), (backend, "backend"))}
+        seen_broker = {ident: (ep, mac, address.split("/")[0]) for ident, (ep, mac, address) in broker["members"].items()}
+        return (broker["id"] == evidence["broker_id"] and egress["id"] == evidence["egress_id"]
+                and str(ipaddress.ip_network(broker["subnet"])) == evidence["broker_subnet"]
+                and str(ipaddress.ip_network(egress["subnet"])) == evidence["egress_subnet"]
+                and seen_broker == expected_broker
+                and egress["members"] == {holder: (evidence["egress_endpoint"], evidence["egress_mac"], evidence["egress_address"])})
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
 
 
 def _backend_safe(read, docker, backend_id) -> bool:
@@ -124,12 +144,20 @@ def check(read, *, docker, trusted_bytes, holder_id, gateway_id, host_fingerprin
             namespace_fingerprint, layout_digest, owner_uid=owner_uid, lstat=lstat, readlink=readlink, path=endpoint_binding)
     safe = bool(backend_id) and _backend_safe(read, docker, backend_id)
 
-    members = topology(read, docker)
-    planned = bool(binding_digest and members is not None
-                   and members[ibkr_egress.BROKER] == {holder_id, backend_id}
-                   and members[ibkr_egress.EGRESS] == {holder_id})
-    empty = members is not None and not any(members.values())
-    protected = empty or bool(members is not None and guards_verified and layout_digest and planned and safe)
+    networks = read_networks(read, docker)
+    receipt = None
+    if binding_digest:
+        # Use the parsed receipt only if it is byte-for-byte (canonically) the one the verifier just accepted.
+        try:
+            body = json.loads(raw)
+            canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            if hashlib.sha256(("quarantine-endpoints|" + canonical).encode()).hexdigest() == binding_digest:
+                receipt = body
+        except (ValueError, TypeError):
+            receipt = None
+    planned = bool(receipt and networks is not None and _matches_receipt(networks, receipt))
+    empty = networks is not None and not any(n["members"] for n in networks.values())
+    protected = empty or bool(guards_verified and layout_digest and planned and safe)
 
     results = [(LAYOUT, layout_digest is not None, ""), (BINDING, binding_digest is not None, ""), (SAFE, safe, ""),
                (MEMBERS, planned, ""), (PROTECTED, protected, "" if protected else UNPROTECTED)]

@@ -1455,7 +1455,22 @@ def test_the_path_commands_are_read_only_and_the_record_paths_match_the_quaranti
         assert not g.allowed(argv), argv
 
 
-EMPTY_DEFECTS = ["wrong name", "bad id", "broker not internal", "ipv6 on", "wrong bridge", "icc on", "command fails", "same id"]
+def _ipam(name, value):
+    return lambda w: w.networks[name].update(IPAM=value)
+
+
+TOPOLOGY.update({
+    "no scope": lambda w: w.networks[BROKER_NET].pop("Scope"),
+    "swarm scope": _net(BROKER_NET, Scope="swarm"),
+    "no ipam": lambda w: w.networks[EGRESS_NET].pop("IPAM"),
+    "no subnet": _ipam(EGRESS_NET, {"Config": []}),
+    "bad subnet": _ipam(EGRESS_NET, {"Config": [{"Subnet": "nonsense"}]}),
+    "overlap": _ipam(EGRESS_NET, {"Config": [{"Subnet": "10.250.240.0/25"}]}),
+    "no containers field": lambda w: w.networks[BROKER_NET].pop("Containers"),
+})
+
+EMPTY_DEFECTS = ["wrong name", "bad id", "broker not internal", "ipv6 on", "wrong bridge", "icc on", "command fails", "same id",
+                 "no scope", "swarm scope", "no ipam", "no subnet", "bad subnet", "overlap", "no containers field"]
 
 
 @pytest.mark.parametrize("name", EMPTY_DEFECTS)
@@ -1465,8 +1480,26 @@ def test_an_empty_but_unreviewed_topology_is_not_protected(tmp_path, name):
         w.filter = BASELINE
         for net in w.networks.values():
             net["Containers"] = {}
-        if name == "same id":
+        if name == "no containers field":
+            w.networks[BROKER_NET].pop("Containers")
+        elif name == "same id":
             w.networks[EGRESS_NET]["Id"] = BROKER_ID
         else:
             TOPOLOGY[name](w)
     assert P.PROTECTED in failed(tmp_path, mutate)[1]
+
+
+def test_the_named_network_reads_must_show_the_receipt_endpoints(tmp_path):
+    """The verifier reads networks by id; the gate's by-name reads must describe the same endpoints."""
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+
+    def by_name_differs(argv):
+        if argv[:len(g.DOCKER)] == g.DOCKER and argv[-2:] == ["inspect", BROKER_NET]:
+            net = json.loads(w(argv).stdout)[0]
+            net["Containers"][CID_BACK]["EndpointID"] = "9" * 64
+            return out(json.dumps([net]))
+        return w(argv)
+    res = g.gate(by_name_differs, owner_uid=UID, **f)
+    assert res.results[P.BINDING] is True
+    assert res.results[P.MEMBERS] is False and res.results[P.PROTECTED] is False

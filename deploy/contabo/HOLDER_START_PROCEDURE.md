@@ -49,21 +49,21 @@ manual rows remain to be checked by you. The approval expires (it was drafted fo
 sentinel peers, `coolify`, `mcfinancial-app-1`) and the `staticroute` boot entry fail again, and it must be renewed through `G4_HOST_EVIDENCE.md` first. Any
 other failure is a stop.
 
-**Step 1a — the two dedicated networks must already exist, and the quarantine must be verified (read-only).** This procedure is for the host where the owner
-has already created both networks; it creates none. If either is missing or differs, stop: creating networks is not part of this procedure. The quarantine
-check must end with `RESULT: verified_present` (it needs both networks readable and exits non-zero otherwise). Installing the quarantine is a separate act,
-disabled in this revision (`quarantine_apply.py install`), so **this procedure cannot proceed until that is approved and done**. The quarantine tables are not
-the guard tables: at this stage the guard and namespace tables are expected to be absent. A past success (including a boot unit's) is not current evidence, so
-each step below that creates or starts anything checks again, in the same shell, immediately before it. That narrows the window; it is not an atomic
-guarantee, so run the procedure in the reviewed quiet window with no other firewall or deployment change in progress.
+**Step 1a — the two dedicated networks must already exist; verify the quarantine and pin them.** This procedure is for the host where the owner has already
+created both networks; it creates none. The command below ends non-zero unless the quarantine is `verified_present`, both networks are the reviewed
+configuration (names, bridge names, internal flag, IPv6 off, ICC off, one IPv4 subnet each, not overlapping) and neither has a member; it then records their
+identities and subnets. If it refuses, stop: creating or changing networks is not part of this procedure. Compare the printed subnets with what you expect.
+Installing the quarantine is a separate act, disabled in this revision (`quarantine_apply.py install`), so **this procedure cannot proceed until that is
+approved and done**. The quarantine tables are not the guard tables, which are expected to be absent here.
+
+A past success (including a boot unit's) is not current evidence, so every step below that creates or starts anything runs `holder_precheck.py check` in the
+same shell immediately before it: quarantine verified, the same two networks, unchanged and empty. That narrows the window; it is not an atomic guarantee, so
+run the procedure in the reviewed quiet window with no other firewall or deployment change in progress.
 
 ```bash
 set -euo pipefail
 cd /root/olbos-holder-start
-facts='{{.Name}} {{.Driver}} internal={{.Internal}} ipv6={{.EnableIPv6}} bridge={{index .Options "com.docker.network.bridge.name"}} icc={{index .Options "com.docker.network.bridge.enable_icc"}}'
-test "$(docker network inspect -f "$facts" olbostrade_contabo_broker_private)" = "olbostrade_contabo_broker_private bridge internal=true ipv6=false bridge=olbosibkr0 icc=false" || { echo "STOP: broker network"; exit 1; }
-test "$(docker network inspect -f "$facts" olbostrade_contabo_ibkr_egress)" = "olbostrade_contabo_ibkr_egress bridge internal=false ipv6=false bridge=olbosibkr1 icc=false" || { echo "STOP: egress network"; exit 1; }
-python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
+python3 deploy/contabo/holder_precheck.py pin || { echo "STOP: create and start nothing"; exit 1; }
 ```
 
 **Step 2 — record the existing subnets and choose the two addresses (read-only):**
@@ -94,7 +94,7 @@ set -euo pipefail
 cd /root/olbos-holder-start
 docker pull ghcr.io/gnzsnz/ib-gateway@sha256:5b91c20fcf1f4fd6374ed18e1999ac0947b0824e286425bcc8d01fe4ea6c47bf
 python3 deploy/contabo/gateway_settings_seed.py --volume olbostrade_contabo_ibkr_settings
-python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
+python3 /root/olbos-holder-start/deploy/contabo/holder_precheck.py check || { echo "STOP: create and start nothing"; exit 1; }
 python3 deploy/contabo/gateway_settings_seed.py --volume olbostrade_contabo_ibkr_settings --execute --confirm olbostrade_contabo_ibkr_settings
 python3 deploy/contabo/gateway_settings_check.py --volume olbostrade_contabo_ibkr_settings
 ```
@@ -105,6 +105,7 @@ Expected: `dry_run_ok`, then `seeded_verified`, then `RESULT: verified`. The pas
 set -euo pipefail
 install -d -m 0700 -o root -g root /etc/olbos/secrets
 umask 077
+test ! -e /etc/olbos/secrets/ibkr_password || { echo "STOP: a password file already exists; review it instead of overwriting"; exit 1; }
 read -rs -p 'IBKR paper password: ' IBKR_PW
 printf '%s' "$IBKR_PW" > /etc/olbos/secrets/ibkr_password
 unset IBKR_PW
@@ -121,7 +122,7 @@ Expected: one regular file, `-r--------`, owner `root`, link count 1. Do not pas
 set -euo pipefail
 cd /root/olbos-holder-start
 export PRIVATE_GATEWAY_IP=<gateway-ip> OPS4_PAPER_USER=<paper-username> OPS4_PASSWORD_FILE=/etc/olbos/secrets/ibkr_password
-python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
+python3 /root/olbos-holder-start/deploy/contabo/holder_precheck.py check || { echo "STOP: create and start nothing"; exit 1; }
 docker compose -f docker-compose.coolify.ibkr-isolated.yml --profile paper-handover create
 docker ps -a --format '{{.Names}}  {{.Status}}' | grep -E '^ibkr-'
 ```
@@ -143,7 +144,7 @@ Expected, exactly: user `65534:65534`; `CapDrop` `["ALL"]`; `CapAdd` null; read-
 
 ```bash
 set -euo pipefail
-python3 /root/olbos-holder-start/deploy/contabo/quarantine_apply.py status || { echo "STOP: quarantine not verified; create and start nothing"; exit 1; }
+python3 /root/olbos-holder-start/deploy/contabo/holder_precheck.py check || { echo "STOP: create and start nothing"; exit 1; }
 docker start ibkr-namespace-holder
 ```
 
