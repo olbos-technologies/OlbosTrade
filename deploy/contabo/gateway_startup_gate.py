@@ -649,6 +649,9 @@ def command_digest(entrypoint, cmd) -> str:
     return hashlib.sha256(json.dumps([entrypoint, cmd], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+APPROVAL_LABEL = "root-owned start approval binds the policies, image digest, command and both effective configurations"
+
+
 def approval_value(host: str, namespace: str, image_digest: str, cmd_digest: str, gateway_cfg: str, holder_cfg: str) -> str:
     return hashlib.sha256(f"{host}|{namespace}|{image_digest}|{cmd_digest}|{gateway_cfg}|{holder_cfg}".encode()).hexdigest()
 
@@ -798,8 +801,8 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
     digest = pin.split("@", 1)[1] if pin else None
     expected = (approval_value(approved["host"], approved["namespace"], digest, cmd_digest, gateway_cfg, holder_cfg)
                 if approved and digest and cmd_digest and gateway_cfg and holder_cfg else None)
-    res.check("root-owned start approval binds the policies, image digest, command and both effective configurations",
-              bool(expected and approval == expected))
+    res.check(APPROVAL_LABEL, bool(expected and approval == expected))
+    res.pinned["start_approval"] = expected                     # not printed; only ``gateway_start.py`` drafts it for the owner
     res.pinned.update(installed_host=installed, installed_namespace=ns_installed, gateway_cfg=gateway_cfg, holder_cfg=holder_cfg, command=cmd_digest)
     # Unconditional in this change (see the module docstring): the isolation design is not wired and no start is authorised.
     res.check(START_LABEL, False,

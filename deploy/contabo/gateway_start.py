@@ -166,7 +166,8 @@ def _stop_confirmed(read, act, cid):
 
 
 def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time, owner_uid=0, lstat=os.lstat,
-          activation_file=ACTIVATION_FILE, enabled=None, readlink=os.readlink, sleep=time.sleep, **gate_kw) -> Outcome:
+          activation_file=ACTIVATION_FILE, enabled=None, readlink=os.readlink, sleep=time.sleep, activation_draft=None,
+          minutes=30, **gate_kw) -> Outcome:
     """Verify, and (only when every condition holds) start the one verified gateway container. A failing read or action is contained,
     never an escaping exception after an action was attempted."""
     out = Outcome()
@@ -180,6 +181,17 @@ def start(read=gate.run, act=_act, *, execute=False, confirm="", clock=time.time
             return out
         cid = pinned["gateway_id"]
         out.say("gate checks passed (all but the gate's own unconditional last check), twice, with identical identities and digests")
+        if activation_draft is not None:
+            if execute:
+                out.say("REFUSED: --draft-activation is a dry-run option; nothing was started")
+                return out
+            import activation_draft as drafts                   # here: that module imports this one
+            expires = drafts.write(activation_draft, lambda e: activation_digest(pinned, e), minutes,
+                                   official_file=activation_file, owner_uid=owner_uid, lstat=lstat, clock=clock)
+            out.status = "drafted"
+            out.say(f"activation DRAFT written to {activation_draft}, expires at epoch {expires}; it approves nothing yet")
+            out.say(f"after reading it, install it yourself: ln -T {activation_draft} {activation_file}")
+            return out
 
         def authorised(state, label):
             digest, expires = _activation(activation_file, owner_uid, lstat)
@@ -298,11 +310,36 @@ def _contain(out, read, act, cid, why, unverified=False):
     return out
 
 
+def draft_start_approval(path, read=gate.run, *, owner_uid=0, lstat=os.lstat, readlink=os.readlink, approval_file=gate.START_APPROVAL,
+                         **gate_kw) -> Outcome:
+    """Write a DRAFT of the start approval. Only when that approval is the single thing the gate still misses."""
+    out = Outcome()
+    try:
+        bad, pinned = _verified(read, dict(gate_kw, start_approval=approval_file), owner_uid, lstat, readlink)
+        if bad != [gate.APPROVAL_LABEL] or not pinned.get("start_approval"):
+            out.say("REFUSED: the start approval must be the only failing check; nothing was written")
+            out.lines.extend(f"  [FAIL] {label}" for label in bad)
+            return out
+        import activation_draft as drafts                       # here: that module imports this one
+        drafts.write_value(path, pinned["start_approval"], official_file=approval_file, owner_uid=owner_uid, lstat=lstat)
+        out.status = "drafted"
+        out.say(f"start approval DRAFT written to {path}; it approves nothing yet")
+        out.say(f"after checking the image, command and policies it binds, install it yourself: ln -T {path} {approval_file}")
+    except Exception as exc:                                    # noqa: BLE001 - nothing here changes a container
+        out.say(f"REFUSED: {type(exc).__name__}; nothing was written")
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--execute", action="store_true", help="actually start (still needs START_ENABLED, the activation file and --confirm)")
     ap.add_argument("--confirm", default="", help="first twelve characters of the verified gateway id")
+    ap.add_argument("--draft-start-approval", metavar="PATH", help="write a draft of the start approval to this new file")
+    ap.add_argument("--draft-activation", metavar="PATH", help="dry run: write a draft activation to this new file")
+    ap.add_argument("--minutes", type=int, default=30, help="validity of the drafted activation (1 to 60)")
     args = ap.parse_args(argv)
+    if args.draft_start_approval and (args.execute or args.draft_activation):
+        ap.error("--draft-start-approval stands alone")
     if os.geteuid() != 0:
         print("refused: run as root.", file=sys.stderr)
         return 2
@@ -312,11 +349,15 @@ def main(argv=None) -> int:
         print("refused: another gateway gate, audit or start run holds the lock.", file=sys.stderr)
         return 2
     try:
-        outcome = start(execute=args.execute, confirm=args.confirm, **gate.management_kwargs())
+        if args.draft_start_approval:
+            outcome = draft_start_approval(args.draft_start_approval, **gate.management_kwargs())
+        else:
+            outcome = start(execute=args.execute, confirm=args.confirm, activation_draft=args.draft_activation, minutes=args.minutes,
+                            **gate.management_kwargs())
     finally:
         os.close(fd)
     print("\n".join(outcome.lines))
-    return 0 if outcome.status == "started_verified" else 1
+    return 0 if outcome.status in ("started_verified", "drafted") else 1
 
 
 if __name__ == "__main__":

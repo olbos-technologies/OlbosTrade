@@ -700,3 +700,63 @@ def test_seed_missing_or_changed_between_prestart_passes_refuses(tmp_path, monke
     out = run(tmp_path, w, f, act, activation=path)
     assert out.status == "refused" and act.calls == []
     assert seen == [GW_FULL, GW_FULL]
+
+
+# ── drafting the two approvals nothing else can produce ──────────────────────
+
+def _dirs(tmp_path):
+    official, drafts = tmp_path / "official", tmp_path / "drafts"
+    official.mkdir(mode=0o700), drafts.mkdir(mode=0o700)
+    return official, drafts
+
+
+def test_both_drafts_installed_by_the_owner_lead_to_a_start(tmp_path):
+    """The whole chain with no hand-computed digest: draft start approval, install, draft activation, install, start."""
+    w, _ = world(tmp_path)
+    f = files(tmp_path, w, approval=False)
+    official, drafts = _dirs(tmp_path)
+    approval, activation = official / "gateway-start-approved", official / "gateway-activation"
+    kw = {k: v for k, v in f.items() if k != "start_approval"}
+    out = gs.draft_start_approval(str(drafts / "approval"), w, owner_uid=UID, readlink=make_readlink(), approval_file=str(approval), **kw)
+    assert out.status == "drafted" and not approval.exists(), text(out)
+    os.link(drafts / "approval", approval)                                          # the owner's step
+    kw["start_approval"] = str(approval)
+    act = Actor(w)
+    common = dict(clock=lambda: NOW, owner_uid=UID, readlink=make_readlink(), activation_file=str(activation), sleep=lambda s: None)
+    drafted = gs.start(w, act, activation_draft=str(drafts / "activation"), minutes=10, **common, **kw)
+    assert drafted.status == "drafted" and act.calls == [] and not activation.exists(), text(drafted)
+    os.link(drafts / "activation", activation)                                      # the owner's step
+    done = gs.start(w, act, execute=True, confirm=GW_FULL[:12], enabled=True, **common, **kw)
+    assert done.status == "started_verified" and act.calls == [["start", GW_FULL]], text(done)
+
+
+@pytest.mark.parametrize("why", ["already_approved", "another_check_fails", "exists", "official_dir"])
+def test_the_start_approval_is_drafted_only_when_it_is_the_one_thing_missing(tmp_path, why):
+    w, _ = world(tmp_path)
+    f = files(tmp_path, w, approval=False)
+    official, drafts = _dirs(tmp_path)
+    path, approval = drafts / "approval", official / "gateway-start-approved"
+    kw = {k: v for k, v in f.items() if k != "start_approval"}
+    if why == "already_approved":
+        approval = pathlib.Path(files(tmp_path, w)["start_approval"])
+    elif why == "another_check_fails":
+        os.remove(kw["marker"])
+    elif why == "exists":
+        path.write_text("mine")
+    else:
+        approval = drafts / "gateway-start-approved"
+    out = gs.draft_start_approval(str(path), w, owner_uid=UID, readlink=make_readlink(), approval_file=str(approval), **kw)
+    assert out.status == "refused", text(out)
+    assert path.read_text() == "mine" if why == "exists" else not path.exists()
+
+
+def test_an_activation_is_never_drafted_while_executing_or_with_a_failing_gate(tmp_path):
+    w, f = world(tmp_path)
+    official, drafts = _dirs(tmp_path)
+    path = drafts / "activation"
+    act = Actor(w)
+    common = dict(clock=lambda: NOW, owner_uid=UID, readlink=make_readlink(), activation_file=str(official / "gateway-activation"),
+                  activation_draft=str(path))
+    assert gs.start(w, act, execute=True, enabled=True, **common, **f).status == "refused"
+    os.remove(f["marker"])
+    assert gs.start(w, act, **common, **f).status == "refused" and not path.exists() and act.calls == []
