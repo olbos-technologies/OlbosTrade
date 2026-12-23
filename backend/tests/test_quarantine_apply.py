@@ -714,3 +714,59 @@ def test_a_network_record_without_a_containers_field_is_unreadable_not_empty(tmp
         return cp(0, json.dumps([{}])) if argv[3:5] == ["network", "inspect"] else host(argv)
     assert qa.member_counts(read) is None
     assert qa.member_counts(host) is not None
+
+
+# ── drafting the release activation ─────────────────────────────────────────────────────────────────────────────────
+
+def _draft(host, path, **kw):
+    kw.setdefault("activation_file", str(pathlib.Path(qa.RUN_DIR).parent / "official" / "activation"))
+    return qa.release(host, plan=PLAN, clock=lambda: NOW, owner_uid=UID, run_dir=qa.RUN_DIR, activation_draft=path, **kw)
+
+
+def test_the_dry_run_drafts_an_activation_that_releases_once_the_owner_installs_it(tmp_path, monkeypatch):
+    host, _, _, run_dir = rig(tmp_path, monkeypatch)
+    verified = verified_digest(host)
+    drafts = tmp_path / "drafts"
+    drafts.mkdir(mode=0o700)
+    path = str(drafts / "release-activation")
+    official = tmp_path / "official"
+    official.mkdir(mode=0o700)
+    out = _draft(host, path, activation_file=str(official / "activation"), minutes=10)
+    assert out.status == "dry_run" and host.tables == GOOD_BY_KEY and f"verified state digest {verified}" in "\n".join(out.lines)
+    assert pathlib.Path(path).read_text() == f"activate={qa.activation_digest(verified, NOW + 600)}\nexpires={NOW + 600}\n"
+    assert oct(os.stat(path).st_mode & 0o777) == "0o400" and not (official / "activation").exists()
+    os.link(path, official / "activation")                                                  # the owner's own step
+    done = qa.release(host, plan=PLAN, execute=True, confirm=verified[:12], clock=lambda: NOW, owner_uid=UID,
+                      activation_file=str(official / "activation"), enabled=True, run_dir=qa.RUN_DIR)
+    assert done.status == "released_verified"
+
+
+@pytest.mark.parametrize("make", ["execute", "official_dir", "exists", "too_long", "failed_check"])
+def test_a_draft_is_refused_and_nothing_changes(tmp_path, monkeypatch, make):
+    host, _, _, _ = rig(tmp_path, monkeypatch)
+    drafts = tmp_path / "drafts"
+    drafts.mkdir(mode=0o700)
+    path = drafts / "release-activation"
+    kw = {"activation_file": str(tmp_path / "official" / "activation"), "enabled": True}
+    if make == "execute":
+        kw.update(execute=True, confirm=verified_digest(host)[:12])
+    elif make == "official_dir":
+        kw["activation_file"] = str(drafts / "activation")
+    elif make == "exists":
+        path.write_text("mine")
+    elif make == "too_long":
+        kw["minutes"] = 61
+    else:
+        host.guard.update(host="drifted")
+    before = dict(host.tables)
+    out = _draft(host, str(path), **kw)
+    assert out.status == "refused" and host.tables == before
+    assert path.read_text() == "mine" if make == "exists" else not path.exists()
+
+
+def test_the_command_line_drafts_only_for_release(monkeypatch, capsys):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    for command in ("status", "install"):
+        with pytest.raises(SystemExit):
+            qa.main([command, "--draft-activation", "/x"])
+    assert "--draft-activation belongs to release" in capsys.readouterr().err

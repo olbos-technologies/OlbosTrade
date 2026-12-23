@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 
+import activation_draft as activation_drafts
 import firewall_apply as fa
 import gateway_start as gs
 import gateway_startup_gate as gate
@@ -435,7 +436,7 @@ def verify_state(read, plan, *, owner_uid=0, lstat=os.lstat, want_fp=None, expec
 
 
 def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner_uid=0, lstat=os.lstat, activation_file=ACTIVATION_FILE,
-            enabled=None, run_dir=RUN_DIR) -> Outcome:
+            enabled=None, run_dir=RUN_DIR, activation_draft=None, minutes=30) -> Outcome:
     out = Outcome()
     changed, text, want = False, q.render(), None
     try:
@@ -451,6 +452,21 @@ def release(read=run, *, plan, execute=False, confirm="", clock=time.time, owner
             out.say("REFUSED: " + "; ".join(problems))
             return out
         out.say(f"verified state {verified[:12]}: guards, filter layout, endpoint binding, members, never-started Gateway and disabled workload all check out")
+        out.say(f"verified state digest {verified}")
+        if activation_draft is not None:
+            if execute:
+                out.say("REFUSED: --draft-activation is a dry-run option; nothing was changed")
+                return out
+            try:
+                expires = activation_drafts.write(activation_draft, lambda e: activation_digest(verified, e), minutes,
+                                                  official_file=activation_file, owner_uid=owner_uid, lstat=lstat, clock=clock)
+            except (ValueError, OSError) as exc:
+                out.say(f"REFUSED: no draft was written: {exc if isinstance(exc, ValueError) else type(exc).__name__}")
+                return out
+            out.status = "dry_run"
+            out.say(f"activation DRAFT written to {activation_draft}, expires at epoch {expires}; it approves nothing yet")
+            out.say(f"after reading it, install it yourself: ln -T {activation_draft} {activation_file}")
+            return out
 
         original_activation = None
 
@@ -522,7 +538,11 @@ def main(argv=None) -> int:
     ap.add_argument("--gateway-id")
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--confirm", default="")
+    ap.add_argument("--draft-activation", help="release dry run only: write a draft activation file to this new path")
+    ap.add_argument("--minutes", type=int, default=30, help="validity of the drafted activation (1 to 60)")
     args = ap.parse_args(argv)
+    if args.draft_activation and args.command != "release":
+        ap.error("--draft-activation belongs to release")
     if os.geteuid() != 0:
         print("refused: run as root (it reads nft and the Docker socket).", file=sys.stderr)
         return 2
@@ -543,7 +563,8 @@ def main(argv=None) -> int:
             if not all(isinstance(v, str) and _FULL.fullmatch(v) for v in ids.values()):
                 print("refused: --holder-id, --backend-id and --gateway-id must be full 64-hex container ids")
                 return 1
-            out = release(plan=ids, execute=args.execute, confirm=args.confirm)
+            out = release(plan=ids, execute=args.execute, confirm=args.confirm, activation_draft=args.draft_activation,
+                          minutes=args.minutes)
     finally:
         os.close(fd)
     print("\n".join(out.lines))

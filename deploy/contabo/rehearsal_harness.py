@@ -14,7 +14,6 @@ Kernel modules it causes to load stay loaded, so it is still meant for a throwaw
 
 It does NOT rehearse a reboot, a vendor Gateway, a login, delivery to IBKR, the egress bridge or namespace policy traffic, DNS,
 UDP or IPv6, or Docker 29.10 on the real host. Its packet checks cover TCP on the broker network only.
-Steps the owner would have to improvise, because no tool offers them, are printed as GAP lines.
 """
 from __future__ import annotations
 
@@ -43,7 +42,6 @@ FLAGS = (("quarantine_apply.py", "LIFECYCLE_ENABLED"), ("quarantine_boot.py", "B
 OVERLAID = (pathlib.Path("/etc"), pathlib.Path("/var/lib"))
 HOST_STATE = (pathlib.Path("/etc/olbos"), pathlib.Path("/var/lib/olbos"))
 DRAFTS = pathlib.Path("/etc/olbos-rehearsal-drafts")      # beside /etc/olbos (same filesystem for ``ln``), inside the overlay
-GAPS: list[str] = []
 CHILDREN: list = []
 
 # ── the gate's whole verdict, exactly ────────────────────────────────────────
@@ -119,12 +117,10 @@ def check_gate(output: str, returncode: int, expected_failures, *, either=frozen
     failed = (failed - set(either)) | (set(expected_failures) & set(either))
     require(failed == set(expected_failures),
             ("unexpected gate result", sorted(failed - set(expected_failures)), sorted(set(expected_failures) - failed)))
-    require(any(line.startswith(VERDICT) for line in output.splitlines()), "no final refusal verdict")
-
-
-def gap(text: str) -> None:
-    GAPS.append(text)
-    print("GAP " + text, flush=True)
+    verdicts = [line for line in output.splitlines() if line.startswith("GATE:")]
+    last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
+    require(len(verdicts) == 1 and verdicts[0].startswith(VERDICT) and last == verdicts[0],
+            ("the refusal must be the one and only verdict, and the last line", verdicts, last))
 
 
 def ok(text: str) -> None:
@@ -244,8 +240,19 @@ class Daemon:
             time.sleep(0.5)
         raise AssertionError("dockerd did not start: " + (WORK / "dockerd.log").read_text()[-2000:])
 
+    def cleanup(self, ids):
+        """Remove only the containers we created, and only through a daemon that is still provably ours."""
+        try:
+            self.require_own()
+        except Exception as exc:                               # noqa: BLE001 - then only our own child processes are stopped
+            print(f"cleanup skipped: the daemon is not verified ({type(exc).__name__})", flush=True)
+            return
+        for ident in reversed(ids):
+            sh(*DOCKER, "rm", "-f", ident, check=False)
+
     def require_own(self):
         """The daemon answering on the socket must be the child we started."""
+        self.verified = False
         require(self.proc is not None and self.proc.poll() is None, "our dockerd is not running")
         root = docker("info", "--format", "{{.DockerRootDir}}")
         require(root == str(WORK / "docker"), ("another daemon answered", root))
@@ -416,16 +423,12 @@ def run_sequence(daemon, created) -> None:
     records = WORK / "destinations.json"
     records.write_text(json.dumps([{"hostname": "cdc1.ibllc.com", "ipv4": "8.17.22.31"}]))
     sys.path.insert(0, str(TOOLS))
-    import firewall_apply as fa
+    draft = DRAFTS
+    expected = draft / "expected-inventory.json"
+    tool("ibkr_endpoint_inventory.py", "--holder-id", ids["holder"], "--backend-id", ids["backend"], "--out", str(expected))
     import ibkr_compatibility_install as inst
-    network_id = docker("network", "inspect", "-f", "{{.Id}}", BROKER)
-    actual, _, _ = fa.collect_actual(inst.run, network_id, ids["backend"], ids["holder"])
-    expected = WORK / "expected-inventory.json"
-    expected.write_text(json.dumps(actual))
-    gap("no command produces the expected endpoint inventory the install needs; this rehearsal built it in Python")
 
     # ── compatibility install, owner-style ───────────────────────────────────
-    draft = DRAFTS
     common_args = ["--destinations", str(records), "--expected-inventory", str(expected), *ids_args]
     plan = tool("ibkr_compatibility_install.py", *common_args, "--draft-activation", str(draft / "activation"), "--minutes", "30")
     sealed = first(r"sealed plan digest ([0-9a-f]{64})", plan)
@@ -445,15 +448,8 @@ def run_sequence(daemon, created) -> None:
     ok("receipt published; the owner records the approved policy fingerprints by hand")
 
     # ── release the quarantine ───────────────────────────────────────────────
-    import quarantine_apply as qa
-    want = qa.expected_fingerprint(inst.run, str(pathlib.Path(inst.RUN_DIR) / "quarantine.nft"))
-    problems, verified = qa.verify_state(qa.run, {f"{k}_id": v for k, v in ids.items()}, want_fp=want, expect="present")
-    if problems:
-        raise AssertionError(problems)
-    expires = int(time.time()) + 1800
-    private_file(qa.ACTIVATION_FILE, f"activate={qa.activation_digest(verified, expires)}\nexpires={expires}\n")
-    gap("release prints only 12 characters of the verified-state digest, so its activation file cannot be written from the "
-        "tool's output; this rehearsal computed it in Python")
+    tool("quarantine_apply.py", "release", *ids_args, "--draft-activation", str(draft / "release-activation"), "--minutes", "30")
+    sh("ln", "-T", str(draft / "release-activation"), "/etc/olbos/quarantine-release-activation")
     dry = tool("quarantine_apply.py", "release", *ids_args)
     tool("quarantine_apply.py", "release", *ids_args, "--execute", "--confirm", first(r"verified state ([0-9a-f]{12})", dry))
     ok("quarantine released by its own command after revalidation")
@@ -519,15 +515,13 @@ def main() -> int:
         sh("sh", "-c", f"tar -C {WORK / 'image'} -c . | docker --host {SOCKET} import - {IMAGE}")
         run_sequence(daemon, created)
         require(source_digest() == before, "the repository's tools changed during the rehearsal")
-        print(f"PASS rehearsal sequence completed; {len(GAPS)} gap(s) recorded")
+        print("PASS rehearsal sequence completed using only the tools' own commands")
         print("NOT COVERED: reboot, egress and namespace-policy traffic, DNS, UDP, IPv6, vendor Gateway, database, Docker 29.10")
         return 0
     finally:
         for child in CHILDREN:
             child.kill()
-        if daemon.verified:                                    # never remove anything through an unverified daemon
-            for ident in reversed(created):
-                sh(*DOCKER, "rm", "-f", ident, check=False)
+        daemon.cleanup(created)
         daemon.stop()
         require(source_digest() == before, "the repository's tools changed during the rehearsal")
 

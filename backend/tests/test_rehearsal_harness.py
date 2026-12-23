@@ -130,6 +130,31 @@ def test_the_gate_matrix_matches_the_real_gate_labels():
     assert {r.BINDING, r.MEMBERS, r.PROTECTED} <= r.STRANGER_FAILURES and r.STABLE not in r.SYNTHETIC_FAILURES
 
 
+@pytest.mark.parametrize("after", [[r.VERDICT + " nothing"], ["GATE: PASSED."], ["GATE: something else"], ["trailing output"]])
+def test_the_refusal_must_be_the_only_verdict_and_the_last_line(after):
+    want = r.SYNTHETIC_FAILURES
+    with pytest.raises(AssertionError):
+        r.check_gate("\n".join([transcript(want), *after]), 1, want)
+    r.check_gate(transcript(want) + "\n\n", 1, want)                                  # blank lines are not output
+    with pytest.raises(AssertionError):                                                # a contradiction before it, too
+        r.check_gate(transcript(want, extra=["GATE: PASSED."]), 1, want)
+
+
+def test_cleanup_removes_nothing_once_the_daemon_can_no_longer_be_verified(tmp_path, capsys):
+    daemon = r.Daemon()
+    daemon.proc = SimpleNamespace(pid=7, poll=lambda: None)
+    daemon.verified = True                                                             # verified earlier in the run
+    (tmp_path / "docker.pid").write_text("999")
+    removed = []
+    with mock.patch.object(r, "WORK", tmp_path), mock.patch.object(r, "docker", return_value=str(tmp_path / "docker")), \
+            mock.patch.object(r, "sh", lambda *a, **k: removed.append(a)):
+        daemon.cleanup(["one", "two"])
+        assert removed == [] and daemon.verified is False and "cleanup skipped" in capsys.readouterr().out
+        (tmp_path / "docker.pid").write_text("7")
+        daemon.cleanup(["one", "two"])
+    assert [a[-1] for a in removed] == ["two", "one"]
+
+
 def test_only_the_named_check_may_go_either_way():
     want, either = r.RESTART_FAILURES, frozenset({r.LAYOUT})
     r.check_gate(transcript(want), 1, want, either=either)
