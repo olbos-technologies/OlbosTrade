@@ -41,6 +41,8 @@ CUTOVER_AUTHORIZED = False                     # constant: this module reports r
 APPROVAL_FILE = "/etc/olbos/cutover-approval"
 G2_FILE = Path(__file__).resolve().parent / "ibkr-destinations.primary.json"
 MAX_EVIDENCE_AGE = 15 * 60                     # seconds between assembly and judgement, and between a live read and assembly
+# The verified result of either reviewed apply path: ``firewall_apply.py``, or the compatibility install a br_netfilter host needs.
+FIREWALL_VERIFIED = ("applied_verified", "verified_quarantined")
 MAX_REHEARSAL_AGE = 24 * 3600
 MAX_G2_AGE = 24 * 3600
 MAX_APPROVAL_VALIDITY = 3600
@@ -136,7 +138,7 @@ def evaluate(evidence, *, now: float | None = None, g2_file: Path = G2_FILE) -> 
                 and (sg["management"] == "none" or _fp(sg["management"])))
         fw, pol = evidence["firewall"], evidence["approved_policy"]
         r.check("the applied firewall verified exactly the approved policy fingerprints",
-                isinstance(fw, dict) and set(fw) == {"status", "host", "namespace"} and fw["status"] == "applied_verified"
+                isinstance(fw, dict) and set(fw) == {"status", "host", "namespace"} and fw["status"] in FIREWALL_VERIFIED
                 and isinstance(pol, dict) and set(pol) == {"host", "namespace"} and _fp(pol["host"]) and _fp(pol["namespace"])
                 and fw["host"] == pol["host"] and fw["namespace"] == pol["namespace"])
         wg = evidence["write_guard"]

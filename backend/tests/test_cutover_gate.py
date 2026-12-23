@@ -250,3 +250,11 @@ def test_the_document_states_the_boundaries():
     for phrase in ("never authorises", "cutover_authorized=false", "Refusal means stop", "protective stops are never touched", "One fingerprint across the Hetzner",
                    "perm-id continuity", "within 15 minutes", "approved=<sha256", "never changes the gate's", "does not collect evidence"):
         assert phrase in doc, phrase
+
+
+@pytest.mark.parametrize("status,ready", [("verified_quarantined", True), ("rolled_back_quarantined", False),
+                                          ("containment_unverified", False), ("rollback_unverified", False), ("dry_run", False)])
+def test_the_compatibility_install_result_counts_only_when_verified(status, ready):
+    ev = build()
+    ev["firewall"]["status"] = status
+    assert judge(ev).ready is ready

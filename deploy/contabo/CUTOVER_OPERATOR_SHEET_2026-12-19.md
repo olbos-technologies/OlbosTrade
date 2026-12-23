@@ -531,13 +531,22 @@ reviewed procedure and approval; **never start the Gateway here**. Keep the back
 A reviewed sequence must resolve live endpoint identity checks before any backend start; no speculative container start is authorized. The password secret file must be a
 single-link file, root-owned, mode 0400/0600, in a root-owned directory, and its content is entered by the owner only (never in chat).
 
-**C4 — Firewall (dry run first).** `python3 deploy/contabo/firewall_apply.py --destinations deploy/contabo/ibkr-destinations.primary.json
---expected-inventory <reviewed inventory> --network-id ... --backend-id ... --holder-id ...` (full 64-hex ids) prints the plan digest and
-changes nothing. `<reviewed inventory>` is written by `python3 deploy/contabo/ibkr_endpoint_inventory.py --holder-id ... --backend-id ...
---out <new file in a root-only directory>` (read-only) and read by the owner before use. The owner reviews the digest, then (separately approved) the tool is enabled, a short-lived activation file bound to the
-digest is written, and `--execute --confirm <first 12 characters of the digest>` applies exactly three tables. Only `applied_verified` is
-success; `rolled_back` and `rollback_unverified` are stops (the latter means treat the firewall as unknown and re-audit by hand). The printed
-fingerprints are reviewed and recorded by the owner into `/etc/olbos/gateway-policy.fingerprint`; the tool never writes it.
+**C4 — Firewall, on this host (`br_netfilter` loaded).** `firewall_apply.py` does **not** apply here; use this order, which the CI rehearsal
+runs with synthetic containers. Every `--execute` needs its tool enabled by a reviewed change and the owner's approval. `<ids>` is
+`--holder-id … --backend-id … --gateway-id …` (full 64-hex). Drafts go in a new root-only directory, `/root/cutover-drafts` (0700).
+1. **Before anything attaches:** `quarantine_apply.py install` (dry run), then `--execute --confirm <12>`; `quarantine_apply.py status`.
+2. Start the holder (`HOLDER_START_PROCEDURE.md`), then attach the backend (C7). Both stay quarantined.
+3. `ibkr_endpoint_inventory.py --holder-id … --backend-id … --out /root/cutover-drafts/inventory.json`; the owner reads it.
+4. `ibkr_compatibility_install.py --destinations deploy/contabo/ibkr-destinations.primary.json --expected-inventory
+   /root/cutover-drafts/inventory.json <ids> --draft-activation /root/cutover-drafts/install`; the owner reads and installs the draft with the
+   printed `ln -T` command; then `--execute --confirm <first 12 of the sealed digest>`. Only `verified_quarantined` is success.
+5. `ibkr_compatibility_release_receipt.py <ids>`, then `--execute --confirm <12>`; the owner records the two printed fingerprints in
+   `/etc/olbos/gateway-policy.fingerprint` by hand.
+6. `quarantine_apply.py release <ids> --draft-activation /root/cutover-drafts/release`; install the draft; dry run; then
+   `--execute --confirm <12>`. Only `released_verified` is success.
+
+Any other result is a stop. After a reboot or a Docker restart the Gateway stays down and nothing attaches until the quarantine is
+verified again.
 
 **C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
 `cdc1`; see `G2_ALLOWLIST_OPTIONS.md`), not live login sufficiency. Seed the NEW external Gateway settings volume before Gateway creation in C3,
