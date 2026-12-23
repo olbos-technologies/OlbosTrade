@@ -543,7 +543,8 @@ runs with synthetic containers. Every `--execute` needs its tool enabled by a re
 5. `ibkr_compatibility_release_receipt.py <ids>`, then `--execute --confirm <12>`; the owner records the two printed fingerprints in
    `/etc/olbos/gateway-policy.fingerprint` by hand.
 6. `quarantine_apply.py release <ids> --draft-activation /root/cutover-drafts/release`; install the draft; dry run; then
-   `--execute --confirm <12>`. Only `released_verified` is success.
+   `--execute --confirm <12>`. Only `released_verified` is success. Keep the printed `release evidence:` JSON: C9 needs it as
+   `firewall.release`, beside the install's `status`, `host` and `namespace`.
 
 Any other result is a stop. After a reboot or a Docker restart the Gateway stays down and nothing attaches until the quarantine is
 verified again.
