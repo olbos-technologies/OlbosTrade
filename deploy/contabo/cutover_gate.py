@@ -41,6 +41,7 @@ CUTOVER_AUTHORIZED = False                     # constant: this module reports r
 APPROVAL_FILE = "/etc/olbos/cutover-approval"
 G2_FILE = Path(__file__).resolve().parent / "ibkr-destinations.primary.json"
 MAX_EVIDENCE_AGE = 15 * 60                     # seconds between assembly and judgement, and between a live read and assembly
+MAX_RELEASE_AGE = 4 * 3600                     # a quarantine release older than this belongs to some earlier attempt
 MAX_REHEARSAL_AGE = 24 * 3600
 MAX_G2_AGE = 24 * 3600
 MAX_APPROVAL_VALIDITY = 3600
@@ -86,6 +87,22 @@ def _verdict_ok(v, suffix) -> bool:
             and v.get("account_suffix") == suffix and v.get("full_protection_verified") is False
             and isinstance(v.get("positions"), int) and isinstance(v.get("resting_orders"), int)
             and v.get("unprotected_positions") == [] and v.get("orphan_orders") == [])
+
+
+def _firewall_shape(fw) -> bool:
+    """``firewall_apply.py``'s result, or the compatibility install's (a br_netfilter host) with its release record."""
+    if not isinstance(fw, dict):
+        return False
+    keys = {"applied_verified": {"status", "host", "namespace"}, "verified_quarantined": {"status", "host", "namespace", "release"}}
+    return isinstance(fw.get("status"), str) and set(fw) == keys.get(fw["status"])
+
+
+def _released(fw, first_read_at, now) -> bool:
+    record = fw.get("release")
+    return (isinstance(record, dict) and set(record) == {"status", "state", "host", "namespace", "released_at"}
+            and record["status"] == "released_verified" and _fp(record["state"])
+            and record["host"] == fw.get("host") and record["namespace"] == fw.get("namespace")
+            and _fresh(record["released_at"], now, MAX_RELEASE_AGE) and record["released_at"] <= first_read_at)
 
 
 def canonical(evidence) -> str:
@@ -136,9 +153,12 @@ def evaluate(evidence, *, now: float | None = None, g2_file: Path = G2_FILE) -> 
                 and (sg["management"] == "none" or _fp(sg["management"])))
         fw, pol = evidence["firewall"], evidence["approved_policy"]
         r.check("the applied firewall verified exactly the approved policy fingerprints",
-                isinstance(fw, dict) and set(fw) == {"status", "host", "namespace"} and fw["status"] == "applied_verified"
-                and isinstance(pol, dict) and set(pol) == {"host", "namespace"} and _fp(pol["host"]) and _fp(pol["namespace"])
+                _firewall_shape(fw) and isinstance(pol, dict) and set(pol) == {"host", "namespace"} and _fp(pol["host"]) and _fp(pol["namespace"])
                 and fw["host"] == pol["host"] and fw["namespace"] == pol["namespace"])
+        if isinstance(fw, dict) and fw.get("status") == "verified_quarantined":
+            # The compatibility install ends quarantined, so its result alone does not show that traffic was ever allowed.
+            r.check("the quarantine was released and verified for those fingerprints, recently and before the Contabo reads",
+                    cb_ok and _released(fw, reads[0]["read_at"], now))
         wg = evidence["write_guard"]
         r.check("broker writes are still off and the manual-start marker is present (activation is a separate approval)",
                 isinstance(wg, dict) and set(wg) == {"writes_enabled", "marker_present"} and wg["writes_enabled"] is False and wg["marker_present"] is True)

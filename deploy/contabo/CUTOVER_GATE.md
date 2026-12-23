@@ -15,7 +15,7 @@ cancelling, modifying or creating an order to make the gate pass, and protective
 | `order_screen` | the order-layout screen's result (PR #356; it must carry the snapshot `fingerprint`) | passed, same fingerprint, same position count, no authority claimed |
 | `attestation` | `protection` block from the same route, with the operator's fresh attestation | `attested_protected` on that fingerprint, or `no_positions` for a flat account |
 | `startup_gate` | the gate's failed checks (excluding its own unconditional last check) and the accepted-management digest | no problem; management `none` or a digest |
-| `firewall`, `approved_policy` | the firewall apply tool's result and the owner-recorded approved fingerprints | `applied_verified`, host and namespace equal the approved ones |
+| `firewall`, `approved_policy` | the firewall apply tool's result and the owner-recorded approved fingerprints | `applied_verified` (or, on a `br_netfilter` host, the compatibility install's `verified_quarantined`), host and namespace equal the approved ones; on that second path also `release`: the JSON on the `release evidence:` line `quarantine_apply.py release` prints, with the same fingerprints, under 4 h old and before the first Contabo read |
 | `write_guard` | the backend's write-guard status | writes **off**, manual-start marker **present** |
 | `rehearsal` | the final rehearsal record | recent (24 h); restore, rollback, backup verified; Hetzner unchanged |
 | `g2` | the destination record's SHA-256, re-verification time and addresses | the reviewed file's hash, re-verified within 24 h, `["8.17.22.31"]` only |

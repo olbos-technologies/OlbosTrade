@@ -770,3 +770,17 @@ def test_the_command_line_drafts_only_for_release(monkeypatch, capsys):
         with pytest.raises(SystemExit):
             qa.main([command, "--draft-activation", "/x"])
     assert "--draft-activation belongs to release" in capsys.readouterr().err
+
+
+def test_a_verified_release_prints_the_record_the_cutover_gate_takes(tmp_path, monkeypatch):
+    host, _, put, _ = rig(tmp_path, monkeypatch)
+    out, verified = do_release(host, put, tmp_path)
+    lines = [line for line in out.lines if line.startswith(qa.EVIDENCE_PREFIX)]
+    record = json.loads(lines[0].removeprefix(qa.EVIDENCE_PREFIX))
+    approved = gate._approved(pathlib.Path(gate.APPROVED_POLICY).read_text().strip())
+    assert len(lines) == 1 and record == {"status": "released_verified", "state": verified, "host": approved["host"],
+                                          "namespace": approved["namespace"], "released_at": NOW}
+    (tmp_path / "again").mkdir()
+    again, _, put_again, _ = rig(tmp_path / "again", monkeypatch)
+    out, _ = do_release(again, put_again, tmp_path / "again", execute=False)
+    assert not [line for line in out.lines if line.startswith(qa.EVIDENCE_PREFIX)]

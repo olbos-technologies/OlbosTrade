@@ -250,3 +250,39 @@ def test_the_document_states_the_boundaries():
     for phrase in ("never authorises", "cutover_authorized=false", "Refusal means stop", "protective stops are never touched", "One fingerprint across the Hetzner",
                    "perm-id continuity", "within 15 minutes", "approved=<sha256", "never changes the gate's", "does not collect evidence"):
         assert phrase in doc, phrase
+
+
+def compatibility(release=None, **over):
+    """Evidence from the br_netfilter path: the install's result plus the release record."""
+    ev = build()
+    record = {"status": "released_verified", "state": "c" * 64, "host": "a" * 64, "namespace": "b" * 64, "released_at": NOW - 900}
+    record.update(over)
+    ev["firewall"] = {"status": "verified_quarantined", "host": "a" * 64, "namespace": "b" * 64,
+                      "release": record if release is None else release}
+    return ev
+
+
+def test_the_compatibility_chain_is_ready_only_with_its_release():
+    assert judge(compatibility()).ready
+    ev = compatibility()
+    del ev["firewall"]["release"]
+    assert not judge(ev).ready
+
+
+@pytest.mark.parametrize("over", [{"status": "release_reverted"}, {"status": "dry_run"}, {"state": "c" * 12},
+                                  {"host": "d" * 64}, {"namespace": "d" * 64}, {"released_at": NOW - cg.MAX_RELEASE_AGE - 1},
+                                  {"released_at": NOW - 99}, {"released_at": NOW + 600}, {"released_at": "today"}, {"extra": 1}])
+def test_a_failed_stale_late_or_mismatched_release_is_refused(over):
+    assert not judge(compatibility(**over)).ready
+
+
+@pytest.mark.parametrize("release", [{}, "released_verified", []])
+def test_a_release_that_is_not_a_record_is_refused(release):
+    assert not judge(compatibility(release=release)).ready
+
+
+@pytest.mark.parametrize("status", ["rolled_back_quarantined", "containment_unverified", "rollback_unverified", "dry_run", None, []])
+def test_only_the_two_verified_apply_results_count(status):
+    ev = compatibility()
+    ev["firewall"]["status"] = status
+    assert not judge(ev).ready
