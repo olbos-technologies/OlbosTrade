@@ -38,7 +38,10 @@ def test_only_the_lock_is_replaced_and_the_locked_files_stay_locked():
 def test_no_script_or_unit_uses_the_overlay_by_itself():
     users = [p for p in (ROOT / "deploy").rglob("*") if p.suffix in (".sh", ".py", ".service", ".yml")
              and "ibkr-start.yml" in p.read_text(errors="ignore")]
-    assert users == [] and (ROOT / "deploy/contabo/gateway_start.py").is_file()
+    reader = ROOT / "deploy/contabo/gateway_start.py"
+    assert users == [reader]                           # it only reads the file, to compare a container's command with it
+    assert [l for l in reader.read_text().splitlines() if "REVIEWED_OVERLAY." in l] == [
+        '    _, marker, block = REVIEWED_OVERLAY.read_text().partition("    command:\\n      - |\\n")']
 
 
 @pytest.mark.parametrize("unlocked,password_ok,code,said", [("no", True, 1, "start-not-approved"), ("yes", False, 1, "password-file"),

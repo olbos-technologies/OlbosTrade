@@ -544,6 +544,10 @@ fingerprints are reviewed and recorded by the owner into `/etc/olbos/gateway-pol
 docker-compose.coolify.ibkr-start.yml --profile paper-handover create`, with the variables of `HOLDER_START_PROCEDURE.md` step 5. `create`
 starts nothing. The password file is owned by uid 1000 (the image user), mode 0400, in the root-only `/etc/olbos/secrets`.
 
+**This removes the lock.** Once created this way, a plain `docker start`, `compose up` or `compose start` runs the vendor even with
+`START_ENABLED` False and no approval or activation file: the Python gate does not intercept Docker. Never run any of them on the Gateway,
+never hand it to Coolify, and start it only with `gateway_start.py --execute`. Creating it is a separate owner decision.
+
 **C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
 `cdc1`; see `G2_ALLOWLIST_OPTIONS.md`), not live login sufficiency. Seed the NEW external Gateway settings volume before Gateway creation in C3,
 using the reviewed `gateway_settings_seed.py` procedure (dry run first, then separately approved `--execute --confirm <volume name>`, require `seeded_verified`).

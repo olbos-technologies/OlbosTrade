@@ -1,7 +1,9 @@
 # OFF BY DEFAULT. Overlay that replaces the Gateway's unconditional startup lock with the vendor entrypoint. Nothing references it:
 #   docker compose -f docker-compose.coolify.ibkr-isolated.yml -f docker-compose.coolify.ibkr-start.yml --profile paper-handover create
 # Use it only on the owner's separate approval, at CREATE time (a later recreate changes the container id that every approval
-# binds). It starts nothing. A start still needs `gateway_start.py` (START_ENABLED, the owner's activation, a passing gate).
+# binds). `create` starts nothing, BUT a container created with both flags yes is unlocked: a plain `docker start`, `compose up` or
+# `compose start` would run the vendor with no gate, approval or activation. The checks in `gateway_start.py` are the only approved way
+# to start it; they do not intercept Docker.
 # The checks are the base command's, unchanged; a test derives this block from the base file and fails on any other difference.
 services:
   ibkr-gateway:
