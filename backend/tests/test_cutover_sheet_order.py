@@ -69,15 +69,12 @@ def test_a_failed_login_never_defaults_to_restarting_the_old_database():
 
 
 def test_the_sheets_queries_use_columns_that_exist():
-    """The freeze scripts asked for position_claims.status; the column is `state`, so the check failed on the live database."""
+    """The freeze scripts asked for position_claims.status, which does not exist, so the check failed on the live database."""
     from app.models.execution_event import ExecutionEvent
-    from app.models.position_claim import UNRESOLVED_STATES, PositionClaim
+    from app.models.position_claim import PositionClaim
 
-    text = pathlib.Path(__file__).resolve().parents[2].joinpath("deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md").read_text()
-    claims = re.findall(r"from position_claims where (\w+) in \(([^)]*)\)", text)
-    assert len(claims) == 2                                                      # A3b and A4
-    for column, states in claims:
-        assert column in PositionClaim.__table__.columns
-        assert {s.strip("' ") for s in states.split(",")} == set(UNRESOLVED_STATES)
-    column, by = re.search(r"select (\w+) from execution_events where kind='mode_change' order by (\w+) desc", text).groups()
+    claims = re.findall(r"from position_claims where (.*?)\"", SHEET)
+    assert claims == ["coalesce(submitted_at, claimed_at) > now() - interval '7 days'"] * 2      # A3b and A4: recent claims in ANY state
+    assert {"submitted_at", "claimed_at"} <= set(PositionClaim.__table__.columns.keys())
+    column, by = re.search(r"select (\w+) from execution_events where kind='mode_change' order by (\w+) desc", SHEET).groups()
     assert {column, by, "kind"} <= set(ExecutionEvent.__table__.columns.keys())

@@ -421,17 +421,19 @@ sampler and the watchdog (which A5 disables) are expected. **Then take S1 and co
 bash a2-snapshot.sh S1      # then the owner writes S1-positions.txt from the IBKR app
 bash a-compare.sh S0 S1
 ```
-and, twice, a minute apart, confirm nothing is in flight:
+and, twice, a minute apart, confirm nothing is in flight. A claim whose outcome was never confirmed stays in the table for good on IBKR,
+so the check refuses any claim from the last 7 days, in any state, not old ones (on 2026-12-24 there were 11, all from 13 to 16 October;
+the owner's read of the whole account showed only protective orders). Never release a claim to make this pass; old ones move unchanged.
 ```bash
 # FILE: a3b-quiesce.sh
 set -euo pipefail
 for i in 1 2; do
   n=$(docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
-      "select count(*) from position_claims where state in ('submitted','unknown')")
-  test "$n" = 0 || { echo "HARD STOP: $n unresolved claim(s)" >&2; exit 1; }
+      "select count(*) from position_claims where coalesce(submitted_at, claimed_at) > now() - interval '7 days'")
+  test "$n" = 0 || { echo "HARD STOP: $n order claim(s) from the last 7 days" >&2; exit 1; }
   [ "$i" = 2 ] || sleep 60
 done
-echo "no unresolved claims, twice"
+echo "no recent order claims, twice"
 ```
 
 **Before A4:** `bash read-reconciliation.sh hetzner` (must be authoritative; this is the `hetzner` evidence section), then
@@ -450,9 +452,9 @@ live=$(awk '$2!="exited" && $2!="created" {print $1 " " $2}' <<<"$listing")    #
 if grep -qE 'backend|frontend|caddy' <<<"$live"; then echo "HARD STOP: an application container is not stopped: $(grep -E 'backend|frontend|caddy' <<<"$live")" >&2; exit 1; fi
 grep -qx 'olbostrade-db running' <<<"$live" || { echo "HARD STOP: db is not running" >&2; exit 1; }
 n=$(docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
-    "select count(*) from position_claims where state in ('submitted','unknown')")
+    "select count(*) from position_claims where coalesce(submitted_at, claimed_at) > now() - interval '7 days'")
 test "$n" = 0
-echo "backend stopped; db up; no unresolved claims"
+echo "backend stopped; db up; no recent order claims"
 ```
 The script refuses if any running container's name still contains `backend`, `frontend` or `caddy`, and if the database is not up. The owner now
 takes **S2** from the IBKR app (`S2-orders.txt`, `S2-positions.txt`) and runs `bash a-compare.sh S0 S2`.
