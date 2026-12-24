@@ -17,6 +17,14 @@ from typing import Any
 from app.services import authoritative_reconciliation as ar
 
 
+def _contract_identity(row: dict) -> tuple:
+    """IBKR sends right "?" on a non-option ORDER and nothing on its position (seen 2026-12-23); on options "?" stays a mismatch."""
+    right = row.get("right")
+    if right == "?" and row.get("sec_type") not in ar.OPTION_SEC_TYPES:
+        right = None
+    return (row.get("symbol"), row.get("sec_type"), row.get("expiry"), row.get("strike"), right)
+
+
 def _plain_take_profit(order: dict) -> bool:
     price = ar._num(order.get("limit_price"), 0.0, ar._MAX_PRICE)
     return (order["order_type"] == "LMT" and order["status"] in ar.ACTIVE_STATUSES and price is not None and price > 0.0
@@ -57,8 +65,7 @@ def screen(snapshot: Any, expected_account: str) -> dict:
                 reasons.add("orphan_resting_order")
                 continue
             by_contract[key].append(order)
-            if any(order.get(f) != position.get(f) for f in
-                   ("symbol", "sec_type", "expiry", "strike", "right")):
+            if _contract_identity(order) != _contract_identity(position):
                 reasons.add("contract_metadata_mismatch")
             qty = Decimal(str(position["quantity"]))
             if order["action"] != ("SELL" if qty > 0 else "BUY"):
