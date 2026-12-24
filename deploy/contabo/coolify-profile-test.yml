@@ -24,11 +24,11 @@ services:
     <<: *idle
     profiles: [commission]
     environment:
-      PROFILE_TEST_APPROVED: "${PROFILE_TEST_APPROVED:-no}"
+      PROFILE_TEST_VALUE: "${COMPOSE_PROFILES:-no}"
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        test "$$PROFILE_TEST_APPROVED" = yes || { echo "PROFILE TEST FAILED: runtime variable not passed" >&2; exit 1; }
+        test "$$PROFILE_TEST_VALUE" = commission || { echo "PROFILE TEST FAILED: runtime variable not passed" >&2; exit 1; }
         set -- /sys/class/net/*
         test "$$#" -eq 2 || { echo "PROFILE TEST FAILED: unexpected network; Raw Compose is not in effect" >&2; exit 1; }
         test -d /host-olbos || { echo "PROFILE TEST FAILED: read-only bind missing" >&2; exit 1; }
