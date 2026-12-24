@@ -47,7 +47,7 @@ def main():
     digest12 = dry.lines[0].split()[2].rstrip(";")
     out = qa.install(read, execute=True, confirm="0" * 12, enabled=True, run_dir=work)
     assert out.status == "refused" and qa.state(read, None) == "absent"
-    out = qa.install(read, execute=True, confirm=digest12, enabled=None, run_dir=work)
+    out = qa.install(read, execute=True, confirm=digest12, enabled=False, run_dir=work)
     assert out.status == "refused" and "LIFECYCLE_ENABLED is False" in "\n".join(out.lines)
     out = qa.install(read, execute=True, confirm=digest12, enabled=True, run_dir=work)
     assert out.status == "installed_verified", out.lines

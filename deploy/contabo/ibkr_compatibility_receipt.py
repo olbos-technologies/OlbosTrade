@@ -20,7 +20,7 @@ import ibkr_compatibility_scratch as scratch
 import ibkr_compatibility_transaction as tx
 import ibkr_compatibility_adapter as adapter
 
-PUBLICATION_ENABLED = False
+PUBLICATION_ENABLED = True  # switched on for the cutover; --execute still needs the owner's confirmation and activation
 DRAFT_NAME = "compatibility-review.draft.json"
 MAX_FIELD = 65536
 MAX_DRAFT = 4 * MAX_FIELD

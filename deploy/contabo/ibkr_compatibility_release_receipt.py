@@ -9,8 +9,7 @@ It then creates, without ever overwriting, the filter baseline, the owned-chain 
 (release refuses until all three exist). It never writes the approved-policy fingerprints (it prints them for the owner to
 record by a separate act), never releases the quarantine and never starts a container.
 
-DISABLED IN THIS REVISION: ``ibkr_compatibility_receipt.PUBLICATION_ENABLED`` is False, and the command line cannot pass
-``enabled``; flipping it is a reviewed change that needs the owner's separate approval. With it False this only checks.
+ENABLED FOR THE CUTOVER (``ibkr_compatibility_receipt.PUBLICATION_ENABLED``). Without ``--execute`` this only checks.
 A partial publication is left in place (release stays impossible without the binding) and needs review by hand.
 """
 from __future__ import annotations

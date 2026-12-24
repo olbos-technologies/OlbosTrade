@@ -190,8 +190,8 @@ def do_release(host, put, tmp_path, *, enabled=True, execute=True, confirm=None,
 
 # ── the constant, the allowlist and what the tool can touch ──────────────────────────────────────────────────────────
 
-def test_the_lifecycle_ships_disabled():
-    assert qa.LIFECYCLE_ENABLED is False
+def test_the_lifecycle_is_switched_on():
+    assert qa.LIFECYCLE_ENABLED is True
 
 
 def test_the_command_allowlist_is_exact():
@@ -248,7 +248,7 @@ def test_status_is_read_only_and_reports_the_state_and_members(tmp_path, monkeyp
 
 def test_install_is_disabled_by_default_and_a_dry_run_changes_nothing(tmp_path, monkeypatch):
     host, _, _, run_dir = rig(tmp_path, monkeypatch, quarantined=False)
-    out = qa.install(host, execute=True, confirm="x" * 12, run_dir=str(run_dir))                   # enabled=None -> LIFECYCLE_ENABLED False
+    out = qa.install(host, execute=True, confirm="x" * 12, enabled=False, run_dir=str(run_dir))
     assert out.status == "refused" and "LIFECYCLE_ENABLED is False" in "\n".join(out.lines)
     assert host.tables == {t: None for t in qa.TABLES}
     dry = qa.install(host, execute=False, enabled=True, run_dir=str(run_dir))
@@ -341,7 +341,7 @@ def test_a_fully_verified_release_deletes_only_the_two_tables_and_reverifies(tmp
 
 def test_release_is_disabled_by_default_and_a_dry_run_changes_nothing(tmp_path, monkeypatch):
     host, _, put, _ = rig(tmp_path, monkeypatch)
-    out, _ = do_release(host, put, tmp_path, enabled=None)
+    out, _ = do_release(host, put, tmp_path, enabled=False)
     assert out.status == "refused" and "LIFECYCLE_ENABLED is False" in "\n".join(out.lines) and host.tables == GOOD_BY_KEY
     out, _ = do_release(host, put, tmp_path, execute=False)
     assert out.status == "dry_run" and host.tables == GOOD_BY_KEY
@@ -571,10 +571,10 @@ def test_the_real_nft_lab_is_wired_into_ci_and_stays_synthetic():
         assert banned not in lab
 
 
-def test_the_start_firewall_and_gate_locks_are_untouched_by_this_tool():
+def test_the_unused_firewall_lock_stays_off_and_this_tool_leaves_the_gate_alone():
     import firewall_apply
     import gateway_start
-    assert gateway_start.START_ENABLED is False and firewall_apply.APPLY_ENABLED is False and qa.LIFECYCLE_ENABLED is False
+    assert firewall_apply.APPLY_ENABLED is False
     for module in ("firewall_apply.py", "gateway_start.py", "gateway_startup_gate.py"):
         assert "quarantine_apply" not in (pathlib.Path(qa.__file__).parent / module).read_text()
 

@@ -2,7 +2,7 @@
 """Disposable rehearsal of the private-path sequence with a REAL Docker daemon, real nft/iptables and the real tools.
 
 Containers are synthetic (a busybox image): no vendor image, no credentials, no database, no external interface. The tools are
-copied into the disposable environment and their disable flags are switched on IN THAT COPY ONLY; each flip must match exactly
+copied into the disposable environment and the flags still off (boot, recovery) are switched on IN THAT COPY ONLY; each flip must match exactly
 once. The repository stays disabled. The command-line tools are then driven as the owner would drive them.
 
 It must run as root inside private network and mount namespaces (``unshare --net --mount --propagation private``). Safety does
@@ -36,9 +36,8 @@ SOCKET = "unix:///var/run/docker.sock"          # the path the real tools use; i
 DOCKER = ["docker", "--host", SOCKET]
 CLEAN_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": str(WORK / "home"),
              "DOCKER_CONFIG": str(WORK / "home" / "docker")}
-FLAGS = (("quarantine_apply.py", "LIFECYCLE_ENABLED"), ("quarantine_boot.py", "BOOT_QUARANTINE_ENABLED"),
-         ("ibkr_compatibility_install.py", "LIVE_APPLY_ENABLED"), ("ibkr_compatibility_receipt.py", "PUBLICATION_ENABLED"),
-         ("ibkr_compatibility_journal.py", "LIVE_RECOVERY_ENABLED"))
+# Only the switches still off in the repository (boot and recovery); the others run exactly as committed.
+FLAGS = (("quarantine_boot.py", "BOOT_QUARANTINE_ENABLED"), ("ibkr_compatibility_journal.py", "LIVE_RECOVERY_ENABLED"))
 OVERLAID = (pathlib.Path("/etc"), pathlib.Path("/var/lib"))
 HOST_STATE = (pathlib.Path("/etc/olbos"), pathlib.Path("/var/lib/olbos"))
 DRAFTS = pathlib.Path("/etc/olbos-rehearsal-drafts")      # beside /etc/olbos (same filesystem for ``ln``), inside the overlay

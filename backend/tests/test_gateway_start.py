@@ -104,10 +104,10 @@ def text(out):
 text_of = text
 
 
-def test_the_module_ships_disabled_and_the_gate_still_never_authorises():
-    assert gs.START_ENABLED is False
+def test_the_module_is_switched_on_and_the_gate_still_never_authorises():
+    assert gs.START_ENABLED is True
     src = pathlib.Path(gs.__file__).read_text()
-    assert re.search(r"(?m)^START_ENABLED = False\b", src)
+    assert re.search(r"(?m)^START_ENABLED = True\b", src)
     assert g.START_LABEL in g.gate.__code__.co_consts or "START_LABEL" in g.gate.__code__.co_names
 
 
@@ -126,11 +126,11 @@ def test_a_dry_run_verifies_but_never_acts(tmp_path):
     assert out.status == "refused" and act.calls == [] and "DRY RUN" in text(out)
 
 
-def test_disabled_in_this_revision_even_with_everything_else_valid(tmp_path):
+def test_the_switch_off_still_refuses_with_everything_else_valid(tmp_path):
     w, f = world(tmp_path)
     act = Actor(w)
     out = gs.start(w, act, execute=True, confirm=GW_FULL[:12], clock=lambda: NOW, owner_uid=UID, readlink=make_readlink(),
-                   activation_file=write_activation(tmp_path, w, f), **f)           # enabled=None -> START_ENABLED (False)
+                   activation_file=write_activation(tmp_path, w, f), enabled=False, **f)
     assert out.status == "refused" and act.calls == [] and "disabled in this revision" in text(out)
 
 

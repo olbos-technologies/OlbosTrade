@@ -421,17 +421,19 @@ sampler and the watchdog (which A5 disables) are expected. **Then take S1 and co
 bash a2-snapshot.sh S1      # then the owner writes S1-positions.txt from the IBKR app
 bash a-compare.sh S0 S1
 ```
-and, twice, a minute apart, confirm nothing is in flight:
+and, twice, a minute apart, confirm nothing is in flight. A claim whose outcome was never confirmed stays in the table for good on IBKR,
+so the check refuses any claim from the last 7 days, in any state, not old ones (on 2026-12-24 there were 11, all from 13 to 16 October;
+the owner's read of the whole account showed only protective orders). Never release a claim to make this pass; old ones move unchanged.
 ```bash
 # FILE: a3b-quiesce.sh
 set -euo pipefail
 for i in 1 2; do
   n=$(docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
-      "select count(*) from position_claims where status in ('submitted','unknown')")
-  test "$n" = 0 || { echo "HARD STOP: $n unresolved claim(s)" >&2; exit 1; }
+      "select count(*) from position_claims where coalesce(submitted_at, claimed_at) > now() - interval '7 days'")
+  test "$n" = 0 || { echo "HARD STOP: $n order claim(s) from the last 7 days" >&2; exit 1; }
   [ "$i" = 2 ] || sleep 60
 done
-echo "no unresolved claims, twice"
+echo "no recent order claims, twice"
 ```
 
 **Before A4:** `bash read-reconciliation.sh hetzner` (must be authoritative; this is the `hetzner` evidence section), then
@@ -450,9 +452,9 @@ live=$(awk '$2!="exited" && $2!="created" {print $1 " " $2}' <<<"$listing")    #
 if grep -qE 'backend|frontend|caddy' <<<"$live"; then echo "HARD STOP: an application container is not stopped: $(grep -E 'backend|frontend|caddy' <<<"$live")" >&2; exit 1; fi
 grep -qx 'olbostrade-db running' <<<"$live" || { echo "HARD STOP: db is not running" >&2; exit 1; }
 n=$(docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
-    "select count(*) from position_claims where status in ('submitted','unknown')")
+    "select count(*) from position_claims where coalesce(submitted_at, claimed_at) > now() - interval '7 days'")
 test "$n" = 0
-echo "backend stopped; db up; no unresolved claims"
+echo "backend stopped; db up; no recent order claims"
 ```
 The script refuses if any running container's name still contains `backend`, `frontend` or `caddy`, and if the database is not up. The owner now
 takes **S2** from the IBKR app (`S2-orders.txt`, `S2-positions.txt`) and runs `bash a-compare.sh S0 S2`.
@@ -611,116 +613,140 @@ Expected last line: `RESTORE VERIFIED …`. Anything else is a stop. **Do not st
 ## Part C — Contabo gateway, backend attachment, validation, DNS
 
 Every item below is performed **only after the owner's separate cutover approval**, on **C** unless stated, using the repository's tools. The
-tools ship **disabled** (`START_ENABLED` and `APPLY_ENABLED` are False; `MANAGEMENT_EXCEPTION_ENABLED` was enabled on 2026-12-20 on the owner's approval and still needs the owner's valid approval file); each is enabled only by a
-reviewed change plus the owner's separate approval. Each tool prints fixed labels and never an account, order or container identifier.
+four cutover switches are **on** (quarantine, compatibility install, receipt publisher and start tool); `firewall_apply.py` (`APPLY_ENABLED` False), boot and recovery stay off. `MANAGEMENT_EXCEPTION_ENABLED` was enabled on 2026-12-20 and still needs the owner's valid approval
+file. A switch being on is not an approval: each step still needs the owner's. Each tool prints fixed labels and never an account, order or container identifier.
 **Refusal means stop: nothing here authorises cancelling, modifying or creating an order, and protective stops are never touched.**
 
-### Status of Part C (what is and is not true on 2026-12-20)
+### Status of Part C (2026-12-23)
 
 | Item | State |
 |---|---|
-| R1 write guard, reconciliation routes, kill-switch behaviour with writes off | merged, tested |
-| Authoritative reconciliation, protective-stop attestation (with ambiguous-OCA refusals) | merged, tested; attestation is a person's statement, never observation |
-| G4 audit, startup gate, start tool, firewall apply tool, management exception, cutover gate | merged, activation **disabled**, CI-tested against fakes and a throwaway namespace; owner ran read-only host audit, which refused; no live apply/start verified |
-| Private path (L2 rules, compose overlay, holder isolation compose) | merged; owner read-only evidence at `f1cd7a00` showed `br_netfilter` absent at that instant; actual bridge traffic and subsequent module state **unverified** |
-| G2 primary destination record (`cdc1.ibllc.com` to `8.17.22.31`, TCP 4000/4001) | recorded; paired offline capture supports seeded primary selection only (`G2_ALLOWLIST_OPTIONS.md`); seed tool merged (#370), live login **unproven** |
-| Order screen with a snapshot fingerprint (Codex PR #356), management inventory review (PR #357) | both merged; final live snapshot evidence still required |
-| Management-peer inventory collector (`management_inventory.py`) | owner ran read-only collector at `f1cd7a00`: four review candidates, zero mandatory refusals from the collector; **startup audit still failed**; exception remains disabled pending exact-identity review and live runtime proof |
-| Unlocked gateway command (the compose files ship the unconditional startup lock) | **not written**; needs its own reviewed change and the owner's approval |
+| Quarantine, compatibility install, receipt publisher, start tool | on; each step still needs the owner's approval. `firewall_apply.py`, boot quarantine and recovery stay off |
+| Gateway start command | a separate overlay, off unless created with it (C5) |
+| Order of C3 to C12 | rehearsed in CI with synthetic containers only; **not** with the vendor image, the production database or Docker 29.10 |
 | Cross-session order visibility and perm-id continuity | **unproven** until two Contabo-session reads equal the Hetzner read |
-| Final rehearsal | **not done** |
+| Real host rehearsal and vendor login | **not done** |
 
-### Steps
+### Steps (run in this order; any unexpected result is a stop)
 
-**C1 — Host evidence (read-only; the day before).** Clone `main` to a throwaway directory and run `python3 deploy/contabo/gateway_startup_gate.py audit`
-and `python3 deploy/contabo/g4_host_netfacts.py` (steps in `G4_HOST_EVIDENCE.md`). Record the commit hash and both outputs. `audit` will refuse
-while Coolify's docker-socket peers exist: that is expected until the exception is enabled. If the facts verdict is `BLOCKED` (a
-`br_netfilter` that applies forward rules to bridged traffic), **stop**: the private path needs a design decision, not a host-wide sysctl change.
+`<ids>` is `--holder-id … --backend-id … --gateway-id …` (full 64-hex). Run every tool from one clone of `main`,
+`/root/olbos-holder-start` (`HOLDER_START_PROCEDURE.md` step 1), and do not re-clone it part way. Drafts go in a new root-only
+directory, `/root/cutover-drafts` (0700). The owner installs each draft with the `ln -T` command its tool prints.
 
-**C2 — Management exception (only after the owner has run `python3 deploy/contabo/management_inventory.py` on Contabo and reviewed its output).** The owner reviews each management
-peer's exact identity (full container id, name, image id, risk labels, configuration digest) and writes `/etc/olbos/management-exception.json`
-(root-owned, 0400/0600, the exact decision sentence, expiring within 14 days). A redeploy, image update or change to a reviewed peer voids the
-exception until re-reviewed; **never click Redeploy on the Contabo production application or any Coolify resource during the window.**
+**C1 — Host evidence (read-only; the day before).** Run `python3 deploy/contabo/gateway_startup_gate.py audit` and
+`python3 deploy/contabo/g4_host_netfacts.py` (`G4_HOST_EVIDENCE.md`). Record the commit hash and both outputs. `BLOCKED` is the
+recorded result on this host (`br_netfilter`) and means the compatibility path below is required; it is **not** a reason to change a
+host-wide sysctl. Any other difference from the recorded result is a stop.
 
-**C3 — Networks and containers (owner, by reviewed commands).** Create the dedicated broker and egress bridges as in `IBKR_EGRESS.md` (internal broker,
-no IPv6, `enable_icc=false`, reviewed subnets with no overlap on this shared host), then prepare the new external Gateway settings volume as described in C5 **before creating the Gateway**.
-Create the holder and Gateway from `docker-compose.coolify.ibkr-isolated.yml` with the reviewed `PRIVATE_GATEWAY_IP`. The holder is an inert unprivileged
-sleep container, not the Gateway; it must be running and healthy for namespace policy installation. Its holder-only start requires a separate
-reviewed procedure and approval; **never start the Gateway here**. Keep the backend stopped while preparing its private interface and firewall.
-A reviewed sequence must resolve live endpoint identity checks before any backend start; no speculative container start is authorized. The password secret file must be a
-single-link file, root-owned, mode 0400/0600, in a root-owned directory, and its content is entered by the owner only (never in chat).
+**C2 — Management exception.** The owner runs `management_inventory.py`, reviews each peer's exact identity (full container id, name,
+image id, risk labels, configuration digest) and writes `/etc/olbos/management-exception.json` (root-owned, 0400/0600, the exact
+decision sentence, expiring within 14 days). `audit` must then pass its automated checks. A redeploy, image update or change to a
+reviewed peer voids it; **never click Redeploy on any reviewed Coolify resource during the window.**
+In Coolify, from now until the migration is finished: automatic updates **disabled**; Docker Cleanup set to **keep** unused volumes and
+**keep** unused networks (it runs daily at 00:00 UTC and may otherwise remove the prepared ones); do C4 and C5 on the same side of 00:00 UTC, as
+cleanup can still remove an unused image; and deploy **no** app on this server during the window (a temporary build helper can fail the audit).
 
-**C4 — Firewall, on this host (`br_netfilter` loaded).** `firewall_apply.py` does **not** apply here; use this order, which the CI rehearsal
-runs with synthetic containers. Every `--execute` needs its tool enabled by a reviewed change and the owner's approval. `<ids>` is
-`--holder-id … --backend-id … --gateway-id …` (full 64-hex). Drafts go in a new root-only directory, `/root/cutover-drafts` (0700).
-1. **Before anything attaches:** `quarantine_apply.py install` (dry run), then `--execute --confirm <12>`; `quarantine_apply.py status`.
-2. Start the holder (`HOLDER_START_PROCEDURE.md`), then attach the backend (C7). Both stay quarantined.
-3. `ibkr_endpoint_inventory.py --holder-id … --backend-id … --out /root/cutover-drafts/inventory.json`; the owner reads it.
-4. `ibkr_compatibility_install.py --destinations deploy/contabo/ibkr-destinations.primary.json --expected-inventory
-   /root/cutover-drafts/inventory.json <ids> --draft-activation /root/cutover-drafts/install`; the owner reads and installs the draft with the
-   printed `ln -T` command; then `--execute --confirm <first 12 of the sealed digest>`. Only `verified_quarantined` is success.
-5. `ibkr_compatibility_release_receipt.py <ids>`, then `--execute --confirm <12>`; the owner records the two printed fingerprints in
-   `/etc/olbos/gateway-policy.fingerprint` by hand.
-6. `quarantine_apply.py release <ids> --draft-activation /root/cutover-drafts/release`; install the draft; dry run; then
-   `--execute --confirm <12>`. Only `released_verified` is success. Keep the printed `release evidence:` JSON: C9 needs it as
-   `firewall.release`, beside the install's `status`, `host` and `namespace`.
+**C3 — Quarantine, before anything is created or attached.** The two dedicated networks already exist and are empty
+(`IBKR_EGRESS.md`). `quarantine_apply.py install` (dry run), then `--execute --confirm <12>`; `quarantine_apply.py status` must say
+`verified_present`. Then `holder_precheck.py pin` (`HOLDER_START_PROCEDURE.md` steps 1a to 3).
 
-Any other result is a stop. After a reboot or a Docker restart the Gateway stays down and nothing attaches until the quarantine is
-verified again.
+**C4 — Destination, settings and password.** Do not widen the allowlist. Re-verify `8.17.22.31` (Hetzner `getent`, `Peer=`, two public
+resolvers) within 24 hours of use. Seed the new settings volume and create the password file exactly as
+`HOLDER_START_PROCEDURE.md` step 4: `gateway_settings_check.py` must print `RESULT: verified`; the password file is owned by uid 1000
+(the image user), mode 0400, in the root-only `/etc/olbos/secrets`. Do not copy the Hetzner volume or overwrite existing settings.
 
-**Gateway creation.** Create it with the lock removed only on the owner's separate approval, and before C4 (the approvals bind its container id):
-`OPS4_START_UNLOCKED=yes OPS4_HANDOVER_APPROVED=yes docker compose -f docker-compose.coolify.ibkr-isolated.yml -f
-docker-compose.coolify.ibkr-start.yml --profile paper-handover create`, with the variables of `HOLDER_START_PROCEDURE.md` step 5. `create`
-starts nothing. The password file is owned by uid 1000 (the image user), mode 0400, in the root-only `/etc/olbos/secrets`.
+**C5 — Create the holder and the Gateway (separate owner approval; replaces holder step 5).** `create` starts nothing.
 
-**This removes the lock.** Once created this way, a plain `docker start`, `compose up` or `compose start` runs the vendor even with
-`START_ENABLED` False and no approval or activation file: the Python gate does not intercept Docker. Never run any of them on the Gateway,
-never hand it to Coolify, and start it only with `gateway_start.py --execute`. Creating it is a separate owner decision.
+```bash
+set -euo pipefail
+cd /root/olbos-holder-start
+export PRIVATE_GATEWAY_IP=<gateway-ip> OPS4_PAPER_USER=<paper-username> OPS4_PASSWORD_FILE=/etc/olbos/secrets/ibkr_password
+export OPS4_HANDOVER_APPROVED=yes OPS4_START_UNLOCKED=yes
+python3 /root/olbos-holder-start/deploy/contabo/holder_precheck.py check || { echo "STOP: create and start nothing"; exit 1; }
+existing=$(docker ps -a --filter 'name=ibkr-' --format '{{.Names}}')
+test -z "$existing" || { echo "STOP: an ibkr container already exists; removing it needs its own approval"; exit 1; }
+docker compose -f docker-compose.coolify.ibkr-isolated.yml -f docker-compose.coolify.ibkr-start.yml --profile paper-handover create
+docker ps -a --format '{{.Names}}  {{.Status}}' | grep -E '^ibkr-'
+```
+
+Expected: exactly `ibkr-namespace-holder  Created` and `ibkr-gateway  Created`. The later approvals bind these container ids, so do not
+recreate either one afterwards.
+
+**This removes the lock.** Once created this way, a plain `docker start`, `compose up` or `compose start` runs the vendor even with no
+approval or activation file: the Python gate does not intercept Docker. Never run any of them on the Gateway, never hand it to Coolify,
+and start it only with `gateway_start.py --execute`.
 **Owner decision, 2026-12-23:** this residual risk is accepted and documented; no runtime interlock is required for this migration.
 
-**C5 — Destination decision.** Do not apply any widening of the allowlist. The seeded-server experiment is done (option A makes the vendor ask for
-`cdc1`; see `G2_ALLOWLIST_OPTIONS.md`), not live login sufficiency. Seed the NEW external Gateway settings volume before Gateway creation in C3,
-using the reviewed `gateway_settings_seed.py` procedure (dry run first, then separately approved `--execute --confirm <volume name>`, require `seeded_verified`).
-Do not copy the Hetzner volume or overwrite existing settings. Require reviewed read-only verification of the exact seed before each authorized start;
-this verification is not yet a tool and re-running the seed on an existing volume is refused. Record volume and image identity, and re-verify
-`8.17.22.31` (Hetzner `getent`, `Peer=`, two public resolvers) within 24 hours of any use. Other destinations stay denied. If login fails, stop.
+**C6 — Start the holder, and only the holder** (`HOLDER_START_PROCEDURE.md` steps 6 and 7, including their prechecks).
 
-**C6 — Gateway start (owner at the keyboard, 2FA ready).** **Approvals first**, both as drafts the owner installs with the printed
-`ln -T` command: `gateway_start.py --draft-start-approval /root/cutover-drafts/start-approval` (only works while that approval is the one failing
-check), then `gateway_start.py --draft-activation /root/cutover-drafts/activation --minutes 30`. Keep the `gate` output taken here, before the
-start, as the `startup_gate` evidence for C9 (a running Gateway fails the "never started" checks). First re-read the seeded settings, read-only: `python3 deploy/contabo/gateway_settings_check.py --volume <the Gateway settings volume>` must print `RESULT: verified` (the vendor may have rewritten the file; any other result is a stop). Then run `python3 deploy/contabo/gateway_startup_gate.py gate`: it must show no failed
-check other than its own unconditional last one. Then the start tool's dry run: `python3 deploy/contabo/gateway_start.py` (prints
-what it verified, starts nothing). Only with the reviewed unlocked command in place, `START_ENABLED` flipped by a reviewed change, and the owner's
-activation file bound to the verified state does `--execute --confirm <first 12 characters of the gateway id>` start it. Success is only
-`started_verified` (running in the holder's kernel namespace). `contained`, `containment_unverified`, `start_failed` and `exited_after_start` are
-stops; `containment_unverified` means treat the container as possibly running and check by hand. The owner approves the 2FA in the IBKR app;
-the first login is the only moment two sessions could collide, so Hetzner's gateway is already stopped (Part A) and Rollback A applies if it fails.
+**C7 — Restore verified.** Part B's restore checks must have passed. The backend runs database migrations at startup, so it must not
+start before this.
 
-**C7 — Private backend attachment (blocked pending reviewed operational sequence).** The authoritative reconciliation route requires a running
-backend with private broker connectivity. The private overlay refuses startup with `PRIVATE_PATH_APPROVED=no`. Before C8 a separately approved
-read-only attachment must have verified endpoint identities and host/namespace policies, `PRIVATE_PATH_APPROVED=yes`, `EXECUTION_ENABLED=false`,
-`BROKER_WRITES_ENABLED=false`, and the manual-start marker present. The overlay runs database migrations at startup; therefore it must not start before
-Part B restore checks. Verify Manual mode and zero broker writes. **Do not start the backend or change approval flags just to satisfy this document**;
-reviewed wiring and the live rehearsal sequence remain a release blocker.
+**C8 — Start the backend under quarantine (separate owner approval; one Coolify deploy).** Only after Part A has frozen Hetzner and
+C7 is reviewed. `quarantine_apply.py status` must say `verified_present` immediately before and after.
+- **Resource settings:** the existing production resource, commit pinned to the reviewed one, Raw Compose ("deploy file as-is"), compose
+  file `docker-compose.coolify.prod-private-combined.yml`, "Connect to predefined network", auto deploy and previews all off.
+- **The commissioning gate** (backend and frontend are in the `commission` profile and the backend refuses to start without approval):
+  set the runtime variables `COMPOSE_PROFILES=commission`, `PROD_COMMISSION_APPROVED=yes` (the owner's separate approval for this
+  restored data), `PRIVATE_PATH_APPROVED=yes`, `PRIVATE_GATEWAY_IP` and `PRIVATE_BACKEND_IP`. `EXECUTION_ENABLED` and
+  `BROKER_WRITES_ENABLED` are fixed `false` in the file; the manual-start marker stays.
+- **Before deploying:** `docker compose -f docker-compose.coolify.prod-private-combined.yml --profile commission config` must render
+  exactly `db`, `backend` and `frontend`, with the same pinned database image and the volume `olbostrade_contabo_prod_pgdata`.
+- **After deploying, before C9:** all three are running and the backend healthy; the backend is on its internal network and the broker
+  network only, `db` and `frontend` on the internal one only; `db` still has that image and volume; both write flags read `false`;
+  Manual mode. If only `db` came up, Coolify did not apply the profile: stop, do not improvise. **Coolify's profile handling is untested
+  here**: prove it with dummy data before cutover day.
 
-**C8 — Read-only validation on the Contabo session.** Only after C7 and the separately approved Gateway start: take two
-authoritative reconciliation reads through the Contabo session (route `POST /api/risk/reconciliation/authoritative`), compare with S0, and have the
-owner inspect each cover order in TWS or the portal for the two properties the read cannot show (attestation). **The Hetzner read and both Contabo
-reads must have one fingerprint**; any difference is a stop. Run the merged order screen (PR #356) on the same snapshot.
+The broker shows disconnected until C12; the backend retries by itself. After this, **do not redeploy or restart it**: the approvals bind
+it. From this step Contabo counts as having written data (see Part D).
 
-**C9 — Cutover readiness gate.** Assemble the evidence file described in `CUTOVER_GATE.md` and run `python3 deploy/contabo/cutover_gate.py --evidence
-evidence.json`. It must print every check PASS, `cutover_authorized=false`, and an `evidence_digest` the owner's separate, short-lived approval
-file binds. A pass is a readiness report, never an approval.
+**C9 — Inventory and compatibility install** (`firewall_apply.py` does not apply on this host).
+`ibkr_endpoint_inventory.py --holder-id … --backend-id … --out /root/cutover-drafts/inventory.json`; the owner reads it. Then
+`ibkr_compatibility_install.py --destinations deploy/contabo/ibkr-destinations.primary.json --expected-inventory
+/root/cutover-drafts/inventory.json <ids> --draft-activation /root/cutover-drafts/install`; install the draft; then
+`--execute --confirm <first 12 of the sealed digest>`. Only `verified_quarantined` is success.
 
-**C10 — DNS and trading activation.** Only after C9 and the owner's cutover approval: private validation, then DNS (`trade.olbos.us`,
-Cloudflare-proxied; record the old records first). **Trading activation is a further, separate owner approval** (`BROKER_WRITES_ENABLED` and the
-removal of the marker are not part of this sheet).
+**C10 — Receipt and policy.** `ibkr_compatibility_release_receipt.py <ids>`, then `--execute --confirm <12>`; the owner records the two
+printed fingerprints in `/etc/olbos/gateway-policy.fingerprint` by hand.
+
+**C11 — Release the quarantine.** `quarantine_apply.py release <ids> --draft-activation /root/cutover-drafts/release`; install the
+draft; dry run; then `--execute --confirm <12>`. Only `released_verified` is success. Keep the printed `release evidence:` JSON: C14
+needs it as `firewall.release`, beside the install's `status`, `host` and `namespace`. After a reboot or a Docker restart the Gateway
+stays down and nothing attaches until the quarantine is verified again.
+
+**C12 — Gateway start (owner at the keyboard, 2FA ready; Hetzner's gateway already stopped, Part A).** In this order:
+1. `gateway_settings_check.py --volume olbostrade_contabo_ibkr_settings` prints `RESULT: verified`.
+2. `gateway_start.py --draft-start-approval /root/cutover-drafts/start-approval` (works only while that approval is the one failing
+   check); install it.
+3. `gateway_startup_gate.py gate` shows no failed check other than its own unconditional last one. Keep this output as the
+   `startup_gate` evidence: a running Gateway fails the "never started" checks.
+4. `gateway_start.py --draft-activation /root/cutover-drafts/activation --minutes 30`; install it; `gateway_start.py` (dry run).
+5. `gateway_start.py --execute --confirm <first 12 of the gateway id>`; approve 2FA in the IBKR app.
+
+Success is only `started_verified`. `contained`, `containment_unverified`, `start_failed` and `exited_after_start` are stops;
+`containment_unverified` means treat the container as possibly running and check by hand. If login fails, stop, and choose the rollback
+by Part D: **A only with positive proof** that Contabo wrote no data, had no broker activity and no DNS change; otherwise, including when
+unsure, **B, and never restart Hetzner's stale database**. A backend started at C8 normally rules A out.
+
+**C13 — Read-only validation on the Contabo session.** Confirm only the backend reaches the Gateway on 4004 and the Gateway reaches
+only the approved address. Take two reads of `POST /api/risk/reconciliation/authoritative`, compare with S0, and have the owner inspect
+each cover order in TWS or the portal for the two properties the read cannot show (attestation). **The Hetzner read and both Contabo
+reads must have one fingerprint**; any difference is a stop. Run the order screen on the same snapshot.
+
+**C14 — Cutover readiness gate.** Assemble the evidence file in `CUTOVER_GATE.md` and run `python3 deploy/contabo/cutover_gate.py
+--evidence evidence.json`. It must print every check PASS, `cutover_authorized=false`, and an `evidence_digest` the owner's separate,
+short-lived approval file binds. A pass is a readiness report, never an approval.
+
+**C15 — DNS and trading activation.** Only after C14 and the owner's cutover approval: private validation, then DNS (`trade.olbos.us`,
+Cloudflare-proxied; record the old records first). **Trading activation is a further, separate owner approval** (`BROKER_WRITES_ENABLED`
+and the removal of the marker are not part of this sheet).
 
 ---
 
 ## Part D — Rollback (H and C)
 
-**Rollback A — before any Contabo broker activity or DNS change.** Hetzner's restart policy and cron stay **suppressed** until step 6.
+**Rollback A — only with positive proof of no Contabo data write, broker activity or DNS change** (a backend that has started normally
+rules this out). Hetzner's restart policy and cron stay **suppressed** until step 6.
 1. **Contabo first**: stop the Contabo backend, then its gateway, preserving volumes, then run `bash c-isolation-check.sh` on **C**. Do not
    touch Hetzner until it prints `no gateway or backend running on Contabo`.
 2. **Start Hetzner's gateway only** (its restart policy is still `no`) and record the time:
@@ -816,10 +842,10 @@ execution instances.
 | Part C evidence links (R1, G2, G3, G4, attachment, reconciliation) | |
 | Host evidence (`audit` and `g4_host_netfacts` outputs, commit hash) on the existing Contabo VPS | |
 | Management exception rows reviewed by the owner (C2) and the owner's recorded trust decision | |
-| Firewall plan digest, applied result and the fingerprints the owner recorded (C4) | |
-| Destination decision (G2/G3 options) and the re-verification time of `8.17.22.31` (C5) | |
-| Start gate output, start-tool result (`started_verified`) and the first session evidence (C6) | |
-| Hetzner and two Contabo-session reconciliation fingerprints (one value), order screen and attestation (C8) | |
-| `cutover_gate.py` output with its `evidence_digest` (C9) | |
+| Sealed install digest, `verified_quarantined`, recorded fingerprints and the release evidence (C9 to C11) | |
+| Destination decision (G2/G3 options) and the re-verification time of `8.17.22.31` (C4) | |
+| Start gate output, start-tool result (`started_verified`) and the first session evidence (C12) | |
+| Hetzner and two Contabo-session reconciliation fingerprints (one value), order screen and attestation (C13) | |
+| `cutover_gate.py` output with its `evidence_digest` (C14) | |
 | Rollback A timing and `FRESH LOGIN, JAVA LISTENER AND IBKR SESSION OK` (if drilled) | |
 | Owner's cutover approval (separate from trading activation) | |

@@ -17,7 +17,7 @@ permit can override. This tool is the only code that installs or removes them, a
   revalidates IMMEDIATELY AFTER: everything again, with the tables gone. Any failed or ambiguous read, any drift, or any error after the first
   change re-installs the quarantine, confirms it, and reports ``release_reverted`` (or ``containment_unverified``). It never starts a container.
 
-DISABLED IN THIS REVISION: ``LIFECYCLE_ENABLED`` is False, so ``install`` and ``release`` plan and report only (a dry run). Enabling them is a
+ENABLED FOR THE CUTOVER (``LIFECYCLE_ENABLED``). Without ``--execute``, ``install`` and ``release`` only plan and report. Enabling them was a
 reviewed change that needs the owner's separate approval. ``release`` cannot succeed until the filter baseline and the owned-chain record
 exist (written by the operational integration of the compatibility layer), together with an approved endpoint-binding receipt. No receipt writer is provided; without one it refuses. Every check is point-in-time: root and the
 trusted Coolify plane can change rules or attach a container between two reads, which the two passes narrow and do not close.
@@ -41,7 +41,7 @@ import ibkr_bridge_layout as layout
 import ibkr_egress
 import ibkr_pre_attach_quarantine as q
 
-LIFECYCLE_ENABLED = False      # reviewed change + the owner's separate approval required to flip; asserted by tests
+LIFECYCLE_ENABLED = True  # switched on for the cutover; --execute still needs the owner's confirmation and activation
 TABLES = (("inet", q.TABLE), ("bridge", q.TABLE))
 RUN_DIR = "/run/olbos-quarantine"
 FILE_NAMES = ("quarantine.nft", "release.nft")
