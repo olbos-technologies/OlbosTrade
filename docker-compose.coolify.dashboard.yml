@@ -1,0 +1,56 @@
+# The production dashboard on Contabo, as its OWN Coolify app (Raw Compose). NOT deployed; deploying it is the owner's separate step,
+# after the cutover's readiness gate has passed.
+#
+# Why separate: Coolify recreates every container of an app it deploys. The Gateway's approvals and firewall rules bind the running
+# backend container, so a dashboard update must never recreate the backend.
+#
+# This is the only container with a public route. It serves the built frontend and passes /api to the backend over the production app's
+# internal network. It holds no broker, database or operator credential, publishes no host port and is not on the broker network.
+# Every request needs the Basic Auth login below, and the application's own sign-in after it.
+services:
+  dashboard:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      # Required: without both, the frontend image would serve the app with no Basic Auth.
+      DASH_USER: "${DASH_USER:?set the dashboard username}"
+      DASH_PASS: "${DASH_PASS:?set the dashboard password}"
+      # Must equal the production app's PROD_PROXY_SECRET, or the backend ignores the forwarded client address.
+      TRUSTED_PROXY_SECRET: "${DASH_PROXY_SECRET:?set to the production app's proxy secret}"
+      # Empty trusts nobody: all callers then share one sign-in rate limit, which is safe. Never set a range a client could come from.
+      TRUSTED_PROXY_CIDR: "${DASH_PROXY_CIDR:-}"
+    networks: [app, proxy]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.services.olbostrade-dashboard.loadbalancer.server.port=3000
+      - traefik.http.routers.olbostrade-dashboard.rule=Host(`${DASH_HOST:?set the dashboard hostname}`)
+      - traefik.http.routers.olbostrade-dashboard.entrypoints=https
+      - traefik.http.routers.olbostrade-dashboard.tls=true
+      - traefik.http.routers.olbostrade-dashboard.tls.certresolver=letsencrypt
+      - traefik.http.routers.olbostrade-dashboard.service=olbostrade-dashboard
+      # Plain HTTP only ever redirects: Basic Auth must never travel unencrypted.
+      - traefik.http.routers.olbostrade-dashboard-http.rule=Host(`${DASH_HOST:?set the dashboard hostname}`)
+      - traefik.http.routers.olbostrade-dashboard-http.entrypoints=http
+      - traefik.http.routers.olbostrade-dashboard-http.middlewares=olbostrade-dashboard-https
+      - traefik.http.routers.olbostrade-dashboard-http.service=olbostrade-dashboard
+      - traefik.http.middlewares.olbostrade-dashboard-https.redirectscheme.scheme=https
+      - traefik.http.middlewares.olbostrade-dashboard-https.redirectscheme.permanent=true
+networks:
+  app:
+    external: true
+    name: "${DASH_APP_NETWORK:?set the production app's internal network}"
+  proxy:
+    external: true
+    name: coolify

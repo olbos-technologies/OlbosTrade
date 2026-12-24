@@ -1,0 +1,30 @@
+# Contabo dashboard (separate Coolify app; not deployed)
+
+`docker-compose.coolify.dashboard.yml` serves the production dashboard over HTTPS. It is its own Coolify app because Coolify recreates
+every container of an app it deploys, and the Gateway's approvals bind the running backend container. **Deploy it only after the cutover
+readiness gate (C14) has passed**, on the owner's separate approval. It changes nothing in the production app.
+
+| Coolify page | Setting | Value |
+|---|---|---|
+| Git Source | Branch / commit | `main` / the deployed commit |
+| General | Docker compose location | `/docker-compose.coolify.dashboard.yml` |
+| General | Domains | empty (the file defines its own route) |
+| Advanced | Compose deployment / Predefined network / Auto deploy | Raw / does not connect / manual only |
+| Environment (Runtime, Production) | `DASH_USER`, `DASH_PASS` | a new login for the browser prompt |
+| | `DASH_PROXY_SECRET` | the same value as the production app's `PROD_PROXY_SECRET` |
+| | `DASH_HOST` | the public hostname |
+| | `DASH_APP_NETWORK` | the production app's internal network, `nriucspkld07ozx9bbzqlxk6_isolated` |
+
+**Check before DNS moves** (on Contabo; expect `401`, then `301`):
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve trade.olbos.us:443:127.0.0.1 https://trade.olbos.us/
+curl -s -o /dev/null -w '%{http_code}\n' --resolve trade.olbos.us:80:127.0.0.1 http://trade.olbos.us/
+```
+
+Then record the old DNS records and point the hostname at Contabo (owner's step). The certificate is issued only once the name reaches
+this server, so the first minutes may show a certificate error. Check that `https://` works before signing in.
+
+- If the backend container is ever recreated, restart this app: nginx resolves the backend's address when it starts.
+- After a server reboot this app starts by itself; the backend and Gateway do not.
+- It is a view and control surface only. Trading stays off: it is decided by the backend's own settings, not here.
