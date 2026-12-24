@@ -66,3 +66,18 @@ def test_a_failed_login_never_defaults_to_restarting_the_old_database():
         assert phrase in c12, phrase
     part_d = " ".join(SHEET[SHEET.index("## Part D"):].split())
     assert "Rollback A — only with positive proof of no Contabo data write" in part_d and "do **not** restart Hetzner's stale database" in part_d
+
+
+def test_the_sheets_queries_use_columns_that_exist():
+    """The freeze scripts asked for position_claims.status; the column is `state`, so the check failed on the live database."""
+    from app.models.execution_event import ExecutionEvent
+    from app.models.position_claim import UNRESOLVED_STATES, PositionClaim
+
+    text = pathlib.Path(__file__).resolve().parents[2].joinpath("deploy/contabo/CUTOVER_OPERATOR_SHEET_2026-12-19.md").read_text()
+    claims = re.findall(r"from position_claims where (\w+) in \(([^)]*)\)", text)
+    assert len(claims) == 2                                                      # A3b and A4
+    for column, states in claims:
+        assert column in PositionClaim.__table__.columns
+        assert {s.strip("' ") for s in states.split(",")} == set(UNRESOLVED_STATES)
+    column, by = re.search(r"select (\w+) from execution_events where kind='mode_change' order by (\w+) desc", text).groups()
+    assert {column, by, "kind"} <= set(ExecutionEvent.__table__.columns.keys())

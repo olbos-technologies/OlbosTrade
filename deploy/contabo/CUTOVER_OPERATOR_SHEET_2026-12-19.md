@@ -427,7 +427,7 @@ and, twice, a minute apart, confirm nothing is in flight:
 set -euo pipefail
 for i in 1 2; do
   n=$(docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
-      "select count(*) from position_claims where status in ('submitted','unknown')")
+      "select count(*) from position_claims where state in ('submitted','unknown')")
   test "$n" = 0 || { echo "HARD STOP: $n unresolved claim(s)" >&2; exit 1; }
   [ "$i" = 2 ] || sleep 60
 done
@@ -450,7 +450,7 @@ live=$(awk '$2!="exited" && $2!="created" {print $1 " " $2}' <<<"$listing")    #
 if grep -qE 'backend|frontend|caddy' <<<"$live"; then echo "HARD STOP: an application container is not stopped: $(grep -E 'backend|frontend|caddy' <<<"$live")" >&2; exit 1; fi
 grep -qx 'olbostrade-db running' <<<"$live" || { echo "HARD STOP: db is not running" >&2; exit 1; }
 n=$(docker exec olbostrade-db psql -U olbosquant -d olbostrade -v ON_ERROR_STOP=1 -Atc \
-    "select count(*) from position_claims where status in ('submitted','unknown')")
+    "select count(*) from position_claims where state in ('submitted','unknown')")
 test "$n" = 0
 echo "backend stopped; db up; no unresolved claims"
 ```
