@@ -115,7 +115,7 @@ def _backend_safe(read, docker, backend_id) -> bool:
 
 def check(read, *, docker, trusted_bytes, holder_id, gateway_id, host_fingerprint, namespace_fingerprint, guards_verified,
           owner_uid, lstat, readlink, filter_baseline=FILTER_BASELINE, filter_owned=FILTER_OWNED,
-          endpoint_binding=ENDPOINT_BINDING):
+          endpoint_binding=ENDPOINT_BINDING, gateway_running=False):
     """([(label, ok, detail)], digest of the verified path state or None)."""
     import quarantine_apply as qa        # here, not at import time: it imports the gate, which imports this module
 
@@ -141,7 +141,8 @@ def check(read, *, docker, trusted_bytes, holder_id, gateway_id, host_fingerprin
     if backend_id and holder_id and gateway_id and layout_digest:
         binding_digest = qa.verify_endpoint_binding(
             read, {"holder_id": holder_id, "backend_id": backend_id, "gateway_id": gateway_id}, host_fingerprint,
-            namespace_fingerprint, layout_digest, owner_uid=owner_uid, lstat=lstat, readlink=readlink, path=endpoint_binding)
+            namespace_fingerprint, layout_digest, owner_uid=owner_uid, lstat=lstat, readlink=readlink, path=endpoint_binding,
+            gateway_running=gateway_running)
     safe = bool(backend_id) and _backend_safe(read, docker, backend_id)
 
     networks = read_networks(read, docker)

@@ -209,6 +209,50 @@ def _escape_reason(host_config) -> str | None:
     return None
 
 
+MARKER_DIR, BACKEND_MARKER_DEST = "/etc/olbos", "/host-olbos"
+_ROOT_USERS = ("", "root", "0")
+
+
+def _own_bind(name, host_config, config, mounts, owner_uid: int = 0, lstat=os.lstat) -> str | None:
+    """'gateway' or 'backend' when this container's ONE host bind is the one our reviewed Compose files give it, else None:
+
+    * the Gateway's password file, exactly as `_secret_bind_ok` requires;
+    * the backend's read-only view of the marker directory (it refuses to start without it), in a container that does not run as root.
+
+    Everything else about the container must be ordinary, so nothing but that bind is excused."""
+    if not (isinstance(host_config, dict) and isinstance(config, dict) and isinstance(mounts, list) and all(isinstance(m, dict) for m in mounts)):
+        return None
+    binds = [m for m in mounts if m.get("Type") == "bind"]
+    if len(binds) != 1 or _escape_reason(host_config):
+        return None
+    bind = binds[0]
+    if name == GATEWAY_NAME:
+        role = "gateway" if _secret_bind_ok(bind, owner_uid, lstat) else None
+    else:
+        user = config.get("User")
+        role = "backend" if (bind.get("Source") == MARKER_DIR and bind.get("Destination") == BACKEND_MARKER_DEST and bind.get("RW") is False
+                             and bind.get("Propagation") in ("", None, "rprivate")
+                             and isinstance(user, str) and user.split(":", 1)[0] not in _ROOT_USERS) else None
+    if role is None:
+        return None
+    declared = host_config.get("Binds") or []
+    if not isinstance(declared, list):
+        return None
+    rest = {**host_config, "Binds": [b for b in declared if str(b).split(":")[:2] != [bind["Source"], bind["Destination"]]]}
+    return role if peer_risk.labels(rest, [m for m in mounts if m is not bind]) == [] else None
+
+
+def own_containers(runner, rows, owner_uid: int = 0, lstat=os.lstat) -> frozenset:
+    """Ids (as listed) of our own Gateway and backend whose only host bind is the reviewed one. Two backends are none: only one is planned."""
+    found = {"gateway": [], "backend": []}
+    for cid, name in rows or []:
+        host_config, config, mounts = (_json(_inspect(runner, f, cid)) for f in ("{{json .HostConfig}}", "{{json .Config}}", "{{json .Mounts}}"))
+        role = _own_bind(name, host_config, config, mounts, owner_uid, lstat)
+        if role and _check_mounts(runner, [m for m in mounts if m.get("Type") != "bind"], strict=False)[1] is None:
+            found[role].append(cid)
+    return frozenset(cid for ids in found.values() if len(ids) == 1 for cid in ids)
+
+
 DOCKER_DAEMON_JSON = "/etc/docker/daemon.json"
 DOCKER_UNIT_PATHS = ("/lib/systemd/system/docker.service", "/usr/lib/systemd/system/docker.service", "/etc/systemd/system/docker.service",
                      "/etc/systemd/system/docker.service.d", "/etc/systemd/system/docker.socket.d", "/lib/systemd/system/docker.socket")
@@ -438,6 +482,7 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
     escape_reasons: dict = {}
     per_peer, live_risky, unreadable_peers = [], [], 0
     verified_app_binds = set()
+    own = own_containers(runner, rows, owner_uid, lstat)
     for cid, name in rows or []:
         image = _inspect(runner, "{{.Config.Image}}", cid)
         labels = _json(_inspect(runner, "{{json .Config.Labels}}", cid))
@@ -446,7 +491,9 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
         host_config = _json(_inspect(runner, "{{json .HostConfig}}", cid))
         escape = _escape_reason(host_config)
         full_id = None
-        if management is not None:
+        if cid in own:
+            reason = None                              # its only host bind is the reviewed one; the rest was judged as for any other peer
+        elif management is not None:
             risks = peer_risk.labels(host_config, mounts) if isinstance(mounts, list) else None
             if risks is None:
                 unreadable_peers += 1
@@ -469,6 +516,8 @@ def audit(runner=run, marker=MARKER, lstat=os.lstat, owner_uid: int = 0, cron_di
         if GATEWAY_WORDS.search(name) or by_image or by_label:
             gatewayish.append((cid, labels))
         res.check("container image and labels readable", _ok(image) and isinstance(labels, dict)) if not (_ok(image) and isinstance(labels, dict)) else None
+    if own:
+        res.manual(f"{len(own)} of our own container(s) hold only their reviewed read-only bind (Gateway password file, backend marker directory)")
     if management is not None:
         res.check("management approval document is valid", management_approved is not None)
         ok_ids, why = management.accepted(live_risky, management_approved, verified_app_binds=verified_app_binds)
@@ -710,7 +759,8 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
          context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS,
          management=None, management_approved=None, management_cron=None,
          filter_baseline=gateway_path_checks.FILTER_BASELINE, filter_owned=gateway_path_checks.FILTER_OWNED,
-         endpoint_binding=gateway_path_checks.ENDPOINT_BINDING, path_readlink=os.readlink) -> Result:
+         endpoint_binding=gateway_path_checks.ENDPOINT_BINDING, path_readlink=os.readlink, gateway_running=False) -> Result:
+    # `gateway_running` changes only what the endpoint receipt check expects of the Gateway; "never started" below still fails then.
     res = Result()
     res.pinned = {}                                   # identities and digests this run verified, for drift detection
     audit_res = audit(runner, marker, lstat, owner_uid, cron_dirs, crontab_file, boot_paths, linger_dir, context_dirs,
@@ -769,7 +819,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         cap_add = _json(_inspect(runner, "{{json .HostConfig.CapAdd}}", g), _UNREADABLE)
         res.check("gateway has no added capabilities", cap_add in (None, []))
         cap_drop = _json(_inspect(runner, "{{json .HostConfig.CapDrop}}", g))
-        res.check("gateway drops NET_ADMIN and NET_RAW", isinstance(cap_drop, list) and {"NET_ADMIN", "NET_RAW"} <= {str(c).upper() for c in cap_drop})
+        res.check("gateway drops NET_ADMIN and NET_RAW", isinstance(cap_drop, list) and {"NET_ADMIN", "NET_RAW"} <= {str(c).upper().removeprefix("CAP_") for c in cap_drop})   # Docker 29 stores CAP_NET_RAW
         ports = _json(_inspect(runner, "{{json .HostConfig.PortBindings}}", g), _UNREADABLE)
         res.check("gateway publishes no ports", ports in (None, {}))
         ep, cmd = _json(_inspect(runner, "{{json .Config.Entrypoint}}", g), _UNREADABLE), _json(_inspect(runner, "{{json .Config.Cmd}}", g), _UNREADABLE)
@@ -793,7 +843,7 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         runner, docker=DOCKER, trusted_bytes=_bounded_trusted_bytes, holder_id=holder_id,
         gateway_id=res.pinned.get("gateway_id"), host_fingerprint=installed, namespace_fingerprint=ns_installed,
         guards_verified=guards_verified, owner_uid=owner_uid, lstat=lstat, readlink=path_readlink,
-        filter_baseline=filter_baseline, filter_owned=filter_owned, endpoint_binding=endpoint_binding)
+        filter_baseline=filter_baseline, filter_owned=filter_owned, endpoint_binding=endpoint_binding, gateway_running=gateway_running)
     for label, passed, detail in path_results:
         res.check(label, passed, detail)
     res.pinned["path"] = path_digest
