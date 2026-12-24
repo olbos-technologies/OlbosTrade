@@ -11,6 +11,9 @@ record by a separate act), never releases the quarantine and never starts a cont
 
 ENABLED FOR THE CUTOVER (``ibkr_compatibility_receipt.PUBLICATION_ENABLED``). Without ``--execute`` this only checks.
 A partial publication is left in place (release stays impossible without the binding) and needs review by hand.
+
+``--rebind-gateway NEW`` only writes a second review draft: the same one with the Gateway id replaced, for a Gateway container that
+had to be recreated behind unchanged guards. It approves nothing; publishing it runs every live check above against the new id.
 """
 from __future__ import annotations
 
@@ -147,6 +150,20 @@ def publish(command=inst.run, *, draft, ids, confirm="", execute=False, enabled=
         return out
 
 
+def rebind_gateway(draft, new, gateway_id, *, owner_uid=0, lstat=os.lstat) -> None:
+    """Exclusively write ``new``: ``draft`` with only the binding's Gateway id replaced. Never a file under /etc/olbos."""
+    import activation_draft as drafts
+    fields, _ = load_draft(draft, owner_uid, lstat)
+    binding = json.loads(fields["endpoint_binding"], object_pairs_hook=_unique)
+    if not re.fullmatch(r"[0-9a-f]{64}", str(gateway_id)) or gateway_id in (binding["gateway_id"], *(p["id"] for p in binding["processes"])):
+        raise ValueError("a new Gateway id is required")
+    body = json.loads(gate._bounded_trusted_bytes(draft, owner_uid, lstat, limit=receipt.MAX_DRAFT, private=True))
+    if body["fields"] != fields:
+        raise ValueError("draft changed while reading")
+    body["fields"]["endpoint_binding"] = receipt._canonical({**binding, "gateway_id": gateway_id}) + "\n"
+    drafts._exclusive(str(new), receipt._canonical(body) + "\n", official_file=qa.ENDPOINT_BINDING, owner_uid=owner_uid, lstat=lstat)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--draft", type=Path, default=Path(inst.REVIEW_DIR) / receipt.DRAFT_NAME)
@@ -154,6 +171,7 @@ def main(argv=None) -> int:
         ap.add_argument(f"--{name}", required=True)
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--confirm", default="")
+    ap.add_argument("--rebind-gateway", type=Path, metavar="NEW", help="only write a new review draft for a recreated Gateway")
     args = ap.parse_args(argv)
     if os.geteuid() != 0:
         print("refused: run as root.", file=sys.stderr)
@@ -168,6 +186,17 @@ def main(argv=None) -> int:
         print("refused: another gateway gate, audit, start or apply run holds the lock.", file=sys.stderr)
         return 2
     try:
+        if args.rebind_gateway:
+            if args.execute:
+                print("REFUSED: --rebind-gateway only writes a draft; nothing was written")
+                return 1
+            try:
+                rebind_gateway(str(args.draft), args.rebind_gateway, args.gateway_id)
+            except Exception as exc:                            # noqa: BLE001 - labels only
+                print(f"REFUSED: {type(exc).__name__}; no usable draft was written")
+                return 1
+            print(f"review draft written to {args.rebind_gateway}; it approves nothing. Next: --draft {args.rebind_gateway}")
+            return 0
         outcome = publish(draft=str(args.draft), ids=ids, execute=args.execute, confirm=args.confirm)
     finally:
         os.close(fd)

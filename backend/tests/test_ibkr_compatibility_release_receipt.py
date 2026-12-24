@@ -131,6 +131,52 @@ class ReceiptFlowTests(base.InstallFixture):
         os.chmod(self.draft, 0o600)
         pathlib.Path(self.draft).write_text(json.dumps(body))
 
+    def recreate_gateway(self, new="7" * 64):
+        old = self.host.ids["gateway_id"]
+        row = self.host.containers.pop(old)
+        row["Id"] = new
+        self.host.containers[new] = row
+        self.host.ids["gateway_id"] = new
+        return old, new
+
+    def test_a_recreated_gateway_needs_a_rebound_draft_that_passes_every_live_check(self):
+        self.installed()
+        new_draft = str(pathlib.Path(self.review_dir) / "rebound.json")
+        rebind = functools.partial(pub.rebind_gateway, self.draft, new_draft, owner_uid=os.geteuid())
+        with self.assertRaises(ValueError):
+            rebind(gateway_id=self.host.ids["gateway_id"])       # unchanged: nothing to rebind
+        with self.assertRaises(ValueError):
+            rebind(gateway_id=self.host.ids["holder_id"])
+        with self.assertRaises(ValueError):                      # never into the directory the release reads
+            pub.rebind_gateway(self.draft, str(self.etc / "x"), "7" * 64, owner_uid=os.geteuid())
+        self.assertFalse(os.path.exists(new_draft))
+        _, new = self.recreate_gateway()
+        self.assertEqual(self.publish().status, "refused")       # the old draft names the removed container
+        before = json.loads(pathlib.Path(self.draft).read_text())
+        rebind(gateway_id=new)
+        after = json.loads(pathlib.Path(new_draft).read_text())
+        old_binding, binding = (json.loads(b["fields"].pop("endpoint_binding")) for b in (before, after))
+        self.assertEqual(before, after)
+        self.assertEqual(binding, {**old_binding, "gateway_id": new})
+        with self.assertRaises(FileExistsError):
+            rebind(gateway_id=new)
+        confirm = self.publish(draft=new_draft).lines[0].split()[-1][:12]
+        out = self.publish(draft=new_draft, execute=True, confirm=confirm, enabled=True)
+        self.assertEqual(out.status, "published", out.lines)
+        self.assertEqual(json.loads(pathlib.Path(qa.ENDPOINT_BINDING).read_text())["gateway_id"], new)
+
+    def test_a_rebound_draft_for_a_container_that_is_not_there_or_has_started_is_refused(self):
+        self.installed()
+        _, new = self.recreate_gateway()
+        ghost = str(pathlib.Path(self.review_dir) / "ghost.json")
+        pub.rebind_gateway(self.draft, ghost, "8" * 64, owner_uid=os.geteuid())
+        self.assertEqual(self.publish(draft=ghost).status, "refused")
+        rebound = str(pathlib.Path(self.review_dir) / "rebound.json")
+        pub.rebind_gateway(self.draft, rebound, new, owner_uid=os.geteuid())
+        self.assertEqual(self.publish(draft=rebound).status, "dry_run")
+        self.host.containers[new]["State"].update(Status="exited", StartedAt="2026-12-24T23:03:52Z")
+        self.assertEqual(self.publish(draft=rebound).status, "refused")
+
     def test_activation_draft_is_a_draft_the_install_accepts_once_installed(self):
         path = str(pathlib.Path(self.tmp.name) / "draft-activation")
         official = str(self.etc / "compatibility-activation")

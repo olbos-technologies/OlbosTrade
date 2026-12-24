@@ -756,6 +756,16 @@ def test_config_digest_rejects_wrong_shapes():
     assert g.config_digest({}, {}, []) is not None
 
 
+def test_config_digest_survives_docker_dropping_the_default_oom_setting_at_start():
+    """24 Dec 2026: on cgroup v2 the start itself turned OomKillDisable from false to null, and the start tool stopped the Gateway."""
+    created = dict(HOSTCFG, OomKillDisable=False)
+    assert g.config_digest(created, CFG, []) == g.config_digest(dict(HOSTCFG, OomKillDisable=None), CFG, [])
+    assert created["OomKillDisable"] is False                                      # the caller's data is not modified
+    for other in (True, 0, ""):
+        assert g.config_digest(dict(HOSTCFG, OomKillDisable=other), CFG, []) != g.config_digest(created, CFG, [])
+    assert g.config_digest(dict(created, Privileged=True), CFG, []) != g.config_digest(created, CFG, [])
+
+
 # ── audit: the extra inventory rows ─────────────────────────────────────────
 
 def test_a_queued_at_job_fails(tmp_path):

@@ -687,7 +687,7 @@ C7 is reviewed. `quarantine_apply.py status` must say `verified_present` immedia
 - **Resource settings:** the existing production resource, commit pinned to the reviewed one, Raw Compose ("deploy file as-is"), compose
   file `docker-compose.coolify.prod-private-combined.yml`, "Connect to predefined network", auto deploy and previews all off.
 - **The commissioning gate** (backend and frontend are in the `commission` profile and the backend refuses to start without approval):
-  set the runtime variables `COMPOSE_PROFILES=commission`, `PROD_COMMISSION_APPROVED=yes` (the owner's separate approval for this
+  set the runtime variables `COMPOSE_PROFILES=commission` (also **Buildtime** on, or Coolify never builds the profile's services), `PROD_COMMISSION_APPROVED=yes` (the owner's separate approval for this
   restored data), `PRIVATE_PATH_APPROVED=yes`, `PRIVATE_GATEWAY_IP` and `PRIVATE_BACKEND_IP`. `EXECUTION_ENABLED` and
   `BROKER_WRITES_ENABLED` are fixed `false` in the file; the manual-start marker stays.
 - **Before deploying:** `docker compose -f docker-compose.coolify.prod-private-combined.yml --profile commission config` must render
