@@ -640,6 +640,9 @@ host-wide sysctl. Any other difference from the recorded result is a stop.
 image id, risk labels, configuration digest) and writes `/etc/olbos/management-exception.json` (root-owned, 0400/0600, the exact
 decision sentence, expiring within 14 days). `audit` must then pass its automated checks. A redeploy, image update or change to a
 reviewed peer voids it; **never click Redeploy on any reviewed Coolify resource during the window.**
+In Coolify, from now until the migration is finished: automatic updates **disabled**; Docker Cleanup set to **keep** unused volumes and
+**keep** unused networks (it runs daily at 00:00 UTC and may otherwise remove the prepared ones); do C4 and C5 on the same side of 00:00 UTC, as
+cleanup can still remove an unused image; and deploy **no** app on this server during the window (a temporary build helper can fail the audit).
 
 **C3 — Quarantine, before anything is created or attached.** The two dedicated networks already exist and are empty
 (`IBKR_EGRESS.md`). `quarantine_apply.py install` (dry run), then `--execute --confirm <12>`; `quarantine_apply.py status` must say
