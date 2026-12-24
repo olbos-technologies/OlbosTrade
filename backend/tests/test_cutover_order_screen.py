@@ -15,14 +15,17 @@ CLEAN = [
 
 def pair(tp=None, stop=None, extra=(), positions=None):
     """The real layout on the paper account (2026-12-23): a stop and a take-profit in one type-3 group."""
-    s = dict(status="PreSubmitted", why_held="trigger", trail_stop_price=8.5, oca_group="g", oca_type=3)
-    t = dict(otype="LMT", status="PreSubmitted", stop_price=None, limit_price=12.0, order_id=2, perm_id=12, oca_group="g", oca_type=3)
+    s = dict(status="PreSubmitted", why_held="trigger", trail_stop_price=8.5, right="?", oca_group="g", oca_type=3)
+    t = dict(otype="LMT", status="PreSubmitted", right="?", stop_price=None, limit_price=12.0, order_id=2, perm_id=12, oca_group="g", oca_type=3)
     return snap(positions or [pos()], [order(**{**s, **(stop or {})}), order(**{**t, **(tp or {})}), *extra])
 
 
 CLEAN.append(pair())
 
 REFUSALS = [
+    (pair(stop={"right": "C"}), "contract_metadata_mismatch"),
+    (pair(stop={"symbol": "OTHER"}), "contract_metadata_mismatch"),
+    (snap([pos(sec="OPT")], [order(sec="OPT", right="P")]), "contract_metadata_mismatch"),
     (pair(tp={"oca_type": 1}, stop={"oca_type": 1}), "linked_order_not_supported"),
     (pair(tp={"oca_type": 1}), "linked_order_not_supported"),
     (pair(tp={"oca_group": "other"}), "linked_order_not_supported"),
