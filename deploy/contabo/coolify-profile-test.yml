@@ -1,0 +1,58 @@
+# THROWAWAY TEST with no real data: does Coolify pass COMPOSE_PROFILES and runtime variables to a Raw Compose app?
+# Same shape as docker-compose.coolify.prod-private-combined.yml (db always; backend and frontend only in `commission`), but every
+# service only sleeps. No volume, port, domain, secret, broker network or build. Delete the Coolify resource after the test.
+x-idle: &idle
+  image: postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+  user: "65534:65534"
+  restart: "no"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [isolated]
+  mem_limit: 64m
+  healthcheck:
+    test: ["CMD", "true"]
+    interval: 5s
+    timeout: 3s
+    retries: 3
+services:
+  db:
+    <<: *idle
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["echo 'PROFILE TEST db started'; exec sleep 3600"]
+  backend:
+    <<: *idle
+    profiles: [commission]
+    environment:
+      PROFILE_TEST_APPROVED: "${PROFILE_TEST_APPROVED:-no}"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        test "$$PROFILE_TEST_APPROVED" = yes || { echo "PROFILE TEST FAILED: runtime variable not passed" >&2; exit 1; }
+        set -- /sys/class/net/*
+        test "$$#" -eq 2 || { echo "PROFILE TEST FAILED: unexpected network; Raw Compose is not in effect" >&2; exit 1; }
+        test -d /host-olbos || { echo "PROFILE TEST FAILED: read-only bind missing" >&2; exit 1; }
+        test -e /host-olbos/gateway-manual-start || { echo "PROFILE TEST FAILED: the marker is not visible to a non-root user" >&2; exit 1; }
+        echo "PROFILE TEST backend ok"
+        exec sleep 3600
+    volumes:
+      - type: bind
+        source: /etc/olbos
+        target: /host-olbos
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
+  frontend:
+    <<: *idle
+    profiles: [commission]
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["echo 'PROFILE TEST frontend ok'; exec sleep 3600"]
+    depends_on:
+      backend:
+        condition: service_healthy
+networks:
+  isolated:
+    internal: true
