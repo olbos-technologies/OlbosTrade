@@ -710,6 +710,8 @@ def config_digest(host_config, config, mounts) -> str | None:
     wired, and the resolved mounts. Printed nowhere; compared with the digest the root-owned approval binds."""
     if not (isinstance(host_config, dict) and isinstance(config, dict) and isinstance(mounts, list)):
         return None
+    if host_config.get("OomKillDisable") is False:      # on cgroup v2 Docker rewrites the default false to null when a container starts
+        host_config = {**host_config, "OomKillDisable": None}
     keep = {k: config.get(k) for k in ("Image", "Env", "Entrypoint", "Cmd", "User", "ExposedPorts", "Volumes", "WorkingDir", "Healthcheck")}
     blob = json.dumps({"host": host_config, "config": keep, "mounts": mounts}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()

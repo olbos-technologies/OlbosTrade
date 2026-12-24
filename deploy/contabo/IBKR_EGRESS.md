@@ -198,6 +198,15 @@ approval, actual IBKR region/address selection or HTTPS permission. Operator
 must independently verify account region, each address, TTL and expiry; fixed
 mappings alone do not establish compatibility with the gateway or Java resolver.
 
+**No Compose file wires these entries** (found at the 24 Dec 2026 cutover, where the first login ended in "connection error").
+After the holder starts and before the Gateway is created, append the reviewed entry to the holder's Docker-managed hosts file,
+which the Gateway shares: `docker inspect -f '{{.HostsPath}}' ibkr-namespace-holder`. Docker rewrites that file when the holder
+restarts, so repeat it then, together with the firewall installation that a holder restart already requires.
+
+**Retrying after a Gateway that has started** (holder and backend unchanged): reinstall the quarantine; remove the Gateway container
+and its settings volume; seed a new volume; create the Gateway with `--no-recreate`; move the old receipt, release, start-approval
+and activation files out of `/etc/olbos`; then `ibkr_compatibility_release_receipt.py --rebind-gateway`, publish, release, start.
+
 The existing mandatory isolated daemon lab now exercises the namespace policy
 inside a real restricted, dual-network Docker probe with both host DNS guards
 removed. Synthetic capture requires positive controls, then direct and embedded
