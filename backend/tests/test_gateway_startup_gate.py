@@ -60,7 +60,7 @@ BROKER_NET, EGRESS_NET = "olbostrade_contabo_broker_private", "olbostrade_contab
 
 
 def path_readlink(path):
-    for marker, value in (("/4242/", "net:[4026532001]"), ("/4243/", "net:[4026532002]")):
+    for marker, value in (("/4242/", "net:[4026532001]"), ("/5555/", "net:[4026532001]"), ("/4243/", "net:[4026532002]")):
         if marker in path:
             return value
     return "net:[4026531840]"
@@ -1526,3 +1526,98 @@ def test_the_password_must_belong_to_the_image_user_in_a_closed_directory(tmp_pa
 
 def test_the_shipped_image_user_is_1000():
     assert re.search(r"(?m)^GATEWAY_UID = 1000$", pathlib.Path(g.__file__).read_text())
+
+
+# ── our own containers' reviewed read-only binds, with the shapes real Docker 29 reports for the real Compose files ─────────────
+
+BACK = "e" * 12
+OWN_HOSTCFG = {"Privileged": False, "PidMode": "", "CapAdd": None, "SecurityOpt": None, "NetworkMode": "app_isolated",
+               "Binds": ["olbostrade_contabo_prod_models:/app/ml/model_registry:ro"],
+               "Mounts": [{"Type": "bind", "Source": "/etc/olbos", "Target": "/host-olbos", "ReadOnly": True, "BindOptions": {}}]}
+MARKER_BIND = {"Type": "bind", "Source": "/etc/olbos", "Destination": "/host-olbos", "Mode": "", "RW": False, "Propagation": "rprivate"}
+SOURCE = "/var/lib/docker/volumes/olbostrade_contabo_prod_models/_data"
+MODELS = {"Type": "volume", "Name": "olbostrade_contabo_prod_models", "Source": SOURCE, "Destination": "/app/ml/model_registry",
+          "Driver": "local", "Mode": "ro", "RW": False, "Propagation": ""}
+
+
+class OwnWorld(World):
+    """Volumes answer with their own mountpoint; `add` creates a backend-like container."""
+    def __call__(self, argv):
+        if argv[3:5] == ["volume", "inspect"]:
+            assert g.allowed(argv)
+            return out(json.dumps(["local", None, f"/var/lib/docker/volumes/{argv[-1]}/_data"]))
+        return super().__call__(argv)
+
+    def add(self, cid=BACK, name="backend-x1", *, user="olbostrade", mounts=(MARKER_BIND, MODELS), **host):
+        self.containers[cid] = name
+        self.inspect.update({(cid, "{{.Config.Image}}"): "app:1", (cid, "{{json .Config.Labels}}"): "{}",
+                             (cid, "{{json .Config}}"): json.dumps(dict(CFG, User=user)), (cid, "{{json .Mounts}}"): json.dumps(list(mounts)),
+                             (cid, "{{json .HostConfig}}"): json.dumps(dict(OWN_HOSTCFG, **host))})
+
+
+def own_world(tmp_path):
+    w = OwnWorld(tmp_path)
+    w.inspect[(CID_GW, "{{json .Mounts}}")] = "[]"
+    return w
+
+
+@pytest.fixture
+def olbos_dir(monkeypatch):
+    """/etc/olbos need not exist where the tests run; without the exemption it is a dangerous path."""
+    monkeypatch.setattr(g, "_bind_reason", lambda source: "dangerous_host_path" if source.startswith("/etc") else None)
+
+
+def test_our_backends_read_only_marker_bind_is_accepted(tmp_path, olbos_dir):
+    w = own_world(tmp_path)
+    w.add()
+    res = run_audit(w, files(tmp_path, w)["marker"])
+    assert labels(res)[PEER_MOUNTS], _detail(res, PEER_MOUNTS)
+    assert any("1 of our own container(s)" in ln for ln in res.lines)
+
+
+@pytest.mark.parametrize("change", [
+    dict(mounts=(dict(MARKER_BIND, RW=True), MODELS)),
+    dict(mounts=(dict(MARKER_BIND, RW=None), MODELS)),
+    dict(mounts=(dict(MARKER_BIND, Source="/etc"), MODELS)),
+    dict(mounts=(dict(MARKER_BIND, Source="/etc/olbos/secrets"), MODELS)),
+    dict(mounts=(dict(MARKER_BIND, Destination="/elsewhere"), MODELS)),
+    dict(mounts=(dict(MARKER_BIND, Propagation="rshared"), MODELS)),
+    dict(mounts=(MARKER_BIND, dict(MARKER_BIND, Source="/etc/cron.d", Destination="/c"), MODELS)),
+    dict(mounts=(MARKER_BIND, dict(MODELS, Source="/etc"))),
+    dict(user=""), dict(user="root"), dict(user="0"), dict(user="0:1000"), dict(user="root:olbostrade"), dict(user=None),
+    dict(Binds=["/etc:/host-etc:ro"]), dict(Binds="unreadable"),
+    dict(CapAdd=["SYS_ADMIN"]), dict(Privileged=True), dict(PidMode="host"), dict(NetworkMode="host"),
+    dict(SecurityOpt=["apparmor=unconfined"]), dict(Devices=[{"PathOnHost": "/dev/sda"}]),
+])
+def test_anything_beyond_that_one_bind_is_still_a_failure(tmp_path, olbos_dir, change):
+    w = own_world(tmp_path)
+    w.add(**change)
+    assert not labels(run_audit(w, files(tmp_path, w)["marker"]))[PEER_MOUNTS]
+
+
+def test_a_second_container_with_the_backends_bind_makes_both_fail(tmp_path, olbos_dir):
+    w = own_world(tmp_path)
+    w.add()
+    w.add(cid="f" * 12, name="copycat")
+    assert "dangerous_host_path=2" in _detail(run_audit(w, files(tmp_path, w)["marker"]), PEER_MOUNTS)
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_the_gateways_password_bind_is_accepted_only_when_the_strict_secret_check_accepts_it(tmp_path, olbos_dir, monkeypatch, ok):
+    secret = dict(MARKER_BIND, Source="/etc/olbos/secrets/ibkr_password", Destination=g.SECRET_DEST)
+    monkeypatch.setattr(g, "_secret_bind_ok", lambda m, *a: ok and m == secret)
+    w = own_world(tmp_path)
+    w.inspect[(CID_GW, "{{json .Mounts}}")] = json.dumps([secret])
+    w.inspect[(CID_GW, "{{json .HostConfig}}")] = json.dumps(dict(HOSTCFG, Binds=[]))
+    assert labels(run_audit(w, files(tmp_path, w)["marker"]))[PEER_MOUNTS] is ok
+    w = own_world(tmp_path)                                    # the same bind on any other container is never the Gateway's
+    w.add(mounts=(secret,))
+    assert not labels(run_audit(w, files(tmp_path, w)["marker"]))[PEER_MOUNTS]
+
+
+@pytest.mark.parametrize("dropped,ok", [(["CAP_NET_ADMIN", "CAP_NET_RAW"], True), (["NET_ADMIN", "NET_RAW"], True),
+                                        (["CAP_NET_ADMIN"], False), (["CAP_NET_ADMINX", "CAP_NET_RAW"], False)])
+def test_dropped_capabilities_are_read_in_the_spelling_docker_stores(tmp_path, dropped, ok):
+    w = World(tmp_path)
+    w.inspect[(CID_GW, "{{json .HostConfig.CapDrop}}")] = json.dumps(dropped)
+    assert labels(run_gate(w, files(tmp_path, w)))["gateway drops NET_ADMIN and NET_RAW"] is ok

@@ -156,3 +156,11 @@ def test_one_good_peer_does_not_hide_a_refused_or_unreadable_one(tmp_path):
         assert mi.write_proposal(str(d / "p.json"), inv, owner_uid=UID).startswith("refused: there is nothing proposable")
     assert not (d / "p.json").exists()
 
+
+
+def test_our_own_containers_with_only_their_reviewed_bind_need_no_review(tmp_path, monkeypatch):
+    w = world(tmp_path)
+    w.containers[CID_PROXY] = "backend-x1"
+    assert mi.collect_stable(w)["ineligible"]                       # a host-reaching container that is not ours is listed and refused
+    monkeypatch.setattr(g, "own_containers", lambda runner, rows: frozenset({CID_PROXY}))
+    assert mi.collect_stable(w) == {"peers": [], "ineligible": [], "unreadable": 0}

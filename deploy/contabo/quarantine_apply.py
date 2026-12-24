@@ -288,8 +288,11 @@ def activation_digest(verified: str, expires: int) -> str:
     return hashlib.sha256(f"quarantine-release|{verified}|{expires}".encode()).hexdigest()
 
 
-def endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, *, readlink=os.readlink):
-    """Read exact process, endpoint, and guard identities; never derive an approval here."""
+def endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, *, readlink=os.readlink, gateway_running=False):
+    """Read exact process, endpoint, and guard identities; never derive an approval here.
+
+    `gateway_running` is only for the start tool's check after its own start: the Gateway must then be running inside the holder's
+    kernel network namespace. Everywhere else it must never have started."""
     ids = [plan[k] for k in ("holder_id", "backend_id", "gateway_id")]
     if len(set(ids)) != 3 or not all(_FULL.fullmatch(i) for i in ids):
         raise ValueError("distinct exact container identities required")
@@ -321,8 +324,14 @@ def endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, *, readlink=os.
         if identities[0]["netns"] == identities[1]["netns"]:
             raise ValueError("backend and holder share namespace")
         st = gateway["State"]
-        if (st["Running"] is not False or st["Status"] != "created" or st["Pid"] != 0
-                or st["StartedAt"] != "0001-01-01T00:00:00Z"
+        if gateway_running:
+            pid = st["Pid"]
+            as_expected = (st["Running"] is True and st["Status"] == "running" and type(pid) is int and pid > 1
+                           and gs._netns(readlink, str(pid)) == identities[0]["netns"])
+        else:
+            as_expected = (st["Running"] is False and st["Status"] == "created" and st["Pid"] == 0
+                           and st["StartedAt"] == "0001-01-01T00:00:00Z")
+        if (not as_expected
                 or gateway["HostConfig"]["NetworkMode"] != "container:" + ids[0]):
             raise ValueError("Gateway namespace or lifecycle drift")
         network = holder["NetworkSettings"]["Networks"][ibkr_egress.BROKER]["NetworkID"]
@@ -340,7 +349,8 @@ def endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, *, readlink=os.
             "host": host_fp, "namespace": ns_fp, "filter_layout": layout_digest}
 
 
-def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_uid, lstat, readlink=os.readlink, path=None):
+def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_uid, lstat, readlink=os.readlink, path=None,
+                            gateway_running=False):
     """Compare to the trusted receipt of the independently approved firewall plan.
 
     The future installer must bind its verified, rendered policy to these exact fields.
@@ -362,7 +372,7 @@ def verify_endpoint_binding(read, plan, host_fp, ns_fp, layout_digest, *, owner_
             return result
 
         recorded = json.loads(raw, object_pairs_hook=unique)
-        actual = endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, readlink=readlink)
+        actual = endpoint_snapshot(read, plan, host_fp, ns_fp, layout_digest, readlink=readlink, gateway_running=gateway_running)
         canonical = json.dumps(actual, sort_keys=True, separators=(",", ":"), allow_nan=False)
         if json.dumps(recorded, sort_keys=True, separators=(",", ":"), allow_nan=False) != canonical:
             return None

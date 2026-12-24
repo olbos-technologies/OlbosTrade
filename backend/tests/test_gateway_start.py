@@ -66,6 +66,9 @@ class Actor:
             if w is not None and self.after_start:
                 w.inspect[(CID_GW, "{{.State.Status}}")] = self.after_start
                 w.inspect[(CID_GW, "{{.State.Pid}}")] = "5555" if self.after_start == "running" else "0"
+                w.records[CID_GW]["State"] = (dict(Running=True, Status="running", Pid=5555, StartedAt="2026-12-26T01:00:00Z")
+                                              if self.after_start == "running" else dict(Running=False, Status=self.after_start, Pid=0,
+                                                                                         StartedAt="2026-12-26T01:00:00Z"))
             if self.on_start:
                 self.on_start()
             return SimpleNamespace(returncode=self.rc, stdout="", stderr="")
@@ -815,3 +818,22 @@ def test_a_draft_shows_what_it_binds_without_the_account_name(tmp_path):
     out = _draft_approval(tmp_path, w, f, official / "gateway-start-approved")
     said = text_of(out)
     assert out.status == "drafted" and "command: " in said and "image: " in said and "synthetic-account-name" not in said, said
+
+
+BINDING = g.gateway_path_checks.BINDING
+
+
+@pytest.mark.parametrize("state,netns,ok", [
+    (dict(Running=True, Status="running", Pid=5555), HOLDER_NS, True),
+    (dict(Running=True, Status="running", Pid=5555), OTHER_NS, False),            # running, but outside the holder's namespace
+    (dict(Running=True, Status="running", Pid=0), HOLDER_NS, False),
+    (dict(Running=False, Status="exited", Pid=0), HOLDER_NS, False),
+    (dict(Running=False, Status="created", Pid=0), HOLDER_NS, False),
+])
+def test_after_the_start_the_receipt_requires_a_gateway_running_in_the_holders_namespace(tmp_path, state, netns, ok):
+    w, f = world(tmp_path)
+    w.records[CID_GW]["State"] = dict(state, StartedAt="2026-12-26T01:00:00Z")
+    base = f["path_readlink"]
+    f["path_readlink"] = lambda p: (base("/proc/4242/ns/net") if netns == HOLDER_NS else netns) if "/5555/" in p else base(p)
+    assert g.gate(w, owner_uid=UID, gateway_running=True, **f).results[BINDING] is ok
+    assert g.gate(w, owner_uid=UID, **f).results[BINDING] is False                # every other check still needs a never-started Gateway

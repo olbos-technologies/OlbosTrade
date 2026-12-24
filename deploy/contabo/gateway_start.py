@@ -297,7 +297,7 @@ EXPECTED_AFTER_START = EXPECTED_AFTER_START | {"first pass failed: " + x for x i
 def _verified_after(read, gate_kw, owner_uid, lstat, readlink):
     """Re-verification after the start. The gateway is no longer `created`, which (with the gate's own last check) is the ONLY
     expected gate difference; the pre-start seed receipt is intentionally not re-read after vendor startup. Every other failure, including a transient one the gate preserved as a `first pass failed` label, is drift."""
-    res = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, **gate_kw)
+    res = gate.gate_stable(read, owner_uid=owner_uid, lstat=lstat, gateway_running=True, **gate_kw)
     bad = [k for k, ok in res.results.items() if not ok and k not in EXPECTED_AFTER_START]
     pinned = dict(res.pinned)
     pinned["holder_netns"] = _netns(readlink, str(pinned.get("holder_pid") or ""))
