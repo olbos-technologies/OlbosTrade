@@ -31,6 +31,7 @@ itself a non-authoritative verdict. It cannot write to the broker; a test scans 
 """
 from __future__ import annotations
 
+import re
 import hashlib
 import json
 import math
@@ -112,8 +113,12 @@ def _opt_text(v: Any, n: int = 64) -> bool:
     return v is None or (isinstance(v, str) and len(v) <= n and v.isprintable())
 
 
+# IBKR paper accounts are "DU" and digits, some with one more capital letter in between. A live account ("U...") never matches.
+_PAPER_ACCOUNT = re.compile(r"DU[A-Z]?[0-9]+")
+
+
 def is_paper_account(account: Any) -> bool:
-    return isinstance(account, str) and len(account) >= 3 and account.startswith("DU") and account[2:].isdigit() and account.isascii()
+    return isinstance(account, str) and _PAPER_ACCOUNT.fullmatch(account) is not None
 
 
 def _contract_problem(row: dict) -> Optional[str]:
@@ -253,9 +258,10 @@ def _stop_valid(order: dict) -> bool:
     price = _num(order.get("stop_price"), 0.0, _MAX_PRICE)
     # Only plain stops are supported as proof of protection. Limit and
     # trailing orders remain visible exposure until separately verified.
+    # Seen on real orders (2026-12-23): IBKR reports why_held "trigger" on a stop simply waiting for its price, and echoes a
+    # trail_stop_price on a plain STP, whose type alone decides that it does not trail. Any other hold reason still refuses.
     return (order.get("order_type") == "STP" and price is not None and price > 0.0
-            and order.get("why_held") == "" and order.get("trailing_percent") is None
-            and order.get("trail_stop_price") is None)
+            and order.get("why_held") in ("", "trigger") and order.get("trailing_percent") is None)
 
 
 _SAFE_TIF = frozenset({"GTC", "DAY"})

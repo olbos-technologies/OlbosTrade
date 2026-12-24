@@ -22,8 +22,9 @@ returns ``attested_protected`` ONLY when all of these hold:
 
 EXIT CONFIGURATION. A counted stop is only as good as the other orders that can cancel, reduce or duplicate it. Exclusivity is
 recognised ONLY for an explicit OCA group in which EVERY resting member of the group (any side, any contract, any account) is a
-closing-side order on this contract and the broker reports ``oca_type`` 1 (cancel all remaining on fill) for every member. A group
-string alone proves nothing: ``oca_type`` None, 2 or 3 (reduce, non-blocking) or any other value, a member on another contract or on
+closing-side order on this contract and the broker reports the same ``oca_type`` for every member: 1 (cancel all remaining on
+fill) or 3 (reduce the remaining in proportion, non-blocking), which is what IBKR reports for the application's own brackets. A
+group string alone proves nothing: ``oca_type`` None, 2 or any other value, mixed types, a member on another contract or on
 the opening side, or a parent/child (bracket) link, is NOT treated as exclusive, so the orders count as independent exits. A
 recognised group is still refused when any member could fill for less than the whole position (a 1-share order that would cancel
 a 100-share stop), and a position is refused when its independent exits together could close more than the position (two separate
@@ -33,7 +34,8 @@ ambiguous layout is never attested, and a normal bracket is therefore refused un
 (simplify to one stop, or use an explicit type-1 OCA group); the operator may not rely on a label.
 
 OCA PARTIAL FILLS. IBKR documents that an OCA group may cancel its other orders even when one member is only partially filled, so a
-full-size type-1 group does not guarantee a surviving stop after a partial fill. This tool does not claim it does.
+full-size type-1 group does not guarantee a surviving stop after a partial fill. This tool does not claim it does. Type 3 reduces
+the stop with the position instead of cancelling it, but does not block: in a fast market both members could fill.
 
 SCOPE. It does NOT refuse on unrelated opening-side or orphan resting orders (for example an independent 500-share BUY next to a
 100-share protective stop) and it never authorises cancelling or modifying anything; it only reports their counts as
@@ -94,7 +96,7 @@ def cover_orders(snap: dict, expected_account: str) -> list[dict]:
 EPS = 1e-9
 LIMITS = ("point_in_time_only", "fingerprint_cannot_detect_changes_to_unobservable_fields", "attested_by_is_not_authenticated",
           "fresh_operator_inspection_required_at_each_handover", "day_orders_expire_at_session_end_if_present",
-          "oca_partial_fill_can_cancel_remaining_members_including_the_stop",
+          "oca_partial_fill_can_cancel_remaining_members_including_the_stop", "oca_type_3_does_not_block_simultaneous_fills",
           "unrelated_opening_and_orphan_orders_are_reported_not_refused", "attested_protected_is_not_a_cutover_go")
 UNRESOLVED_BLOCKERS = ("cross_session_order_visibility_and_perm_id_continuity_unverified", "separate_owner_approval_required")
 
@@ -124,7 +126,7 @@ def exit_analysis(snap: dict) -> list[dict]:
                 continue                                        # not ours, or a group of one: nothing to exclude
             if len(mine) != len(members):
                 problems.append("oca_group_has_member_that_is_not_a_closing_order_on_this_contract")
-            elif any(m.get("oca_type") != 1 for m in members):
+            elif {m.get("oca_type") for m in members} not in ({1}, {3}):
                 problems.append("oca_semantics_not_established")
             else:
                 exclusive[name] = members

@@ -56,7 +56,10 @@ def collect(runner=gate.run) -> dict | None:
     if rows is None:
         return None
     peers, ineligible, unreadable = [], [], 0
+    own = gate.own_containers(runner, rows)
     for cid, name in rows:
+        if cid in own:
+            continue                                            # our own Gateway or backend, holding only its reviewed read-only bind
         mounts = gate._json(gate._inspect(runner, "{{json .Mounts}}", cid))
         host_config = gate._json(gate._inspect(runner, "{{json .HostConfig}}", cid))
         risks = peer_risk.labels(host_config, mounts) if isinstance(mounts, list) else None

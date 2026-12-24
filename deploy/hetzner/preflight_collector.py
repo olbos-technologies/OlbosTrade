@@ -76,13 +76,21 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 KEY = os.environ.get("SECRET_KEY", "")
+SESSION = "/tmp/cutover-session"          # the operator's own sign-in (operator sheet a0-login.sh), only read here
 SAFE_STATUS = {"PreSubmitted", "Submitted", "Cancelled", "Filled", "Inactive", "PendingSubmit", "PendingCancel", "ApiPending", "ApiCancelled"}
 SAFE_TYPES = {"STP", "STP LMT", "LMT", "MKT", "TRAIL", "TRAIL LIMIT", "MOC", "LOC"}
 REQUIRED = ("symbol", "action", "order_type", "quantity", "remaining", "status")
 TOP = ("available", "source", "unprotected_is_reliable", "order_count", "protective_order_count", "open_position_count",
        "positions_without_stop", "orders")
+def session():
+    try:
+        with open(SESSION) as f:
+            token = f.read(4096).strip()
+    except OSError:
+        return {}
+    return {"Cookie": "olbos_session=" + token} if token.isascii() and token.isprintable() and token else {}
 def get(path, keyed):
-    req = urllib.request.Request(BASE + path, method="GET", headers={"X-Api-Key": KEY} if keyed else {})
+    req = urllib.request.Request(BASE + path, method="GET", headers={"X-Api-Key": KEY, **session()} if keyed else {})
     try:
         with OPENER.open(req, timeout=15) as r:
             if not r.geturl().startswith(BASE + "/"):
@@ -453,7 +461,7 @@ def collect(run=_run, which=None, host_checks=None) -> Report:
             odd_status = sorted(set(o["statuses"]) - RESTING)
             (r.passed if not odd_status and o["statuses_unknown"] == 0 else r.fail)(
                 "C06", f"order statuses outside the sheet's resting set: {odd_status or 'none'}; unrecognised status values: {o['statuses_unknown']}")
-            odd_type = sorted(set(o["types"]) - {"STP", "STP LMT"})
+            odd_type = sorted(set(o["types"]) - {"STP", "STP LMT", "LMT"})      # a2 pairs each LMT with a stop
             (r.passed if not odd_type and o["types_unknown"] == 0 else r.fail)(
                 "C06", f"order types the snapshot script would reject: {odd_type or 'none'}; unrecognised type values: {o['types_unknown']}")
         r.info("C06", f"execution mode reads '{(data['execution_mode']['summary'] or {}).get('mode')}'; kill switch engaged="

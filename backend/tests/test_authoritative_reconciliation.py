@@ -8,6 +8,7 @@ here can write to the broker.
 """
 from __future__ import annotations
 
+import json
 import ast
 import asyncio
 import copy
@@ -104,7 +105,7 @@ def test_a_confirmed_stop_on_the_same_contract_protects_long_and_short():
 
 @pytest.mark.parametrize("change", [
     {"order_type": "STP LMT"}, {"order_type": "TRAIL"}, {"order_type": "TRAIL LIMIT"},
-    {"why_held": "locate"}, {"why_held": None}, {"trailing_percent": 1.0}, {"trail_stop_price": 12.0},
+    {"why_held": "locate"}, {"why_held": None}, {"why_held": "child,trigger"}, {"trailing_percent": 1.0},
 ])
 def test_unverified_protection_remains_visible_but_never_covers(change):
     v = ar.assess(snap([pos()], [order(**change)]), ACCT)
@@ -1033,3 +1034,37 @@ def test_the_route_carries_the_protection_limits_and_never_a_verified_claim(monk
         body = _app().post(URL, json={"expected_account": ACCT}, headers=operator_key).json()
     assert body["full_protection_verified"] is False and body["cover_observed_unverified"][0]["symbol"] == "AAA"
     assert "scheduled_activation_window_not_observable" in body["protection_limits"] and body["unprotected_positions"] == []
+
+
+@pytest.mark.parametrize("account", ["DU1234567", "DUA123456", "DUH1"])
+def test_paper_accounts_with_or_without_a_letter_are_accepted(account):
+    assert ar.is_paper_account(account)
+
+
+@pytest.mark.parametrize("account", ["DUAB1234", "DUA", "DUa123456", "DU12A456", "DFA123456", "UA123456", "DUA123456\n", "DUÀ123456"])
+def test_other_shapes_are_still_not_paper_accounts(account):
+    assert not ar.is_paper_account(account)
+
+
+def test_a_lettered_paper_account_gives_an_authoritative_verdict_with_a_digit_suffix():
+    account = "DUA123456"
+    text = json.dumps(snap([pos()], [order(perm_id=11)])).replace(ACCT, account)
+    v = ar.assess(json.loads(text), account)
+    assert v.authoritative, v.reasons
+    assert v.account_suffix == "3456"
+
+
+def test_a_real_resting_bracket_stop_counts_as_observed_cover():
+    """Field values read from the paper account on 2026-12-23: a plain STP waiting for its price, with IBKR's echoes."""
+    real = order(perm_id=11, status="PreSubmitted", why_held="trigger", trail_stop_price=8.5, oca_group="g", oca_type=3)
+    v = ar.assess(snap([pos()], [real]), ACCT)
+    assert v.authoritative and v.unprotected_positions == [] and v.ignored_protective_orders == 0
+
+
+@pytest.mark.parametrize("raw,read_as", [("None", None), ("", None), ("TRAIL", "TRAIL")])
+def test_the_adapter_reads_the_literal_none_adjustment_as_no_adjustment(raw, read_as):
+    trade = ib_trade()
+    trade.order.adjustedOrderType = raw
+    result = read(FakeIB(positions=[ib_position()], trades=[trade]))
+    assert result["orders"][0]["adjusted_order_type"] == read_as
+    assert bool(ar.assess(result, ACCT).unprotected_positions) is (read_as is not None)

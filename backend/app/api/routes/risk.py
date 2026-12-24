@@ -285,10 +285,12 @@ async def authoritative_reconciliation(body: AuthoritativeReconciliationRequest)
     if not is_paper_account(expected):
         raise HTTPException(status_code=422, detail={"error_code": "expected_account_must_be_a_paper_account"})
     from app.services import protective_stop_attestation as psa
+    from app.services.cutover_order_screen import screen
     verdict, snap = await take_and_assess(get_broker(), expected)
     out = verdict.as_dict()
     out["checklist"] = psa.checklist(snap, verdict, expected)
     out["protection"] = psa.verify(snap, verdict, expected, body.attestation, datetime.now(timezone.utc))
+    out["order_screen"] = screen(snap, expected)              # the cutover gate's ``order_screen`` evidence; never raises
     if verdict.authoritative and snap is not None:
         out["positions_detail"] = [
             {"symbol": p["symbol"], "sec_type": p["sec_type"], "quantity": float(p["quantity"])}
