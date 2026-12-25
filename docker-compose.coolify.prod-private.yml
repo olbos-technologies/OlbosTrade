@@ -11,6 +11,10 @@ services:
       IBKR_HOST: "${PRIVATE_GATEWAY_IP:?set the reviewed Gateway broker-bridge IPv4}"
       IBKR_PORT: "4004"
       PRIVATE_PATH_APPROVED: "${PRIVATE_PATH_APPROVED:-no}"
+      # Market data only: the relay (docker-compose.coolify.market-data.yml) answers for a fixed list of public data hosts. The backend
+      # still has no internet route. When the relay is not running, data requests fail and everything else works as before.
+      HTTPS_PROXY: "http://olbos-market-data:8080"
+      NO_PROXY: "localhost,127.0.0.1"
     # Same startup checks as the base command with exactly two differences: three interfaces (lo, isolated, broker) instead of
     # two, and two extra assertions. The broker bridge is internal, so the no-default-route checks still hold. A test derives
     # this block from the base file and fails on any other difference.

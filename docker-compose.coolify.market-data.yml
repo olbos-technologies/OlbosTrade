@@ -1,0 +1,32 @@
+# The backend's market data relay on Contabo, as its OWN Coolify app (Raw Compose). NOT deployed; deploying it is the owner's step.
+#
+# The backend keeps having no internet route. It reaches this relay over the production app's internal network, and the relay reaches
+# only the public data hosts listed in relay.py. It holds no credential, publishes no port, has no web route and is not on the broker
+# network. On its own it changes nothing: the backend uses it only once its own setting names it.
+services:
+  relay:
+    build:
+      context: ./deploy/contabo/market_data_relay
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks:
+      app:
+        aliases: [olbos-market-data]
+      internet: {}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "python3", "-I", "-c", "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8080/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+networks:
+  app:
+    external: true
+    name: "${DATA_APP_NETWORK:?set the internal network of the production app}"
+  internet:
+    driver: bridge

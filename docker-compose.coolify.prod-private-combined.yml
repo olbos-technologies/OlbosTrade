@@ -29,6 +29,8 @@ services:
       IBKR_HOST: "${PRIVATE_GATEWAY_IP:?set the reviewed Gateway broker-bridge IPv4}"
       IBKR_PORT: "4004"
       PRIVATE_PATH_APPROVED: "${PRIVATE_PATH_APPROVED:-no}"
+      HTTPS_PROXY: "http://olbos-market-data:8080"
+      NO_PROXY: "localhost,127.0.0.1"
       IBKR_TRADING_MODE: paper
       BROKER_ENCRYPTION_KEY: "" # preserved offline; never inject during commissioning
       ALPACA_API_KEY: ""
