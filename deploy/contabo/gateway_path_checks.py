@@ -28,7 +28,7 @@ _PID = re.compile(r"[1-9][0-9]{1,6}")
 
 LAYOUT = "compatibility filter chain matches the recorded baseline and owned chain"
 BINDING = "complete approved receipt equals the live gateway, holder, backend, interfaces and guards"
-SAFE = "backend broker writes and execution are exactly false"
+SAFE = "backend cannot write to the broker (flags exactly false, or host-approval without an approval)"
 MEMBERS = "dedicated networks hold exactly the planned endpoints"
 PROTECTED = "dedicated bridges are verifiably empty, or their endpoints are fully verified behind verified guards"
 UNPROTECTED = ("containment is UNVERIFIED: run quarantine_apply.py status and, unless it says verified_present, "
@@ -103,12 +103,10 @@ def _matches_receipt(networks, receipt) -> bool:
         return False
 
 
-def _backend_safe(read, docker, backend_id) -> bool:
+def _backend_safe(read, docker, backend_id, lstat) -> bool:
+    import gateway_startup_gate as gate  # here, not at import time: it imports this module
     try:
-        env = _one(read, docker + ["inspect", "--type", "container", backend_id])["Config"]["Env"]
-        return isinstance(env, list) and all(
-            [e for e in env if e.startswith(key + "=")] == [key + "=false"]
-            for key in ("BROKER_WRITES_ENABLED", "EXECUTION_ENABLED"))
+        return gate.backend_watch_only(_one(read, docker + ["inspect", "--type", "container", backend_id])["Config"]["Env"], lstat)
     except (ValueError, TypeError, KeyError, AttributeError):
         return False
 
@@ -143,7 +141,7 @@ def check(read, *, docker, trusted_bytes, holder_id, gateway_id, host_fingerprin
             read, {"holder_id": holder_id, "backend_id": backend_id, "gateway_id": gateway_id}, host_fingerprint,
             namespace_fingerprint, layout_digest, owner_uid=owner_uid, lstat=lstat, readlink=readlink, path=endpoint_binding,
             gateway_running=gateway_running)
-    safe = bool(backend_id) and _backend_safe(read, docker, backend_id)
+    safe = bool(backend_id) and _backend_safe(read, docker, backend_id, lstat)
 
     networks = read_networks(read, docker)
     receipt = None

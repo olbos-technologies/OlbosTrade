@@ -210,6 +210,26 @@ def _escape_reason(host_config) -> str | None:
 
 
 MARKER_DIR, BACKEND_MARKER_DEST = "/etc/olbos", "/host-olbos"
+TRADING_APPROVAL = "/etc/olbos/trading-approval"            # the owner's switch; app/broker/write_guard.py reads it at every write
+TRADING_CAPABLE = "/etc/olbos/gateway-trading-capable"      # the owner's choice of a Gateway that would accept orders
+
+
+def backend_watch_only(env, lstat=os.lstat) -> bool:
+    """The backend cannot write to the broker now: both flags exactly false, or the host-approval pair while no approval exists."""
+    if not isinstance(env, list) or not all(isinstance(e, str) for e in env):
+        return False
+    flags = tuple([e.split("=", 1)[1] for e in env if e.startswith(key + "=")] for key in ("BROKER_WRITES_ENABLED", "EXECUTION_ENABLED"))
+    if flags == (["false"], ["false"]):
+        return True
+    if flags != (["host-approval"], ["true"]):
+        return False
+    try:
+        lstat(TRADING_APPROVAL)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 _ROOT_USERS = ("", "root", "0")
 
 
@@ -759,7 +779,7 @@ def _isolation_problems(host_config, mounts, allow_secret=False, owner_uid: int 
 def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_approval=START_APPROVAL, compose=COMPOSE, lstat=os.lstat,
          owner_uid: int = 0, cron_dirs=CRON_DIRS, crontab_file="/etc/crontab", boot_paths=BOOT_SCRIPT_PATHS, linger_dir=LINGER_DIR,
          context_dirs=DOCKER_CONTEXT_DIRS, docker_daemon_json=DOCKER_DAEMON_JSON, docker_unit_paths=DOCKER_UNIT_PATHS,
-         management=None, management_approved=None, management_cron=None,
+         management=None, management_approved=None, management_cron=None, trading_capable=TRADING_CAPABLE,
          filter_baseline=gateway_path_checks.FILTER_BASELINE, filter_owned=gateway_path_checks.FILTER_OWNED,
          endpoint_binding=gateway_path_checks.ENDPOINT_BINDING, path_readlink=os.readlink, gateway_running=False) -> Result:
     # `gateway_running` changes only what the endpoint receipt check expects of the Gateway; "never started" below still fails then.
@@ -811,8 +831,13 @@ def gate(runner=run, *, marker=MARKER, approved_policy=APPROVED_POLICY, start_ap
         res.check("gateway image equals the Compose digest pin", bool(_ok(image) and pin and image.stdout.strip() == pin))
         env = _json(_inspect(runner, "{{json .Config.Env}}", g))
         pairs = dict(e.split("=", 1) for e in env if isinstance(e, str) and "=" in e) if isinstance(env, list) else None
+        # An order-accepting Gateway needs the owner's own file; the start approval binds the whole environment either way.
+        capable = _trusted_file(trading_capable, owner_uid, lstat) is True
+        wanted = dict(REQUIRED_ENV, READ_ONLY_API="no") if capable else REQUIRED_ENV
         res.check("gateway environment is paper, read-only, secondary-session, no blind trading",
-                  pairs is not None and all(pairs.get(k) == v for k, v in REQUIRED_ENV.items()))
+                  pairs is not None and all(pairs.get(k) == v for k, v in wanted.items())
+                  and pairs.get("OPS4_TRADING_CAPABLE", "no") == ("yes" if capable else "no"),
+                  "the owner chose a trading-capable Gateway" if capable else "")
         net = _inspect(runner, "{{.HostConfig.NetworkMode}}", g)
         res.check("gateway joins exactly the holder's network namespace (container:<holder id>)",
                   bool(holder_id and _ok(net) and net.stdout.strip() == f"container:{holder_id}"))

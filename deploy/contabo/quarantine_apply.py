@@ -410,11 +410,8 @@ def verify_state(read, plan, *, owner_uid=0, lstat=os.lstat, want_fp=None, expec
         if st.get("Status") != "created" or st.get("StartedAt") != "0001-01-01T00:00:00Z":
             problems.append("the Gateway is not a never-started created container")
     if backend is not None:
-        env = (backend.get("Config") or {}).get("Env")
-        env = env if isinstance(env, list) and all(isinstance(e, str) for e in env) else []
-        for key in ("BROKER_WRITES_ENABLED", "EXECUTION_ENABLED"):
-            if [e for e in env if e.startswith(key + "=")] != [key + "=false"]:
-                problems.append(f"backend {key} is not exactly false")
+        if not gate.backend_watch_only((backend.get("Config") or {}).get("Env"), lstat):
+            problems.append("backend broker writes are not off")
     if not gate._trusted_file(gate.MARKER, owner_uid, lstat):
         problems.append("manual-start marker missing or untrusted")
     members = member_counts(read)

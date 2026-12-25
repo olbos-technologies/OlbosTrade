@@ -51,7 +51,8 @@ class BackendOverlay(unittest.TestCase):
         over = command_block(OVERLAY.read_text(), "  backend:")
         expected = base.replace('test "$$#" -eq 2', 'test "$$#" -eq 3').replace(
             '        test "$$EXECUTION_ENABLED" = false\n',
-            '        test "$$EXECUTION_ENABLED" = false\n        test "$$BROKER_WRITES_ENABLED" = false\n'
+            '        test "$$EXECUTION_ENABLED" = true\n        test "$$BROKER_WRITES_ENABLED" = host-approval\n'
+            '        test "$$IBKR_TRADING_MODE" = paper\n'
             '        test "$$PRIVATE_PATH_APPROVED" = yes\n')
         self.assertNotEqual(expected, base)
         self.assertEqual(over, expected)
@@ -59,10 +60,20 @@ class BackendOverlay(unittest.TestCase):
         self.assertIn("/proc/net/route", over)
         self.assertIn("/proc/net/ipv6_route", over)
 
-    def test_overlay_does_not_touch_execution_safety_or_expose_anything(self):
+    def test_trading_needs_the_owners_file_and_the_base_stays_off(self):
+        """The one accepted pair: broker writes decided by the host's approval file. Never an unconditional `true`."""
+        for path in (OVERLAY, CombinedForCoolify.COMBINED):
+            text = path.read_text()
+            self.assertEqual(re.findall(r"(?m)^      BROKER_WRITES_ENABLED: (.*)$", text), ['"host-approval"'])
+            self.assertEqual(re.findall(r"(?m)^      EXECUTION_ENABLED: (.*)$", text), ['"true"'])
+        self.assertIn('IBKR_TRADING_MODE: paper', CombinedForCoolify.COMBINED.read_text())
+        self.assertIn('BROKER_WRITES_ENABLED: "false"', BASE.read_text())
+        self.assertIn('EXECUTION_ENABLED: "false"', BASE.read_text())
+
+    def test_overlay_does_not_expose_anything(self):
         text = OVERLAY.read_text()
         keys = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-        for key in ("BROKER_WRITES_ENABLED", "EXECUTION_ENABLED", "volumes", "ports", "network_mode", "privileged", "cap_add",
+        for key in ("IBKR_TRADING_MODE", "BROKER_WRITES_HOST_MARKER_DIR", "volumes", "ports", "network_mode", "privileged", "cap_add",
                     "BROKER_ENCRYPTION_KEY", "ALPACA_API_KEY", "ALPACA_SECRET_KEY", "extra_hosts", "dns", "pid", "ipc"):
             self.assertNotRegex(keys, rf"(?m)^\s+{key}:", key)
         self.assertNotIn("docker.sock", keys)
@@ -90,8 +101,8 @@ class BackendOverlay(unittest.TestCase):
         self.assertEqual(backend["networks"]["broker"]["ipv4_address"], "10.45.0.2")
         self.assertEqual(backend["environment"]["IBKR_HOST"], "10.45.0.3")
         self.assertEqual(backend["environment"]["IBKR_PORT"], "4004")
-        self.assertEqual(backend["environment"]["BROKER_WRITES_ENABLED"], "false")
-        self.assertEqual(backend["environment"]["EXECUTION_ENABLED"], "false")
+        self.assertEqual(backend["environment"]["BROKER_WRITES_ENABLED"], "host-approval")
+        self.assertEqual(backend["environment"]["EXECUTION_ENABLED"], "true")
         self.assertEqual(backend["environment"]["PRIVATE_PATH_APPROVED"], "no")  # default: the backend refuses to start
         self.assertEqual({v["target"] for v in backend["volumes"]}, {"/app/ml/model_registry", "/host-olbos"})
         host_mount = next(v for v in backend["volumes"] if v["target"] == "/host-olbos")

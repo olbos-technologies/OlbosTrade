@@ -1,6 +1,6 @@
 # GENERATED from docker-compose.coolify.prod.yml + docker-compose.coolify.prod-private.yml, for Coolify, which takes ONE Compose file.
 # Do not edit by hand: a test fails if this renders differently from those two together. NOT deployed; pointing Coolify at it is the
-# owner's separate, approved step. Execution and broker writes stay off, and the backend refuses to start unless
+# owner's separate, approved step. Broker writes stay off without the owner's approval file, and the backend refuses to start unless
 # PRIVATE_PATH_APPROVED=yes. Raw Compose required.
 services:
   backend:
@@ -16,12 +16,11 @@ services:
       AUTH_ENABLED: "true"
       SECRET_KEY: "${PROD_OPERATOR_KEY:?set production-only operator key}"
       TRUSTED_PROXY_SECRET: "${PROD_PROXY_SECRET:?set production-only proxy secret}"
-      EXECUTION_ENABLED: "false"
-      # R1: zero broker writes (place, modify, cancel, flatten) until the owner's separate activation approval. Pinned off
-      # here, asserted by test_broker_write_guard.py. The marker directory is the host's /etc/olbos mounted read-only
-      # below; if it is unreadable the backend refuses to start, and it also refuses to start with writes on while
-      # the gateway manual-start marker is visible.
-      BROKER_WRITES_ENABLED: "false"
+      EXECUTION_ENABLED: "true"
+      # Zero broker writes (place, modify, cancel, flatten) without the owner's approval file in the marker directory,
+      # on a paper account only (app/broker/write_guard.py; deploy/contabo/trading_switch.py). The marker directory is the host's /etc/olbos mounted read-only
+      # below; if it is unreadable the backend refuses to start.
+      BROKER_WRITES_ENABLED: "host-approval"
       BROKER_WRITES_HOST_MARKER_DIR: "/host-olbos"
       EXECUTION_TEST_MODE: "false"
       PAPER_TRADE_VISIBILITY_MODE: "false"
@@ -56,8 +55,9 @@ services:
           *[!0-9a-f]*|'') echo "PROD_DB_PASSWORD must be lowercase hex" >&2; exit 1 ;;
         esac
         test "$${#PROD_DB_PASSWORD}" -ge 64
-        test "$$EXECUTION_ENABLED" = false
-        test "$$BROKER_WRITES_ENABLED" = false
+        test "$$EXECUTION_ENABLED" = true
+        test "$$BROKER_WRITES_ENABLED" = host-approval
+        test "$$IBKR_TRADING_MODE" = paper
         test "$$PRIVATE_PATH_APPROVED" = yes
         test "$$AUTH_ENABLED" = true
         test -n "$$SECRET_KEY"

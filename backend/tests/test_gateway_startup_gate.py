@@ -1631,3 +1631,19 @@ def test_dropped_capabilities_are_read_in_the_spelling_docker_stores(tmp_path, d
     w = World(tmp_path)
     w.inspect[(CID_GW, "{{json .HostConfig.CapDrop}}")] = json.dumps(dropped)
     assert labels(run_gate(w, files(tmp_path, w)))["gateway drops NET_ADMIN and NET_RAW"] is ok
+
+
+@pytest.mark.parametrize("api,flag,chosen,ok", [
+    ("yes", None, False, True), ("yes", "no", False, True), ("no", "yes", True, True), ("no", "yes", False, False), ("no", "no", False, False),
+    ("no", None, True, False), ("yes", "no", True, False), ("yes", "yes", False, False), ("no", "no", True, False)])
+def test_a_gateway_that_accepts_orders_must_match_the_owners_recorded_choice(tmp_path, api, flag, chosen, ok):
+    w = World(tmp_path)
+    f = files(tmp_path, w)
+    env = [e for e in GOOD_ENV if not e.startswith("READ_ONLY_API")] + [f"READ_ONLY_API={api}"] + ([f"OPS4_TRADING_CAPABLE={flag}"] if flag else [])
+    w.inspect[(CID_GW, "{{json .Config.Env}}")] = json.dumps(env)
+    choice = tmp_path / "etc" / "gateway-trading-capable"
+    if chosen:
+        choice.write_text("")
+        os.chmod(choice, 0o400)
+    res = g.gate(w, **f, owner_uid=UID, trading_capable=str(choice))
+    assert res.results["gateway environment is paper, read-only, secondary-session, no blind trading"] is ok

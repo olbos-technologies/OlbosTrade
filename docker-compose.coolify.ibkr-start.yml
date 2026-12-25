@@ -9,6 +9,9 @@ services:
   ibkr-gateway:
     environment:
       OPS4_START_UNLOCKED: "${OPS4_START_UNLOCKED:-no}"
+      # `no` lets the Gateway accept orders. It places none by itself: the backend's own switch stays off until the owner turns it on.
+      READ_ONLY_API: "${OPS4_READ_ONLY_API:-yes}"
+      OPS4_TRADING_CAPABLE: "${OPS4_TRADING_CAPABLE:-no}"
     command:
       - |
         fail() { echo "OPS-4.1 preflight rejected: $$1" >&2; exit 1; }
@@ -17,7 +20,7 @@ services:
         [ "$$DUAL_MODE" = no ] || fail dual-mode
         [ "$$GATEWAY_OR_TWS" = gateway ] || fail gateway-type
         [ "$$CUSTOM_CONFIG" = no ] || fail custom-config
-        [ "$$READ_ONLY_API" = yes ] || fail read-only
+        [ "$$READ_ONLY_API:$$OPS4_TRADING_CAPABLE" = yes:no ] || [ "$$READ_ONLY_API:$$OPS4_TRADING_CAPABLE" = no:yes ] || fail read-only
         [ "$$EXISTING_SESSION_DETECTED_ACTION" = secondary ] || fail session-policy
         [ "$$TWOFA_TIMEOUT_ACTION" = exit ] || fail mfa-timeout
         [ "$$RELOGIN_AFTER_TWOFA_TIMEOUT" = no ] || fail mfa-relogin

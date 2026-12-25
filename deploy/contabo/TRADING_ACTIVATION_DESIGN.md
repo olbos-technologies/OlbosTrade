@@ -1,7 +1,7 @@
-# Market data and trading on Contabo (design; trading part NOT implemented)
+# Market data and trading on Contabo (built and rehearsed in a lab; NOT in use on the server)
 
-Status, 25 December 2026: Contabo watches the paper account. The market data relay is built and not deployed. Nothing below turns
-trading on. Each step needs its own review and the owner's approval.
+Status, 25 December 2026: Contabo watches the paper account. Everything below is built and none of it is deployed. Each step on the
+server needs the owner's approval.
 
 ## What keeps trading off today
 
@@ -18,7 +18,7 @@ trading on. Each step needs its own review and the owner's approval.
 Flipping 1 to 5 by hand would leave a system that trades but cannot restart its Gateway, because of 6. The Gateway does stop: another
 IBKR sign-in ends its session. So the switch has to work with the restart, not against it.
 
-## Proposed switch
+## The switch
 
 **One root-owned approval file on the host decides, and the backend reads it at every write.**
 
@@ -28,14 +28,19 @@ IBKR sign-in ends its session. So the switch has to work with the restart, not a
 - A recreated backend has a new identity, so an old approval never carries over to it.
 - The host tools (6) accept `host-approval` only while the approval file is absent. So every Gateway start still happens with trading
   off, and turning it on is always a separate, later act.
-- `gateway_restart.sh` gets an explicit trading option that creates the Gateway with `READ_ONLY_API=no`. Without the option nothing
-  changes. The gate checks that the container matches the choice the owner approved.
+- `gateway_restart.sh` always removes the approval first. With `--trading-capable` (types `ORDERS`) it records the owner's choice in
+  `/etc/olbos/gateway-trading-capable` and creates the Gateway with `READ_ONLY_API=no`; without the option it creates a read-only one.
+  The gate refuses a container that does not match the recorded choice.
 - `gateway-manual-start` keeps its meaning (the Gateway is started by hand). It stops being a veto only for `host-approval`, whose own
   file replaces it; `true` stays vetoed on this host.
 - Locks 7 are untouched. The first activation starts in Manual mode.
 
-**Turning it on** is refused unless, at that moment: the reconciliation is authoritative, every position has a full stop at the broker,
+**Turning it on** (`a0-login.sh`, then `trading_switch.py on --backend <name> --days 7`, types `TRADE`) is refused unless, at that moment:
+the reconciliation is authoritative, every position has a full stop at the broker,
 market data is fresh, the kill switch is readable, the mode is Manual and the account is the expected paper account.
+
+**Turning it off** (`trading_switch.py off --backend <name>`) has no condition. Orders already at the broker stay there. While trading is off
+the application also cannot cancel or close anything, and the kill switch cannot cancel or flatten: use the broker's own app.
 
 **Not changed by this:** live trading. The account and trading mode stay pinned to paper.
 
@@ -60,8 +65,8 @@ return to the old container: if the new backend fails, fix and redeploy it. The 
 |---|---|---|
 | T1 | Market data relay and the backend setting that names it | built, not deployed |
 | T2 | Backend replacement procedure, tested end to end in the lab | built, not yet used on the server |
-| T3 | `host-approval` in the write guard, host tools and restart script, with negative tests | next |
-| T4 | `trading_switch.py`: checks, on, off, status | after T3 |
+| T3 | `host-approval` in the write guard, host tools and restart script, with negative tests | built, not used on the server |
+| T4 | `trading_switch.py`: checks, on, off, status | built, not used on the server |
 | T5 | Owner's drill on the paper account: on, one small order, fill, protective stop, cancel, off, restart | needs approval |
 
 Known limits: the relay's data comes from Yahoo Finance, which is unofficial, can be delayed and can block a server's address; the
