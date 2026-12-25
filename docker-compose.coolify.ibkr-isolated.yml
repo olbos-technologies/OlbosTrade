@@ -64,6 +64,11 @@ services:
       TWOFA_TIMEOUT_ACTION: exit
       RELOGIN_AFTER_TWOFA_TIMEOUT: "no"
       EXISTING_SESSION_DETECTED_ACTION: secondary
+      # The Gateway insists on a daily restart. This one happens inside the container and keeps the login; without it the container
+      # exits every day. Outside US market hours whether read as UTC (the image's default) or as New York time.
+      AUTO_RESTART_TIME: "10:30 PM"
+      # IBKR ends that login every Sunday after 01:00 New York time: IBC then signs in again by itself.
+      TWS_COLD_RESTART: "07:05"
       ALLOW_BLIND_TRADING: "no"
       TWS_ACCEPT_INCOMING: manual
       VNC_SERVER_PASSWORD: ""

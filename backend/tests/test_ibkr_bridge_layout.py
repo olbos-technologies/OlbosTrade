@@ -61,6 +61,24 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(after=after), self.assertRaises(ValueError):
                 layout.verify_installed(BEFORE, after, OWN)
 
+    def test_rebaseline_accepts_only_docker_chain_changes(self):
+        before = BEFORE.replace("-N UFW\n", "-N UFW\n") + "-A DOCKER-FORWARD -i br-old -j ACCEPT\n"
+        installed = INSTALLED + "-A DOCKER-FORWARD -i br-old -j ACCEPT\n"
+        self.assertEqual(layout.rebaseline(before, installed, OWN), (before, [], []))
+        new = "-A DOCKER-FORWARD -i br-new -j ACCEPT"
+        text, added, removed = layout.rebaseline(before, installed.replace("-A DOCKER-FORWARD -i br-old -j ACCEPT", new), OWN)
+        self.assertEqual((added, removed), ([new], ["-A DOCKER-FORWARD -i br-old -j ACCEPT"]))
+        layout.verify_installed(text, installed.replace("-A DOCKER-FORWARD -i br-old -j ACCEPT", new), OWN)
+        for bad in ("-A UFW -j ACCEPT", "-A FORWARD -j ACCEPT", "-A INPUT -j ACCEPT", "-A DOCKER-USER -j ACCEPT", "-N OTHER",
+                    "-A DOCKER-FORWARD -i olbosibkr1 -j ACCEPT", "-A DOCKER-FORWARD -d 10.250.240.10/32 -j ACCEPT",
+                    "-A DOCKER-FORWARD -i br-old -j ACCEPT", f"-A {layout.CHAIN} -j ACCEPT", "junk"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                layout.rebaseline(before, installed + bad + "\n", OWN)
+        for gone in ("-A DOCKER-USER -i unrelated -j RETURN\n", layout.HOOK + "\n", f"-A {layout.CHAIN} -j DROP\n",
+                     "-A FORWARD -j UFW\n", "-A FORWARD -j DOCKER-FORWARD\n"):
+            with self.subTest(gone=gone), self.assertRaises(ValueError):
+                layout.rebaseline(before, installed.replace(gone, ""), OWN)
+
     def test_rollback_must_exactly_restore(self):
         for observed in (INSTALLED, BEFORE.replace("-i unrelated", "-i another")):
             with self.assertRaises(ValueError):
