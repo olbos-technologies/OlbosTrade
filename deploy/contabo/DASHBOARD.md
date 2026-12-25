@@ -28,3 +28,6 @@ this server, so the first minutes may show a certificate error. Check that `http
 - If the backend container is ever recreated, restart this app: nginx resolves the backend's address when it starts.
 - After a server reboot this app starts by itself; the backend and Gateway do not.
 - It is a view and control surface only. Trading stays off: it is decided by the backend's own settings, not here.
+- Deploying or removing this app changes Docker's own firewall rules, because Coolify gives each app a network. The running Gateway is
+  unaffected; its next start must use `gateway_restart.sh`, which shows those rules for review.
+- "Predefined network" may read "Use the stack network only": that is the "does not connect" setting.

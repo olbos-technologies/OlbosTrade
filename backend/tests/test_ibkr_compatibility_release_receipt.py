@@ -165,6 +165,23 @@ class ReceiptFlowTests(base.InstallFixture):
         self.assertEqual(out.status, "published", out.lines)
         self.assertEqual(json.loads(pathlib.Path(qa.ENDPOINT_BINDING).read_text())["gateway_id"], new)
 
+    def test_docker_network_changes_need_the_explicit_option_and_then_pass_the_live_checks(self):
+        self.installed()
+        _, new = self.recreate_gateway()
+        rule = "-A DOCKER-FORWARD -i br-dashboard -j ACCEPT"
+        self.host.filter += rule + "\n"
+        plain, fresh = (str(pathlib.Path(self.review_dir) / n) for n in ("plain.json", "fresh.json"))
+        self.assertEqual(pub.rebind_gateway(self.draft, plain, new, owner_uid=os.geteuid()), [])
+        self.assertEqual(self.publish(draft=plain).status, "refused")
+        changes = pub.rebind_gateway(self.draft, fresh, new, observed=self.host.filter, owner_uid=os.geteuid())
+        self.assertEqual(changes, ["added:   " + rule])
+        self.assertEqual(self.publish(draft=fresh).status, "dry_run")
+        self.host.filter += "-A UFW -j ACCEPT\n"                 # anything after the draft still stops the publication
+        self.assertEqual(self.publish(draft=fresh).status, "refused")
+        with self.assertRaises(ValueError):
+            pub.rebind_gateway(self.draft, str(pathlib.Path(self.review_dir) / "no.json"), new, observed=self.host.filter,
+                               owner_uid=os.geteuid())
+
     def test_a_rebound_draft_for_a_container_that_is_not_there_or_has_started_is_refused(self):
         self.installed()
         _, new = self.recreate_gateway()

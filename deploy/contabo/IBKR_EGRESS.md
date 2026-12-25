@@ -203,9 +203,15 @@ After the holder starts and before the Gateway is created, append the reviewed e
 which the Gateway shares: `docker inspect -f '{{.HostsPath}}' ibkr-namespace-holder`. Docker rewrites that file when the holder
 restarts, so repeat it then, together with the firewall installation that a holder restart already requires.
 
-**Retrying after a Gateway that has started** (holder and backend unchanged): reinstall the quarantine; remove the Gateway container
-and its settings volume; seed a new volume; create the Gateway with `--no-recreate`; move the old receipt, release, start-approval
-and activation files out of `/etc/olbos`; then `ibkr_compatibility_release_receipt.py --rebind-gateway`, publish, release, start.
+**Restarting the Gateway after it stopped** (holder and backend unchanged): log out of IBKR everywhere, then run
+`bash deploy/contabo/gateway_restart.sh <backend container>` from a terminal. It runs the reviewed tools in order, stops at the first
+one that does not succeed, asks twice (`RESTART`, then `START`), and can be run again after a failure. It lists every filter rule Docker
+added or removed since the firewall was installed (deploying or removing another application does that) and refuses any other change.
+It is attended by design: never call it from cron, a unit or another script.
+
+**Why it stops.** Another IBKR session on the same username (the phone app did this on 24 Dec 2026) ends the Gateway's session, because
+the approved policy is `secondary`. The daily restart (`AUTO_RESTART_TIME`) and the Sunday sign-in (`TWS_COLD_RESTART`) are meant to
+happen inside the running container; **neither has been observed on this server yet**.
 
 The existing mandatory isolated daemon lab now exercises the namespace policy
 inside a real restricted, dual-network Docker probe with both host DNS guards

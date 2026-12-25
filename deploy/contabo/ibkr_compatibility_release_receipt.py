@@ -14,6 +14,8 @@ A partial publication is left in place (release stays impossible without the bin
 
 ``--rebind-gateway NEW`` only writes a second review draft: the same one with the Gateway id replaced, for a Gateway container that
 had to be recreated behind unchanged guards. It approves nothing; publishing it runs every live check above against the new id.
+With ``--accept-docker-changes`` it also replaces the filter baseline when only Docker's own chains changed (another application's
+network was added or removed), and prints every changed rule for the owner to read.
 """
 from __future__ import annotations
 
@@ -150,8 +152,9 @@ def publish(command=inst.run, *, draft, ids, confirm="", execute=False, enabled=
         return out
 
 
-def rebind_gateway(draft, new, gateway_id, *, owner_uid=0, lstat=os.lstat) -> None:
-    """Exclusively write ``new``: ``draft`` with only the binding's Gateway id replaced. Never a file under /etc/olbos."""
+def rebind_gateway(draft, new, gateway_id, *, observed=None, owner_uid=0, lstat=os.lstat) -> list[str]:
+    """Exclusively write ``new``: ``draft`` with only the binding's Gateway id replaced and, given ``observed`` (``iptables -S``), the
+    filter baseline. Never a file under /etc/olbos. Returns the changed rules."""
     import activation_draft as drafts
     fields, _ = load_draft(draft, owner_uid, lstat)
     binding = json.loads(fields["endpoint_binding"], object_pairs_hook=_unique)
@@ -160,8 +163,16 @@ def rebind_gateway(draft, new, gateway_id, *, owner_uid=0, lstat=os.lstat) -> No
     body = json.loads(gate._bounded_trusted_bytes(draft, owner_uid, lstat, limit=receipt.MAX_DRAFT, private=True))
     if body["fields"] != fields:
         raise ValueError("draft changed while reading")
-    body["fields"]["endpoint_binding"] = receipt._canonical({**binding, "gateway_id": gateway_id}) + "\n"
+    changes = []
+    binding["gateway_id"] = gateway_id
+    if observed is not None:
+        text, added, removed = layout.rebaseline(fields["filter_baseline"], observed, fields["filter_owned"])
+        changes = [f"added:   {line}" for line in added] + [f"removed: {line}" for line in removed]
+        body["fields"]["filter_baseline"] = text
+        binding["filter_layout"] = layout.verify_installed(text, observed, fields["filter_owned"])
+    body["fields"]["endpoint_binding"] = receipt._canonical(binding) + "\n"
     drafts._exclusive(str(new), receipt._canonical(body) + "\n", official_file=qa.ENDPOINT_BINDING, owner_uid=owner_uid, lstat=lstat)
+    return changes
 
 
 def main(argv=None) -> int:
@@ -172,6 +183,7 @@ def main(argv=None) -> int:
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--confirm", default="")
     ap.add_argument("--rebind-gateway", type=Path, metavar="NEW", help="only write a new review draft for a recreated Gateway")
+    ap.add_argument("--accept-docker-changes", action="store_true", help="with --rebind-gateway: also refresh the filter baseline")
     args = ap.parse_args(argv)
     if os.geteuid() != 0:
         print("refused: run as root.", file=sys.stderr)
@@ -191,10 +203,17 @@ def main(argv=None) -> int:
                 print("REFUSED: --rebind-gateway only writes a draft; nothing was written")
                 return 1
             try:
-                rebind_gateway(str(args.draft), args.rebind_gateway, args.gateway_id)
+                observed = inst.run(["iptables", "-S"]) if args.accept_docker_changes else None
+                if observed is not None and observed.returncode != 0:
+                    raise ValueError("filter rules unreadable")
+                changes = rebind_gateway(str(args.draft), args.rebind_gateway, args.gateway_id,
+                                         observed=observed.stdout if observed is not None else None)
             except Exception as exc:                            # noqa: BLE001 - labels only
-                print(f"REFUSED: {type(exc).__name__}; no usable draft was written")
+                print(f"REFUSED: {type(exc).__name__}: {exc}; no usable draft was written")
                 return 1
+            if args.accept_docker_changes:
+                print(f"filter rules changed since the installation: {len(changes)}")
+                print("\n".join("  " + line for line in changes) if changes else "  none")
             print(f"review draft written to {args.rebind_gateway}; it approves nothing. Next: --draft {args.rebind_gateway}")
             return 0
         outcome = publish(draft=str(args.draft), ids=ids, execute=args.execute, confirm=args.confirm)

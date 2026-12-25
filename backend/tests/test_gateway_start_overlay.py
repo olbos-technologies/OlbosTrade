@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import subprocess
 
 import pytest
@@ -39,9 +40,48 @@ def test_no_script_or_unit_uses_the_overlay_by_itself():
     users = [p for p in (ROOT / "deploy").rglob("*") if p.suffix in (".sh", ".py", ".service", ".yml")
              and "ibkr-start.yml" in p.read_text(errors="ignore")]
     reader = ROOT / "deploy/contabo/gateway_start.py"
-    assert users == [reader]                           # it only reads the file, to compare a container's command with it
+    restart = ROOT / "deploy/contabo/gateway_restart.sh"   # attended only: see the next test
+    assert sorted(users) == sorted([reader, restart])  # the reader only compares a container's command with the file
     assert [l for l in reader.read_text().splitlines() if "REVIEWED_OVERLAY." in l] == [
         '    _, marker, block = REVIEWED_OVERLAY.read_text().partition("    command:\\n      - |\\n")']
+
+
+def test_the_restart_script_is_attended_and_only_ever_creates():
+    """The one script that uses the overlay needs two typed words from a terminal, and leaves the start to gateway_start.py."""
+    path = ROOT / "deploy/contabo/gateway_restart.sh"
+    text = path.read_text()
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    assert 'read -r -p "$1" reply </dev/tty' in code and "|| stop \"not confirmed\"" in code
+    first, removal, create = (code.index(x) for x in ("to continue: \" RESTART", "docker rm", "create --no-recreate"))
+    approve, publish, start = (code.index(x) for x in ("to continue: \" START", '--execute --confirm "$DRAFT"', '--execute --confirm "${GID:0:12}"'))
+    assert first < removal < create < approve < publish < start
+    assert not re.search(r"docker (start|restart|run|exec)|compose [^\n]* (up|start|restart)( |$)|OLBOS_YES|--force|--yes", code)
+    assert code.count("docker compose") == 1 and code.count("docker rm") == 1 and code.count("docker volume rm") == 1
+    users = [p for p in (ROOT / "deploy").rglob("*") if p.is_file() and p.suffix in (".sh", ".py", ".service", ".timer", ".yml")
+             and "gateway_restart.sh" in p.read_text(errors="ignore") and p != path]
+    assert users == []                                  # no unit, cron job or other script may call it
+    done = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_restart_script_refuses_without_a_terminal(tmp_path):
+    """No terminal (cron, a unit, a pipe): it stops at the first question, before it changes anything."""
+    calls, bin_dir = tmp_path / "calls", tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(f'#!/bin/sh\necho "$*" >> {calls}\ncase "$*" in *ibkr-gateway) echo exited ;; *) echo running ;; esac\n')
+    (bin_dir / "id").write_text("#!/bin/sh\necho 0\n")
+    for name in ("docker", "id"):
+        (bin_dir / name).chmod(0o755)
+    script_copy = tmp_path / "deploy/contabo/gateway_restart.sh"
+    script_copy.parent.mkdir(parents=True)
+    secret = tmp_path / "secret"
+    secret.write_text("synthetic")
+    script_copy.write_text((ROOT / "deploy/contabo/gateway_restart.sh").read_text().replace("/etc/olbos/secrets/ibkr_password", str(secret)))
+    done = subprocess.run(["bash", str(script_copy), "backend-1"], input="RESTART\nSTART\n", capture_output=True, text=True, timeout=10,
+                          start_new_session=True, env={"PATH": f"{bin_dir}:{os.defpath}", "OLBOS_WORK": str(tmp_path / "work")})
+    assert done.returncode == 1 and "not confirmed" in done.stderr
+    assert not (tmp_path / "work").exists()
+    assert all(line.startswith("inspect ") for line in calls.read_text().splitlines())
 
 
 @pytest.mark.parametrize("unlocked,password_ok,code,said", [("no", True, 1, "start-not-approved"), ("yes", False, 1, "password-file"),

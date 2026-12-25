@@ -87,6 +87,31 @@ def verify_installed(before, observed, canonical_owned):
                                      sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def rebaseline(before, observed, canonical_owned):
+    """(new baseline text, added lines, removed lines) after Docker added or removed other applications' networks.
+
+    Only Docker's own chains may differ, never DOCKER-USER, and no differing line may name our bridges or subnets. Our chain and hook
+    must be intact and the Docker forwarding order unchanged. Returns evidence for the owner to read; approves nothing.
+    """
+    old = baseline(before)
+    lines, tokens = _lines(observed)
+    new = [line for line, a in zip(lines, tokens) if a[1] != CHAIN and line != HOOK]
+    text = "\n".join(new) + "\n"
+    baseline(text)
+    verify_installed(text, observed, canonical_owned)
+    added = [line for line in new if line not in old]
+    removed = [line for line in old if line not in new]
+    for line in added + removed:
+        chain = shlex.split(line)[1]
+        if not chain.startswith("DOCKER") or chain == "DOCKER-USER":
+            raise ValueError("a rule outside Docker's own chains changed")
+        if any(name in line for name in ("olbosibkr", "10.250.240.", "10.250.241.")):
+            raise ValueError("a rule for the private networks changed")
+    if [x for x in new if x in old] != [x for x in old if x in new]:
+        raise ValueError("existing rules were reordered or repeated")
+    return text, added, removed
+
+
 def verify_removed(before, observed):
     """Verify exact restoration; never delete or restore rules in this module."""
     if baseline(before) != baseline(observed):
