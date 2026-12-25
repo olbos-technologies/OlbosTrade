@@ -48,6 +48,16 @@ def test_it_refuses_to_render_without_each_required_setting(missing):
     assert render({**ENV, missing: ""}).returncode != 0
 
 
+def test_coolify_accepts_the_network_names():
+    """Coolify 4.7.13 loads the file only if the text after `:?` in a network name is letters, digits, space or _ . , : ! - (an
+    apostrophe there stopped the first deployment on 25 Dec 2026)."""
+    names = re.findall(r'(?m)^    name: "?(.*?)"?$', TEXT)
+    assert len(names) == 2
+    for name in names:
+        variable = re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\?([^}]*)\}", name)
+        assert re.fullmatch(r"[A-Za-z0-9 _.,:!-]*", variable[1]) if variable else re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name)
+
+
 def test_it_renders_one_service_on_exactly_the_app_and_proxy_networks():
     out = render(ENV)
     assert out.returncode == 0, out.stderr
