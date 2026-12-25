@@ -76,9 +76,8 @@ def observe(read, ids, *, readlink=os.readlink):
         env = backend["Config"]["Env"]
         if not isinstance(env, list) or not all(isinstance(v, str) for v in env):
             raise ValueError("backend environment unreadable")
-        for key in ("BROKER_WRITES_ENABLED", "EXECUTION_ENABLED"):
-            if [v for v in env if v.startswith(key + "=")] != [key + "=false"]:
-                raise ValueError("backend is not explicitly read-only")
+        if not gate.backend_watch_only(env):
+            raise ValueError("backend is not explicitly read-only")
         nets = [_inspect(read, ["network", "inspect"], ident)
                 for ident in (snap["network"], snap["network_evidence"]["egress_id"])]
         actual = snap["actual"]

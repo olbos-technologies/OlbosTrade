@@ -17,6 +17,9 @@ LOCK = '''# Verified vendor Cmd: /home/ibgateway/scripts/run.sh
 echo "OPS-4.1 preflight passed; unconditional startup lock remains" >&2
 exit 1
 '''
+READ_ONLY = '[ "$$READ_ONLY_API" = yes ] || fail read-only\n'
+READ_ONLY_OR_CHOSEN = ('[ "$$READ_ONLY_API:$$OPS4_TRADING_CAPABLE" = yes:no ] || [ "$$READ_ONLY_API:$$OPS4_TRADING_CAPABLE" = no:yes ] '
+                       '|| fail read-only\n')
 START = '''[ "$$OPS4_START_UNLOCKED" = yes ] || fail start-not-approved
 # Verified vendor Cmd of the pinned image.
 exec /home/ibgateway/scripts/run.sh
@@ -30,7 +33,9 @@ def script(text):
 
 def test_only_the_lock_is_replaced_and_the_locked_files_stay_locked():
     base = script(BASE)
-    assert base.count(LOCK) == 1 and script(OVERLAY) == base.replace(LOCK, START)
+    assert base.count(LOCK) == base.count(READ_ONLY) == 1
+    assert script(OVERLAY) == base.replace(LOCK, START).replace(READ_ONLY, READ_ONLY_OR_CHOSEN)
+    assert 'READ_ONLY_API: "${OPS4_READ_ONLY_API:-yes}"' in OVERLAY and 'OPS4_TRADING_CAPABLE: "${OPS4_TRADING_CAPABLE:-no}"' in OVERLAY
     for name in ("docker-compose.coolify.ibkr.yml", "docker-compose.coolify.ibkr-isolated.yml"):
         assert "exec " + VENDOR not in (ROOT / name).read_text()
     assert 'OPS4_START_UNLOCKED: "${OPS4_START_UNLOCKED:-no}"' in OVERLAY
@@ -55,6 +60,9 @@ def test_the_restart_script_is_attended_and_only_ever_creates():
     first, removal, create = (code.index(x) for x in ("to continue: \" RESTART", "docker rm", "create --no-recreate"))
     approve, publish, start = (code.index(x) for x in ("to continue: \" START", '--execute --confirm "$DRAFT"', '--execute --confirm "${GID:0:12}"'))
     assert first < removal < create < approve < publish < start
+    off, orders = code.index("mv /etc/olbos/trading-approval"), code.index('to continue: " ORDERS')
+    assert first < off < orders < code.index("/dev/null /etc/olbos/gateway-trading-capable") < removal
+    assert "trading_switch.py" not in code and code.count("/etc/olbos/trading-approval") == 2     # it can only take the approval away
     assert not re.search(r"docker (start|restart|run|exec)|compose [^\n]* (up|start|restart)( |$)|OLBOS_YES|--force|--yes", code)
     assert code.count("docker compose") == 1 and code.count("docker rm") == 1 and code.count("docker volume rm") == 1
     users = [p for p in (ROOT / "deploy").rglob("*") if p.is_file() and p.suffix in (".sh", ".py", ".service", ".timer", ".yml")
@@ -69,7 +77,7 @@ def test_the_restart_script_is_attended_and_only_ever_creates():
 def test_the_replacement_script_backs_up_first_blocks_before_removing_and_never_touches_the_backend():
     text = (ROOT / "deploy/contabo/backend_replace_begin.sh").read_text()
     code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-    order = [code.index(x) for x in ("watch-only; turn trading off first", "to continue: \" REPLACE", "pg_dump", "pg_restore --list", 'docker stop "$GATEWAY"',
+    order = [code.index(x) for x in ("trading is on; turn trading off first", "to continue: \" REPLACE", "pg_dump", "pg_restore --list", 'docker stop "$GATEWAY"',
                                      "RESULT: verified_present' python3", "ibkr_compatibility_retire.py --execute", "RESULT: ready_for_redeploy")]
     assert order == sorted(order)
     assert not re.search(r"docker (start|restart|rm|run|kill|volume)|docker compose|pg_restore (?!--list)|psql|quarantine_apply.py release|--yes", code)
@@ -105,9 +113,11 @@ def test_the_restart_script_refuses_without_a_terminal(tmp_path):
     assert all(line.startswith("inspect ") for line in calls.read_text().splitlines())
 
 
-@pytest.mark.parametrize("unlocked,password_ok,code,said", [("no", True, 1, "start-not-approved"), ("yes", False, 1, "password-file"),
-                                                            ("yes", True, 0, "VENDOR STARTED")])
-def test_the_command_reaches_the_vendor_only_when_approved_and_every_check_passes(tmp_path, unlocked, password_ok, code, said):
+@pytest.mark.parametrize("unlocked,password_ok,api,capable,code,said", [
+    ("no", True, "yes", "no", 1, "start-not-approved"), ("yes", False, "yes", "no", 1, "password-file"), ("yes", True, "yes", "no", 0, "VENDOR STARTED"),
+    ("yes", True, "no", "yes", 0, "VENDOR STARTED"), ("yes", True, "no", "no", 1, "read-only"), ("yes", True, "yes", "yes", 1, "read-only"),
+    ("yes", True, "", "yes", 1, "read-only")])
+def test_the_command_reaches_the_vendor_only_when_approved_and_every_check_passes(tmp_path, unlocked, password_ok, api, capable, code, said):
     password, vendor = tmp_path / "password", tmp_path / "run.sh"
     if password_ok:
         password.write_text("synthetic")
@@ -116,7 +126,7 @@ def test_the_command_reaches_the_vendor_only_when_approved_and_every_check_passe
     vendor.chmod(0o700)
     body = script(OVERLAY).replace("$$", "$").replace("/run/secrets/ibkr_password", str(password)).replace("exec " + VENDOR, f"exec {vendor}")
     env = dict(PATH=os.defpath, OPS4_HANDOVER_APPROVED="yes", OPS4_START_UNLOCKED=unlocked, TRADING_MODE="paper", DUAL_MODE="no",
-               GATEWAY_OR_TWS="gateway", CUSTOM_CONFIG="no", READ_ONLY_API="yes", EXISTING_SESSION_DETECTED_ACTION="secondary",
+               GATEWAY_OR_TWS="gateway", CUSTOM_CONFIG="no", READ_ONLY_API=api, OPS4_TRADING_CAPABLE=capable, EXISTING_SESSION_DETECTED_ACTION="secondary",
                TWOFA_TIMEOUT_ACTION="exit", RELOGIN_AFTER_TWOFA_TIMEOUT="no", ALLOW_BLIND_TRADING="no", VNC_SERVER_PASSWORD="",
                TWS_USERID="dummy", TWS_PASSWORD="", TWS_PASSWORD_FILE=str(password))
     done = subprocess.run(["/bin/sh", "-ec", body], env=env, capture_output=True, text=True, timeout=5)

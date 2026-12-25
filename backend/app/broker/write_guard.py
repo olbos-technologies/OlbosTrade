@@ -9,6 +9,11 @@ The setting is ``BROKER_WRITES_ENABLED`` and it FAILS CLOSED: unset, empty or ma
 values ``true`` / ``1`` / ``yes`` (case-insensitive, trimmed) enable writes. It is read from the process
 environment at every call, never cached, so it cannot be changed by a request and a test can change it.
 
+One more value, ``host-approval``, leaves the decision to a file the application cannot write: ``trading-approval`` in the host's
+marker directory. Writes are on only while that file is owned by root, closed to other writers, unexpired and names this very
+container, on a paper account. It is read again for every write, so deleting it stops new writes at once and nothing needs a restart.
+Missing, unreadable, malformed or expired is OFF. See deploy/contabo/TRADING_ACTIVATION_DESIGN.md.
+
 This is deliberately independent of ``EXECUTION_ENABLED`` and of the execution mode and kill switch, all of which
 are policies the application can change at runtime or which leave cancels open. This one is a deployment property.
 
@@ -17,8 +22,11 @@ Activation (turning writes on) is a separate, owner-approved act. Nothing in thi
 from __future__ import annotations
 
 import os
+import re
+import socket
 import stat
 import threading
+import time
 from typing import Any
 
 from app.utils.logger import get_logger
@@ -29,6 +37,11 @@ ENV_FLAG = "BROKER_WRITES_ENABLED"
 ENV_MARKER_DIR = "BROKER_WRITES_HOST_MARKER_DIR"          # a read-only mount of the host's /etc/olbos
 MARKER_NAME = "gateway-manual-start"
 _TRUE = {"true", "1", "yes"}
+HOST_APPROVAL = "host-approval"
+APPROVAL_NAME = "trading-approval"
+MAX_APPROVAL_SECONDS = 31 * 24 * 3600
+_APPROVAL = re.compile(rb"backend=([0-9a-f]{64})\nexpires=([1-9][0-9]{9})\n")
+_APPROVAL_OWNER = 0                                        # root; a test cannot create root's files, so it replaces this
 
 _lock = threading.Lock()
 _refused = 0
@@ -40,7 +53,30 @@ class BrokerWritesDisabledError(RuntimeError):
 
 def writes_enabled() -> bool:
     """True only for an explicit, well-formed 'on'. Missing, empty or malformed is OFF."""
-    return os.environ.get(ENV_FLAG, "").strip().lower() in _TRUE
+    value = os.environ.get(ENV_FLAG, "").strip().lower()
+    return value in _TRUE or (value == HOST_APPROVAL and _host_approval_valid())
+
+
+def _host_approval_valid() -> bool:
+    """Whether the host's approval file allows writes from this container right now. Never raises; any doubt is False."""
+    directory = os.environ.get(ENV_MARKER_DIR, "").strip()
+    if not directory or os.environ.get("IBKR_TRADING_MODE", "").strip().lower() != "paper":
+        return False
+    try:
+        fd = os.open(os.path.join(directory, APPROVAL_NAME), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            st = os.fstat(fd)
+            data = os.read(fd, 256)
+        finally:
+            os.close(fd)
+        match = _APPROVAL.fullmatch(data)
+        host = socket.gethostname()                        # Docker's default: the first 12 characters of the container id
+        now = time.time()
+        return bool(stat.S_ISREG(st.st_mode) and st.st_uid == _APPROVAL_OWNER and not st.st_mode & 0o022 and match
+                    and re.fullmatch(r"[0-9a-f]{12}", host) and match[1].decode().startswith(host)
+                    and now < int(match[2]) <= now + MAX_APPROVAL_SECONDS)
+    except (OSError, ValueError):
+        return False
 
 
 def refused_count() -> int:
@@ -75,7 +111,6 @@ def skip_if_writes_off(job: str) -> bool:
     global _skipped_jobs
     if writes_enabled():
         return False
-    import time
     with _lock:
         _skipped_jobs += 1
         now = time.monotonic()
@@ -279,7 +314,8 @@ def check_startup() -> None:
     * If a host-marker directory is configured (the production candidate mounts the host's ``/etc/olbos`` read-only), it
       MUST be inspectable, and the marker must be positively present or absent: any other result is a startup failure.
     * Writes enabled while the manual-start marker is visible is a startup failure. The marker never substitutes for the
-      owner's activation: it can only veto.
+      owner's activation: it can only veto. ``host-approval`` is not vetoed by it: the marker says only that the Gateway is started
+      by hand, and the approval file is the owner's activation. That mode needs the marker directory, where the file lives.
     """
     if not _wire_guard_installed:
         try:
@@ -292,7 +328,10 @@ def check_startup() -> None:
     marker_present = False
     if marker_dir:
         marker_present = _marker_state(marker_dir) == "present"
-    if writes_enabled() and marker_present:
+    host_approval = os.environ.get(ENV_FLAG, "").strip().lower() == HOST_APPROVAL
+    if host_approval and not marker_dir:
+        raise WriteGuardStartupError(f"{ENV_FLAG}={HOST_APPROVAL} needs {ENV_MARKER_DIR}; refusing to start")
+    if writes_enabled() and marker_present and not host_approval:
         raise WriteGuardStartupError(
             f"{ENV_FLAG} is on while the host's manual-start marker is present; refusing to start. "
             "Activation needs the owner's written approval and a reviewed change that removes the marker.")

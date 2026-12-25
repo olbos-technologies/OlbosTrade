@@ -22,8 +22,7 @@ need() { local want="$1" out; shift; out="$("$@" 2>&1)" || true; printf '%s\n' "
 [ "$(id -u)" = 0 ] || stop "run as root"
 [ -n "$BACKEND" ] && [ -n "$DB" ] || stop "usage: backend_replace_begin.sh <backend container name> <database container name>"
 for c in "$HOLDER" "$BACKEND" "$DB"; do [ "$(state "$c")" = running ] || stop "$c must be running"; done
-[ "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$BACKEND" | grep -cE '^(EXECUTION_ENABLED|BROKER_WRITES_ENABLED)=false$')" = 2 ] \
-  || stop "this backend is not watch-only; turn trading off first"
+[ ! -e /etc/olbos/trading-approval ] || stop "trading is on; turn trading off first"
 cd "$REPO"
 
 echo "This stops the Gateway and removes the firewall that belongs to the current backend, behind a full network block."

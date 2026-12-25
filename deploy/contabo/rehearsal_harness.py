@@ -73,7 +73,7 @@ ALL_CHECKS = (
     "full gateway identity matches the selected container",
     "compatibility filter chain matches the recorded baseline and owned chain",
     "complete approved receipt equals the live gateway, holder, backend, interfaces and guards",
-    "backend broker writes and execution are exactly false",
+    "backend cannot write to the broker (flags exactly false, or host-approval without an approval)",
     "dedicated networks hold exactly the planned endpoints",
     "dedicated bridges are verifiably empty, or their endpoints are fully verified behind verified guards",
     "root-owned start approval binds the policies, image digest, command and both effective configurations",
