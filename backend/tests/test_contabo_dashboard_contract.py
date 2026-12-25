@@ -1,6 +1,7 @@
 """The Contabo dashboard app (docker-compose.coolify.dashboard.yml): the one public route, kept apart from the backend and the broker."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import pathlib
@@ -12,7 +13,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FILE = ROOT / "docker-compose.coolify.dashboard.yml"
-ENV = {"DASH_USER": "u", "DASH_PASS": "p", "DASH_PROXY_SECRET": "s", "DASH_HOST": "trade.example.test", "DASH_APP_NETWORK": "app_isolated",
+ENV = {"DASH_LOGIN": "basic", "DASH_USER": "u", "DASH_PASS": "p", "DASH_PROXY_SECRET": "s", "DASH_HOST": "trade.example.test", "DASH_APP_NETWORK": "app_isolated",
        "PATH": os.environ.get("PATH", "")}
 TEXT = FILE.read_text()
 KEYS = "\n".join(ln for ln in TEXT.splitlines() if not ln.lstrip().startswith("#"))
@@ -41,11 +42,36 @@ def test_plain_http_only_redirects_and_no_label_looks_like_the_gateway():
     assert not re.search(r"gateway|ibkr", "\n".join(labels), re.I)              # the startup audit treats such a container as the Gateway
 
 
-@pytest.mark.parametrize("missing", ["DASH_USER", "DASH_PASS", "DASH_PROXY_SECRET", "DASH_HOST", "DASH_APP_NETWORK"])
+@pytest.mark.parametrize("missing", ["DASH_LOGIN", "DASH_PROXY_SECRET", "DASH_HOST", "DASH_APP_NETWORK"])
 def test_it_refuses_to_render_without_each_required_setting(missing):
     assert re.search(rf"\$\{{{missing}:\?", TEXT)                               # holds without docker too
     assert render({k: v for k, v in ENV.items() if k != missing}).returncode != 0
     assert render({**ENV, missing: ""}).returncode != 0
+
+
+@pytest.mark.parametrize("env,served,popup", [
+    (dict(DASH_LOGIN="basic", DASH_USER="u", DASH_PASS="p"), True, True), (dict(DASH_LOGIN="cloudflare", DASH_USER="u", DASH_PASS="p"), True, False),
+    (dict(DASH_LOGIN="cloudflare"), True, False), (dict(DASH_LOGIN="basic", DASH_USER="u", DASH_PASS=""), False, False),
+    (dict(DASH_LOGIN="basic", DASH_USER="", DASH_PASS="p"), False, False), (dict(DASH_LOGIN="off", DASH_USER="u", DASH_PASS="p"), False, False)])
+def test_the_site_is_never_served_without_a_deliberate_choice_of_lock(tmp_path, env, served, popup):
+    image = re.search(r'ENTRYPOINT \["([^"]+)"\]', (ROOT / "frontend/Dockerfile").read_text())[1]
+    body = "\n".join(ln[8:] for ln in KEYS.split("command:\n      - |\n")[1].split("    networks:")[0].splitlines()).replace("$$", "$")
+    assert body.rstrip().endswith("exec " + image)
+    start = tmp_path / "start.sh"
+    start.write_text('#!/bin/sh\necho "served user=${DASH_USER:-} pass=${DASH_PASS:-}"\n')
+    start.chmod(0o755)
+    done = subprocess.run(["/bin/sh", "-ec", body.replace(image, str(start))], capture_output=True, text=True, timeout=5,
+                          env={"PATH": os.defpath, "DASH_USER": "", "DASH_PASS": "", **env})
+    assert (done.returncode == 0 and "served" in done.stdout) is served
+    assert ("user=u pass=p" in done.stdout) is popup
+
+
+def test_only_cloudflare_addresses_reach_the_site():
+    labels = re.findall(r'(?m)^      - "?(traefik\S.*?)"?$', KEYS)
+    assert "traefik.http.routers.olbostrade-dashboard.middlewares=olbostrade-dashboard-cloudflare" in labels
+    ranges, = (x.split("=", 1)[1].split(",") for x in labels if ".olbostrade-dashboard-cloudflare.ipallowlist.sourcerange=" in x)
+    nets = [ipaddress.ip_network(x) for x in ranges]
+    assert len(nets) == len(set(nets)) == 15 and all(n.is_global and 12 <= n.prefixlen <= 22 for n in nets)
 
 
 def test_coolify_accepts_the_network_names():

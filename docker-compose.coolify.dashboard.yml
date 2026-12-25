@@ -6,7 +6,8 @@
 #
 # This is the only container with a public route. It serves the built frontend and passes /api to the backend over the production app's
 # internal network. It holds no broker, database or operator credential, publishes no host port and is not on the broker network.
-# Every request needs the Basic Auth login below, and the application's own sign-in after it.
+# Two locks stand in front of the application's own sign-in: only Cloudflare's addresses are served (below), and either Cloudflare Access
+# or the Basic Auth login. Set DASH_LOGIN=cloudflare only while a Cloudflare Access application protects this hostname.
 services:
   dashboard:
     build:
@@ -14,13 +15,25 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      # Required: without both, the frontend image would serve the app with no Basic Auth.
-      DASH_USER: "${DASH_USER:?set the dashboard username}"
-      DASH_PASS: "${DASH_PASS:?set the dashboard password}"
+      # Which lock is used: `basic` (the browser's login popup) or `cloudflare` (Cloudflare Access; the popup is off).
+      DASH_LOGIN: "${DASH_LOGIN:?set to basic or cloudflare}"
+      # Needed for `basic`, ignored for `cloudflare`.
+      DASH_USER: "${DASH_USER:-}"
+      DASH_PASS: "${DASH_PASS:-}"
       # Must equal the production app's PROD_PROXY_SECRET, or the backend ignores the forwarded client address.
       TRUSTED_PROXY_SECRET: "${DASH_PROXY_SECRET:?set to the production app's proxy secret}"
       # Empty trusts nobody: all callers then share one sign-in rate limit, which is safe. Never set a range a client could come from.
       TRUSTED_PROXY_CIDR: "${DASH_PROXY_CIDR:-}"
+    # The image serves the site with no login at all when either value is missing, so decide here and refuse anything unclear.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        case "$$DASH_LOGIN" in
+          basic) [ -n "$$DASH_USER" ] && [ -n "$$DASH_PASS" ] || { echo "DASH_LOGIN=basic needs DASH_USER and DASH_PASS" >&2; exit 1; } ;;
+          cloudflare) unset DASH_USER DASH_PASS ;;
+          *) echo "DASH_LOGIN must be basic or cloudflare" >&2; exit 1 ;;
+        esac
+        exec /docker-entrypoint-olbos.sh
     networks: [app, proxy]
     security_opt: [no-new-privileges:true]
     mem_limit: 256m
@@ -40,7 +53,10 @@ services:
       - traefik.http.routers.olbostrade-dashboard.tls=true
       - traefik.http.routers.olbostrade-dashboard.tls.certresolver=letsencrypt
       - traefik.http.routers.olbostrade-dashboard.service=olbostrade-dashboard
-      # Plain HTTP only ever redirects: Basic Auth must never travel unencrypted.
+      # Anyone who knows this server's address could otherwise skip Cloudflare. The list is https://www.cloudflare.com/ips-v4.
+      - traefik.http.routers.olbostrade-dashboard.middlewares=olbostrade-dashboard-cloudflare
+      - "traefik.http.middlewares.olbostrade-dashboard-cloudflare.ipallowlist.sourcerange=173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
+      # Plain HTTP only ever redirects: a login must never travel unencrypted.
       - traefik.http.routers.olbostrade-dashboard-http.rule=Host(`${DASH_HOST:?set the dashboard hostname}`)
       - traefik.http.routers.olbostrade-dashboard-http.entrypoints=http
       - traefik.http.routers.olbostrade-dashboard-http.middlewares=olbostrade-dashboard-https

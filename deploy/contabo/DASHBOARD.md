@@ -10,17 +10,23 @@ readiness gate (C14) has passed**, on the owner's separate approval. It changes 
 | General | Docker compose location | `/docker-compose.coolify.dashboard.yml` |
 | General | Domains | empty (the file defines its own route) |
 | Advanced | Compose deployment / Predefined network / Auto deploy | Raw / does not connect / manual only |
-| Environment (Runtime, Production) | `DASH_USER`, `DASH_PASS` | a new login for the browser prompt |
+| Environment (Runtime, Production) | `DASH_LOGIN` | `basic` (browser popup) or `cloudflare` (Cloudflare Access) |
+| | `DASH_USER`, `DASH_PASS` | the popup's login; required for `basic`, ignored for `cloudflare` |
 | | `DASH_PROXY_SECRET` | the same value as the production app's `PROD_PROXY_SECRET` |
 | | `DASH_HOST` | the public hostname |
 | | `DASH_APP_NETWORK` | the production app's internal network, `nriucspkld07ozx9bbzqlxk6_isolated` |
 
-**Check before DNS moves** (on Contabo; expect `401`, then `301`):
+**Check** (on Contabo, once DNS points here). Only Cloudflare's addresses are served, so a request straight to the server must get `403`:
 
 ```bash
 curl -sk -o /dev/null -w '%{http_code}\n' --resolve trade.olbos.us:443:127.0.0.1 https://trade.olbos.us/
-curl -s -o /dev/null -w '%{http_code}\n' --resolve trade.olbos.us:80:127.0.0.1 http://trade.olbos.us/
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://trade.olbos.us/     # 401 = popup, 302 = Cloudflare Access
+diff <(curl -fsS https://www.cloudflare.com/ips-v4 | sort) <(grep -oP 'sourcerange=\K[^"]+' docker-compose.coolify.dashboard.yml | tr , '\n' | sort) && echo same
 ```
+
+**Order for Cloudflare Access:** create and test the Access application while `DASH_LOGIN=basic`, and only then set `cloudflare` and redeploy.
+If Access is ever removed, set `basic` first. The address list does not stop a request sent through somebody else's Cloudflare account; the
+application's own sign-in still applies to it.
 
 Then record the old DNS records and point the hostname at Contabo (owner's step). The certificate is issued only once the name reaches
 this server, so the first minutes may show a certificate error. Check that `https://` works before signing in.
