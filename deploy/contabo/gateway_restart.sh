@@ -6,9 +6,12 @@
 # the backend, the installed firewall rules and the database are never touched. It cannot turn trading on.
 #
 # Running it again after a failure is safe: it starts from the beginning. It never replaces a Gateway that is running.
+#
+# With --install-firewall it is also the second half of replacing the backend container (see backend_replace_begin.sh): it installs the
+# firewall for the new backend first, with one more typed confirmation. It refuses that option while a firewall is installed.
 set -euo pipefail
 umask 077
-BACKEND="${1:-}"
+BACKEND="${1:-}"; MODE="${2:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 WORK="${OLBOS_WORK:-/root/gateway-restarts}"
 HOLDER=ibkr-namespace-holder; GATEWAY=ibkr-gateway
@@ -22,7 +25,16 @@ ask() { local reply=""; read -r -p "$1" reply </dev/tty || true; [ "$reply" = "$
 need() { local want="$1" out; shift; out="$("$@" 2>&1)" || true; printf '%s\n' "$out" >> "$LOG"; grep -qE "$want" <<<"$out" || { printf '%s\n' "$out"; stop "expected: $want"; }; OUT="$out"; }
 
 [ "$(id -u)" = 0 ] || stop "run as root"
-[ -n "$BACKEND" ] || stop "usage: gateway_restart.sh <backend container name>"
+[ -n "$BACKEND" ] || stop "usage: gateway_restart.sh <backend container name> [--install-firewall]"
+case "$MODE" in ""|--install-firewall) ;; *) stop "unknown option" ;; esac
+BUNDLE=/var/lib/olbos/compatibility-journal.bundle.json
+if [ -n "$MODE" ]; then
+  for f in "$BUNDLE" /etc/olbos/gateway-policy.fingerprint /etc/olbos/compatibility-activation; do
+    [ ! -e "$f" ] || stop "a firewall installation is still recorded ($f); run backend_replace_begin.sh first"
+  done
+else
+  [ -e "$BUNDLE" ] || stop "no installed firewall is recorded; after replacing the backend, add --install-firewall"
+fi
 case "$(state "$GATEWAY")" in
   running|restarting|paused) stop "the Gateway is running; nothing to do" ;;
 esac
@@ -68,14 +80,38 @@ unset IBKR_USER
 GID="$(docker inspect -f '{{.Id}}' "$GATEWAY")"
 IDS=(--holder-id "${BEFORE%% *}" --backend-id "$(docker inspect -f '{{.Id}}' "$BACKEND")" --gateway-id "$GID")
 
+DRAFT_FILE="$RUN/receipt.json"
+if [ -n "$MODE" ]; then
+  step "2b/6 firewall for the new backend"
+  INVENTORY=(python3 deploy/contabo/ibkr_endpoint_inventory.py "${IDS[@]:0:4}" --out "$RUN/inventory.json")
+  "${INVENTORY[@]}" >> "$LOG" 2>&1 || stop "the network endpoints could not be recorded; see $LOG"
+  INSTALL=(python3 deploy/contabo/ibkr_compatibility_install.py --destinations deploy/contabo/ibkr-destinations.primary.json
+           --expected-inventory "$RUN/inventory.json" "${IDS[@]}")
+  need '^DRY RUN' "${INSTALL[@]}" --draft-activation "$RUN/install" --minutes 15
+  SEALED="$(sed -nE 's/^sealed plan digest ([0-9a-f]{12}).*/\1/p' <<<"$OUT")"
+  FINGERPRINTS="$(sed -nE 's/^expected guard fingerprints (host=[0-9a-f]{64}) (namespace=[0-9a-f]{64})$/\1\n\2/p' <<<"$OUT")"
+  [ -n "$FINGERPRINTS" ] || stop "the expected firewall fingerprints are missing"
+  echo "New backend: $(docker inspect -f '{{.Id}}' "$BACKEND" | cut -c1-12) at $(docker inspect -f '{{(index .NetworkSettings.Networks "olbostrade_contabo_broker_private").IPAddress}}' "$BACKEND"). The Gateway may reach only 8.17.22.31."
+  echo "$FINGERPRINTS"
+  echo "Typing INSTALL approves these firewall rules as the policy for this backend. The network stays blocked."
+  ask "Type INSTALL to continue: " INSTALL
+  ln -T "$RUN/install" /etc/olbos/compatibility-activation
+  need '^verified_quarantined' "${INSTALL[@]}" --execute --confirm "$SEALED"
+  (set -C; printf '%s\n' "$FINGERPRINTS" > /etc/olbos/gateway-policy.fingerprint)
+  DRAFT_FILE=/var/lib/olbos/compatibility-review/compatibility-review.draft.json
+fi
+
 step "3/6 firewall receipt for the new container"
 for f in filter-baseline.iptables filter-owned.iptables quarantine-endpoint-binding.json quarantine-release-activation gateway-start-approved gateway-activation; do
   [ ! -e "/etc/olbos/$f" ] || mv "/etc/olbos/$f" "$RUN/old/"
 done
 RECEIPT=(python3 deploy/contabo/ibkr_compatibility_release_receipt.py "${IDS[@]}")
-need '^review draft written' "${RECEIPT[@]}" --rebind-gateway "$RUN/receipt.json" --accept-docker-changes
-CHANGES="$(sed -n '/^filter rules changed/,/^review draft/p' <<<"$OUT" | sed '$d')"
-need '^live state equals the draft' "${RECEIPT[@]}" --draft "$RUN/receipt.json"
+CHANGES="filter rules changed since the installation: 0 (just installed)"
+if [ -z "$MODE" ]; then
+  need '^review draft written' "${RECEIPT[@]}" --rebind-gateway "$DRAFT_FILE" --accept-docker-changes
+  CHANGES="$(sed -n '/^filter rules changed/,/^review draft/p' <<<"$OUT" | sed '$d')"
+fi
+need '^live state equals the draft' "${RECEIPT[@]}" --draft "$DRAFT_FILE"
 DRAFT="$(sed -nE 's/^draft digest ([0-9a-f]{12}).*/\1/p' <<<"$OUT")"
 
 step "4/6 your approval"
@@ -86,7 +122,7 @@ echo "Typing START approves this firewall receipt, the end of the network block,
 ask "Type START to continue: " START
 
 step "5/6 publish, release, check"
-need '^published' "${RECEIPT[@]}" --draft "$RUN/receipt.json" --execute --confirm "$DRAFT"
+need '^published' "${RECEIPT[@]}" --draft "$DRAFT_FILE" --execute --confirm "$DRAFT"
 RELEASE=(python3 deploy/contabo/quarantine_apply.py release "${IDS[@]}")
 need '^RESULT: dry_run' "${RELEASE[@]}" --draft-activation "$RUN/release" --minutes 15
 STATE="$(sed -nE 's/^verified state ([0-9a-f]{12}):.*/\1/p' <<<"$OUT")"

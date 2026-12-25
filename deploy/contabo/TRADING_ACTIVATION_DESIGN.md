@@ -43,20 +43,24 @@ market data is fresh, the kill switch is readable, the mode is Manual and the ac
 
 Both parts need one replacement of the backend container (new settings, new image). Its identity is part of the installed firewall, so:
 
-1. trading off, Gateway stopped, network quarantined;
-2. the firewall rolled back with `ibkr_compatibility_recover.py` (switched off today; it needs its own review);
-3. the backend redeployed once in Coolify, with a database backup first;
-4. the firewall installed again for the new container, then the normal Gateway start.
+1. `backend_replace_begin.sh <backend> <database>` (types `REPLACE`): backs up the database, stops the Gateway, blocks the private
+   network and removes the installed firewall with `ibkr_compatibility_retire.py`;
+2. the owner redeploys the production app once in Coolify;
+3. `gateway_restart.sh <backend> --install-firewall` (types `RESTART`, `INSTALL`, `START`): installs the firewall for the new backend
+   and starts a new Gateway;
+4. the dashboard app is restarted, because it looks up the backend's address when it starts.
 
-This must be rehearsed on a throwaway daemon first, including a failure after each step.
+The older `ibkr_compatibility_recover.py` cannot do step 1 here: it needs the original Gateway container and unchanged Docker rules.
+Both scripts can be repeated after a failure. Between 1 and 3 nothing is watched; orders at the broker are unaffected. There is no
+return to the old container: if the new backend fails, fix and redeploy it. The backup covers the database.
 
 ## Order of work
 
 | Step | Content | State |
 |---|---|---|
-| T1 | Market data relay and the backend setting that names it | this change |
-| T2 | Backend replacement procedure, tested end to end in the lab | next |
-| T3 | `host-approval` in the write guard, host tools and restart script, with negative tests | after T2 |
+| T1 | Market data relay and the backend setting that names it | built, not deployed |
+| T2 | Backend replacement procedure, tested end to end in the lab | built, not yet used on the server |
+| T3 | `host-approval` in the write guard, host tools and restart script, with negative tests | next |
 | T4 | `trading_switch.py`: checks, on, off, status | after T3 |
 | T5 | Owner's drill on the paper account: on, one small order, fill, protective stop, cancel, off, restart | needs approval |
 
