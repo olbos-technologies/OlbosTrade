@@ -59,9 +59,29 @@ def test_the_restart_script_is_attended_and_only_ever_creates():
     assert code.count("docker compose") == 1 and code.count("docker rm") == 1 and code.count("docker volume rm") == 1
     users = [p for p in (ROOT / "deploy").rglob("*") if p.is_file() and p.suffix in (".sh", ".py", ".service", ".timer", ".yml")
              and "gateway_restart.sh" in p.read_text(errors="ignore") and p != path]
-    assert users == []                                  # no unit, cron job or other script may call it
+    # No unit, cron job or other script may call it. The replacement script only prints the command for the owner.
+    assert users == [ROOT / "deploy/contabo/backend_replace_begin.sh"]
+    assert all(l.startswith(("#", "echo ")) for l in users[0].read_text().splitlines() if "gateway_restart.sh" in l)
     done = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_the_replacement_script_backs_up_first_blocks_before_removing_and_never_touches_the_backend():
+    text = (ROOT / "deploy/contabo/backend_replace_begin.sh").read_text()
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    order = [code.index(x) for x in ("watch-only; turn trading off first", "to continue: \" REPLACE", "pg_dump", "pg_restore --list", 'docker stop "$GATEWAY"',
+                                     "RESULT: verified_present' python3", "ibkr_compatibility_retire.py --execute", "RESULT: ready_for_redeploy")]
+    assert order == sorted(order)
+    assert not re.search(r"docker (start|restart|rm|run|kill|volume)|docker compose|pg_restore (?!--list)|psql|quarantine_apply.py release|--yes", code)
+    assert code.count("docker stop") == 1
+
+
+def test_the_firewall_option_needs_its_own_word_and_is_exclusive_with_an_installed_firewall():
+    code = (ROOT / "deploy/contabo/gateway_restart.sh").read_text()
+    recorded, asked, applied, policy, released = (code.index(x) for x in (
+        "a firewall installation is still recorded", "to continue: \" INSTALL", '--execute --confirm "$SEALED"', "> /etc/olbos/gateway-policy.fingerprint", '--execute --confirm "$STATE"'))
+    assert recorded < code.index("docker rm") < asked < applied < policy < released
+    assert "set -C; printf" in code                           # the policy file is never overwritten
 
 
 def test_the_restart_script_refuses_without_a_terminal(tmp_path):
@@ -77,6 +97,7 @@ def test_the_restart_script_refuses_without_a_terminal(tmp_path):
     secret = tmp_path / "secret"
     secret.write_text("synthetic")
     script_copy.write_text((ROOT / "deploy/contabo/gateway_restart.sh").read_text().replace("/etc/olbos/secrets/ibkr_password", str(secret)))
+    script_copy.write_text(script_copy.read_text().replace("/var/lib/olbos/compatibility-journal.bundle.json", str(secret)))
     done = subprocess.run(["bash", str(script_copy), "backend-1"], input="RESTART\nSTART\n", capture_output=True, text=True, timeout=10,
                           start_new_session=True, env={"PATH": f"{bin_dir}:{os.defpath}", "OLBOS_WORK": str(tmp_path / "work")})
     assert done.returncode == 1 and "not confirmed" in done.stderr
