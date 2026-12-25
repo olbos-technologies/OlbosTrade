@@ -128,6 +128,9 @@ def test_the_gate_matrix_matches_the_real_gate_labels():
     for label in r.ALL_CHECKS:
         assert label.split(" (")[0].split(" (")[0][:40] in source, label
     assert {r.BINDING, r.MEMBERS, r.PROTECTED} <= r.STRANGER_FAILURES and r.STABLE not in r.SYNTHETIC_FAILURES
+    # Whole labels for the shared path checks: a reworded one stopped the rehearsal on 25 Dec 2026, and only there.
+    import gateway_path_checks as path
+    assert {path.LAYOUT, path.BINDING, path.SAFE, path.MEMBERS, path.PROTECTED} <= set(r.ALL_CHECKS)
 
 
 @pytest.mark.parametrize("after", [[r.VERDICT + " nothing"], ["GATE: PASSED."], ["GATE: something else"], ["trailing output"]])
