@@ -23,13 +23,35 @@ services:
       BROKER_WRITES_ENABLED: "host-approval"
       BROKER_WRITES_HOST_MARKER_DIR: "/host-olbos"
       EXECUTION_TEST_MODE: "false"
-      PAPER_TRADE_VISIBILITY_MODE: "false"
       BROKER: ibkr
       IBKR_HOST: "${PRIVATE_GATEWAY_IP:?set the reviewed Gateway broker-bridge IPv4}"
       IBKR_PORT: "4004"
       PRIVATE_PATH_APPROVED: "${PRIVATE_PATH_APPROVED:-no}"
       HTTPS_PROXY: "http://olbos-market-data:8080"
       NO_PROXY: "localhost,127.0.0.1"
+      # The desk's capital and loss limits, as they ran before the move to this server. Without them the built-in defaults apply
+      # (25,000 capital, 2/5/10% limits), which measures the same loss against a fifth of the capital. The account value the desk
+      # is anchored to is private: it is set in Coolify and the deployment refuses to render without it.
+      STARTING_CAPITAL: "125000"
+      TRADING_CAPITAL_BASE_EQUITY: "100000"
+      TRADING_CAPITAL_BASE_OPTIONS: "25000"
+      TRADING_CAPITAL_ANCHOR: "${PROD_TRADING_CAPITAL_ANCHOR:?set the paper account value the desk is anchored to}"
+      EQUITY_MAX_POSITION_PCT: "0.10"
+      CAPITAL_PRESERVATION_THRESHOLD: "0.75"
+      MAX_DAILY_LOSS_PCT: "0.05"
+      MAX_WEEKLY_LOSS_PCT: "0.10"
+      MAX_MONTHLY_LOSS_PCT: "0.20"
+      # Owner's choice, 2026-12-28 (TRADING_POLICY.md). Paper visibility mode stays off, so these plain limits are the ones enforced.
+      MAX_DRAWDOWN_PCT: "0.20"
+      MAX_CONSECUTIVE_LOSSES: "5"
+      MAX_TRADES_PER_DAY: "10"
+      PAPER_TRADE_VISIBILITY_MODE: "false"
+      # Which account owns entries made by the scanner. Optional: empty is only unambiguous while one account exists.
+      OPERATOR_ORGANIZATION_ID: "${PROD_OPERATOR_ORGANIZATION_ID:-}"
+      CRYPTO_ENABLED: "false"
+      ZERO_DTE_RECORDER_ENABLED: "true" # records quotes only; places nothing
+      # Optional. Empty means an engaged kill switch cannot be released from the app.
+      KILL_SWITCH_RESET_CODE: "${PROD_KILL_SWITCH_RESET_CODE:-}"
       IBKR_TRADING_MODE: paper
       BROKER_ENCRYPTION_KEY: "" # preserved offline; never inject during commissioning
       ALPACA_API_KEY: ""
