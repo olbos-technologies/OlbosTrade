@@ -36,6 +36,10 @@ services:
       PAPER_VISIBILITY_MAX_WEEKLY_LOSS_PCT: "0.10"
       PAPER_VISIBILITY_MAX_MONTHLY_LOSS_PCT: "0.20"
       PAPER_VISIBILITY_MAX_TRADES_PER_DAY: "30"
+      # Which account owns entries made by the scanner. Optional: empty is only unambiguous while one account exists.
+      OPERATOR_ORGANIZATION_ID: "${PROD_OPERATOR_ORGANIZATION_ID:-}"
+      CRYPTO_ENABLED: "false"
+      ZERO_DTE_RECORDER_ENABLED: "true" # records quotes only; places nothing
       # Optional. Empty means an engaged kill switch cannot be released from the app.
       KILL_SWITCH_RESET_CODE: "${PROD_KILL_SWITCH_RESET_CODE:-}"
     # Same startup checks as the base command with exactly two differences: three interfaces (lo, isolated, broker) instead of

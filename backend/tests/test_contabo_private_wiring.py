@@ -144,7 +144,7 @@ class DeskCapitalAndLimits(unittest.TestCase):
     """The move to this server once dropped these settings, so a real 2% loss read as 10% and stopped the desk."""
     FILES = (OVERLAY, ROOT / "docker-compose.coolify.prod-private-combined.yml")
     KEYS = ("STARTING_CAPITAL", "TRADING_CAPITAL_", "EQUITY_MAX_POSITION_PCT", "CAPITAL_PRESERVATION_THRESHOLD", "MAX_",
-            "PAPER_TRADE_VISIBILITY_MODE", "PAPER_VISIBILITY_")
+            "PAPER_TRADE_VISIBILITY_MODE", "PAPER_VISIBILITY_", "CRYPTO_ENABLED", "ZERO_DTE_RECORDER_ENABLED")
 
     def env(self, path):
         pairs = re.findall(r'(?m)^      ([A-Z_]+): "(.*)"', path.read_text())
@@ -173,6 +173,7 @@ class DeskCapitalAndLimits(unittest.TestCase):
             text = path.read_text()
             self.assertRegex(text, r'TRADING_CAPITAL_ANCHOR: "\$\{PROD_TRADING_CAPITAL_ANCHOR:\?')
             self.assertRegex(text, r'KILL_SWITCH_RESET_CODE: "\$\{PROD_KILL_SWITCH_RESET_CODE:-\}"')
+            self.assertIn('OPERATOR_ORGANIZATION_ID: "${PROD_OPERATOR_ORGANIZATION_ID:-}"', text)
 
 
 class IsolatedGateway(unittest.TestCase):
