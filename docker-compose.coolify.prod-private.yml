@@ -18,6 +18,26 @@ services:
       # still has no internet route. When the relay is not running, data requests fail and everything else works as before.
       HTTPS_PROXY: "http://olbos-market-data:8080"
       NO_PROXY: "localhost,127.0.0.1"
+      # The desk's capital and loss limits, as they ran before the move to this server. Without them the built-in defaults apply
+      # (25,000 capital, 2/5/10% limits), which measures the same loss against a fifth of the capital. The account value the desk
+      # is anchored to is private: it is set in Coolify and the deployment refuses to render without it.
+      STARTING_CAPITAL: "125000"
+      TRADING_CAPITAL_BASE_EQUITY: "100000"
+      TRADING_CAPITAL_BASE_OPTIONS: "25000"
+      TRADING_CAPITAL_ANCHOR: "${PROD_TRADING_CAPITAL_ANCHOR:?set the paper account value the desk is anchored to}"
+      EQUITY_MAX_POSITION_PCT: "0.10"
+      CAPITAL_PRESERVATION_THRESHOLD: "0.75"
+      MAX_DAILY_LOSS_PCT: "0.05"
+      MAX_WEEKLY_LOSS_PCT: "0.10"
+      MAX_MONTHLY_LOSS_PCT: "0.20"
+      # On a paper account this mode replaces the plain limits with the PAPER_VISIBILITY_* ones (TRADING_POLICY.md).
+      PAPER_TRADE_VISIBILITY_MODE: "true"
+      PAPER_VISIBILITY_MAX_DAILY_LOSS_PCT: "0.05"
+      PAPER_VISIBILITY_MAX_WEEKLY_LOSS_PCT: "0.10"
+      PAPER_VISIBILITY_MAX_MONTHLY_LOSS_PCT: "0.20"
+      PAPER_VISIBILITY_MAX_TRADES_PER_DAY: "30"
+      # Optional. Empty means an engaged kill switch cannot be released from the app.
+      KILL_SWITCH_RESET_CODE: "${PROD_KILL_SWITCH_RESET_CODE:-}"
     # Same startup checks as the base command with exactly two differences: three interfaces (lo, isolated, broker) instead of
     # two, and the assertions about approval and trading. The broker bridge is internal, so the no-default-route checks still hold. A test derives
     # this block from the base file and fails on any other difference.

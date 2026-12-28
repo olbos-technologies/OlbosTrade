@@ -18,7 +18,7 @@ LOCKED = ROOT / "docker-compose.coolify.ibkr.yml"
 ISOLATED = ROOT / "docker-compose.coolify.ibkr-isolated.yml"
 ENV = {"PRIVATE_GATEWAY_IP": "10.45.0.3", "PRIVATE_BACKEND_IP": "10.45.0.2", "PRIVATE_PATH_APPROVED": "no",
        "PROD_DB_PASSWORD": "a" * 64, "PROD_OPERATOR_KEY": "k", "PROD_PROXY_SECRET": "p", "PROD_DASH_USER": "u",
-       "PROD_DASH_PASS": "p", "PATH": os.environ.get("PATH", "")}
+       "PROD_DASH_PASS": "p", "PROD_TRADING_CAPITAL_ANCHOR": "200000", "PATH": os.environ.get("PATH", "")}
 
 
 def command_block(text, service_start):
@@ -118,7 +118,7 @@ class BackendOverlay(unittest.TestCase):
 
     @unittest.skipUnless(have_compose(), "docker compose CLI absent; CI has it")
     def test_missing_addresses_refuse_to_render(self):
-        for missing in ("PRIVATE_GATEWAY_IP", "PRIVATE_BACKEND_IP"):
+        for missing in ("PRIVATE_GATEWAY_IP", "PRIVATE_BACKEND_IP", "PROD_TRADING_CAPITAL_ANCHOR"):
             env = {k: v for k, v in ENV.items() if k != missing}
             out = subprocess.run(["docker", "compose", "-f", str(BASE), "-f", str(OVERLAY), "--profile", "commission",
                                   "config"], capture_output=True, text=True, env=env, timeout=60)
@@ -138,6 +138,41 @@ class CombinedForCoolify(unittest.TestCase):
         for doc in (want, got):
             doc.pop("name", None)
         self.assertEqual(got, want)
+
+
+class DeskCapitalAndLimits(unittest.TestCase):
+    """The move to this server once dropped these settings, so a real 2% loss read as 10% and stopped the desk."""
+    FILES = (OVERLAY, ROOT / "docker-compose.coolify.prod-private-combined.yml")
+    KEYS = ("STARTING_CAPITAL", "TRADING_CAPITAL_", "EQUITY_MAX_POSITION_PCT", "CAPITAL_PRESERVATION_THRESHOLD", "MAX_",
+            "PAPER_TRADE_VISIBILITY_MODE", "PAPER_VISIBILITY_")
+
+    def env(self, path):
+        pairs = re.findall(r'(?m)^      ([A-Z_]+): "(.*)"', path.read_text())
+        found = {k: v for k, v in pairs if k.startswith(self.KEYS)}
+        self.assertGreater(len(found), 10, path.name)  # the scan really read something
+        return found
+
+    def test_both_files_agree(self):
+        self.assertEqual(*(self.env(p) for p in self.FILES))
+
+    def test_the_application_enforces_the_charter_limits_on_the_desks_own_capital(self):
+        from app.core.config import Settings
+        env = {k.lower(): v for k, v in self.env(OVERLAY).items()}
+        self.assertLessEqual(set(env), set(Settings.model_fields))  # a misspelled name would be ignored silently
+        env["trading_capital_anchor"] = "200000"
+        s = Settings(_env_file=None, ibkr_trading_mode="paper", **env)
+        self.assertTrue(s.paper_visibility_active)
+        self.assertEqual(s.starting_capital, s.effective_trading_capital_base)
+        self.assertEqual((s.effective_max_daily_loss_pct, s.effective_max_weekly_loss_pct, s.effective_max_monthly_loss_pct),
+                         (0.05, 0.10, 0.20))
+        self.assertEqual((s.max_daily_loss_pct, s.max_weekly_loss_pct, s.max_monthly_loss_pct), (0.05, 0.10, 0.20))
+        self.assertEqual(s.effective_max_trades_per_day, 30)
+
+    def test_private_values_are_never_in_the_files(self):
+        for path in self.FILES:
+            text = path.read_text()
+            self.assertRegex(text, r'TRADING_CAPITAL_ANCHOR: "\$\{PROD_TRADING_CAPITAL_ANCHOR:\?')
+            self.assertRegex(text, r'KILL_SWITCH_RESET_CODE: "\$\{PROD_KILL_SWITCH_RESET_CODE:-\}"')
 
 
 class IsolatedGateway(unittest.TestCase):
