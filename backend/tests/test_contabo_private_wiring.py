@@ -161,12 +161,12 @@ class DeskCapitalAndLimits(unittest.TestCase):
         self.assertLessEqual(set(env), set(Settings.model_fields))  # a misspelled name would be ignored silently
         env["trading_capital_anchor"] = "200000"
         s = Settings(_env_file=None, ibkr_trading_mode="paper", **env)
-        self.assertTrue(s.paper_visibility_active)
+        self.assertFalse(s.paper_visibility_active)
         self.assertEqual(s.starting_capital, s.effective_trading_capital_base)
         self.assertEqual((s.effective_max_daily_loss_pct, s.effective_max_weekly_loss_pct, s.effective_max_monthly_loss_pct),
                          (0.05, 0.10, 0.20))
-        self.assertEqual((s.max_daily_loss_pct, s.max_weekly_loss_pct, s.max_monthly_loss_pct), (0.05, 0.10, 0.20))
-        self.assertEqual(s.effective_max_trades_per_day, 30)
+        self.assertEqual((s.effective_max_drawdown_pct, s.effective_max_consecutive_losses, s.effective_max_trades_per_day),
+                         (0.20, 5, 10))
 
     def test_private_values_are_never_in_the_files(self):
         for path in self.FILES:

@@ -30,12 +30,11 @@ services:
       MAX_DAILY_LOSS_PCT: "0.05"
       MAX_WEEKLY_LOSS_PCT: "0.10"
       MAX_MONTHLY_LOSS_PCT: "0.20"
-      # On a paper account this mode replaces the plain limits with the PAPER_VISIBILITY_* ones (TRADING_POLICY.md).
-      PAPER_TRADE_VISIBILITY_MODE: "true"
-      PAPER_VISIBILITY_MAX_DAILY_LOSS_PCT: "0.05"
-      PAPER_VISIBILITY_MAX_WEEKLY_LOSS_PCT: "0.10"
-      PAPER_VISIBILITY_MAX_MONTHLY_LOSS_PCT: "0.20"
-      PAPER_VISIBILITY_MAX_TRADES_PER_DAY: "30"
+      # Owner's choice, 2026-12-28 (TRADING_POLICY.md). Paper visibility mode stays off, so these plain limits are the ones enforced.
+      MAX_DRAWDOWN_PCT: "0.20"
+      MAX_CONSECUTIVE_LOSSES: "5"
+      MAX_TRADES_PER_DAY: "10"
+      PAPER_TRADE_VISIBILITY_MODE: "false"
       # Which account owns entries made by the scanner. Optional: empty is only unambiguous while one account exists.
       OPERATOR_ORGANIZATION_ID: "${PROD_OPERATOR_ORGANIZATION_ID:-}"
       CRYPTO_ENABLED: "false"

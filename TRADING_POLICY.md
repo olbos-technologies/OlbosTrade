@@ -106,6 +106,13 @@ the current active roadmap — additive, IBKR stays the default.
 > commit or note states it. **Owner decision needed:** confirm 6 and let this
 > paragraph stand as the record, or set it back to 3.
 
+> **Contabo paper desk, 2026-12-28 (owner decision).** 125,000 desk capital, the
+> 5% / 10% / 20% loss limits above, 20% maximum drawdown, 5 consecutive losses
+> and 10 trades/day, with `PAPER_TRADE_VISIBILITY_MODE=false` so the plain
+> settings are the ones enforced. Set in
+> `docker-compose.coolify.prod-private.yml`; the code defaults are unchanged.
+> `EmotionGuard` is separate and still pauses entries after 4 straight losses.
+
 ## Paper trading before live capital
 The charter requires paper trading for **3 months minimum before any live
 capital**. This is a hard limit like the ones above, not an intention.
