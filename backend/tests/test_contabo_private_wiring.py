@@ -168,6 +168,10 @@ class DeskCapitalAndLimits(unittest.TestCase):
         self.assertEqual((s.effective_max_drawdown_pct, s.effective_max_consecutive_losses, s.effective_max_trades_per_day),
                          (0.20, 5, 10))
 
+    def test_the_backend_keeps_the_client_id_that_owns_the_resting_orders(self):
+        for path in self.FILES:
+            self.assertEqual(re.findall(r"(?m)^      IBKR_CLIENT_ID: (.*)$", path.read_text()), ['"2"'], path.name)
+
     def test_private_values_are_never_in_the_files(self):
         for path in self.FILES:
             text = path.read_text()

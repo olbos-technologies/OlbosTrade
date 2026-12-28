@@ -26,6 +26,9 @@ services:
       BROKER: ibkr
       IBKR_HOST: "${PRIVATE_GATEWAY_IP:?set the reviewed Gateway broker-bridge IPv4}"
       IBKR_PORT: "4004"
+      # The id the open positions' stops and take-profits were placed under. IBKR lets a client cancel only its own orders, so under
+      # any other id a closed position would leave its stop and take-profit behind. No other backend may use it at the same time.
+      IBKR_CLIENT_ID: "2"
       PRIVATE_PATH_APPROVED: "${PRIVATE_PATH_APPROVED:-no}"
       HTTPS_PROXY: "http://olbos-market-data:8080"
       NO_PROXY: "localhost,127.0.0.1"
