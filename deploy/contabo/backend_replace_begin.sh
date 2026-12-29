@@ -26,7 +26,7 @@ for c in "$HOLDER" "$BACKEND" "$DB"; do [ "$(state "$c")" = running ] || stop "$
 cd "$REPO"
 
 echo "This stops the Gateway and removes the firewall that belongs to the current backend, behind a full network block."
-echo "OlbosTrade stops watching until the new backend and the Gateway are running. Stops and take-profits stay at IBKR."
+echo "OlbosTrade stops watching until the backend and the new Gateway are running. Stops and take-profits stay at IBKR."
 ask "Type REPLACE to continue: " REPLACE
 RUN="$WORK/$(date -u +%Y%m%dT%H%M%SZ)"; install -d -m 700 "$WORK" "$RUN" "$RUN/old"; LOG="$RUN/log.txt"; : > "$LOG"
 
@@ -59,5 +59,6 @@ for f in filter-baseline.iptables filter-owned.iptables quarantine-endpoint-bind
 done
 docker inspect -f '{{.Id}}' "$BACKEND" > "$RUN/old-backend-id"
 echo "RESULT: ready_for_redeploy"
+[ -z "${OLBOS_SAME_BACKEND:-}" ] || exit 0                  # after_reboot_start.sh keeps this backend and goes on by itself
 echo "Now redeploy the production app ONCE in Coolify. When its backend is healthy, run:"
 echo "  bash $HERE/gateway_restart.sh $BACKEND --install-firewall"
