@@ -470,6 +470,7 @@ REVIEWED_HTTP = {
     "services/intel/providers/edgar.py": "GET only (public filings)",
     "services/intel/providers/fred.py": "GET only (public data)",
     "services/intel/providers/rss_news.py": "GET only (public news)",
+    "services/reference_price.py": "GET only (one public price; no credentials)",
 }
 # Alpaca's post/delete go through guarded_async_client (asserted separately); the OAuth POST is a token exchange.
 REVIEWED_NON_READ = {("services/broker_oauth_service.py", "post"), ("broker/alpaca_client.py", "post"), ("broker/alpaca_client.py", "delete")}

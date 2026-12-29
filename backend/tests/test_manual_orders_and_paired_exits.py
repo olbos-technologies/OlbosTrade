@@ -11,11 +11,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from app.api.routes import trade_desk as td
 from app.api.routes.trade_desk import ManualTradeRequest, manual_trade
 from app.services import position_rotation as pr
+from app.services import reference_price
 from app.services.execution_portfolio_gate import evaluate_portfolio_gates
 from test_close_retry_safety import _broker, _close, _order
 from test_equity_limit_repricing import _equity_signal, _quote, _run
@@ -32,15 +34,39 @@ def _clean_guards():
 
 # ── closing a position whose take-profit lost its parent link ────────────────
 
-def _exits(group="g1", **stop):
-    tp = {**_order(order_type="LMT", status="Submitted"), "oca_group": group}
-    sl = {**_order(order_type="STP", protective=True), "oca_group": "g1", **stop}
-    return [tp, sl]
+ACCT = "DU1234567"
+
+
+def _exits(tp=None, stop=None, **both):
+    """A short position's bracket as IBKR lists it after a reconnect: no parent, one shared group."""
+    shared = {"account": ACCT, "con_id": 9, "sec_type": "STK", "oca_group": "g1", "oca_type": 3, **both}
+    return [{**_order(order_type="LMT", status="Submitted"), "order_id": 11, "limit_price": 40.0, "stop_price": None, **shared, **(tp or {})},
+            {**_order(order_type="STP", protective=True), "order_id": 12, "limit_price": None, "stop_price": 60.0, **shared, **(stop or {})}]
+
+
+def _held(orders, qty=-5, account=ACCT, con_id=9):
+    broker = _broker(orders=orders)
+    broker.get_equity_positions.return_value = [SimpleNamespace(symbol="FER", quantity=qty, account=account, con_id=con_id)]
+    return broker
+
+
+async def _is_refused(broker):
+    with pytest.raises(pr.ClosePending) as refusal:
+        await _close(broker)
+    broker.cancel_open_orders.assert_not_awaited()
+    broker.place_equity_order.assert_not_awaited()
+    return str(refusal.value)
 
 
 @pytest.mark.asyncio
-async def test_a_take_profit_paired_with_its_stop_does_not_block_a_close():
-    broker = _broker(orders=_exits())
+@pytest.mark.parametrize("orders,qty", [
+    (_exits(), -5),
+    (_exits(tp={"action": "SELL", "limit_price": 70.0}, stop={"action": "SELL"}), 5),                   # a long position
+    (_exits(oca_group=None, parent_id=77), -5),                                                       # linked to its filled entry
+    (_exits(remaining=2.0) + _exits(remaining=3.0, oca_group="g2"), -5),                              # two entries, two brackets
+])
+async def test_a_proven_take_profit_does_not_block_a_close(orders, qty):
+    broker = _held(orders, qty)
     await _close(broker)
     broker.cancel_open_orders.assert_awaited_once()
     broker.place_equity_order.assert_awaited_once()
@@ -48,19 +74,63 @@ async def test_a_take_profit_paired_with_its_stop_does_not_block_a_close():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("orders", [
-    _exits(group=None),                                  # not paired with anything
-    _exits(group="other"),                               # a group without a stop
-    _exits(symbol="NVDA"),                               # the stop protects another symbol
-    _exits(action="SELL"),                               # the stop is on the other side
-    _exits(remaining=0.0),                               # the stop is no longer working
-    [*_exits(), {**_order(), "oca_group": None}],        # a real close rests beside the bracket
+    # the order itself
+    _exits(tp={"order_type": "MKT", "limit_price": None}),               # a market order inside the group is a close
+    _exits(tp={"order_type": "MOC"}),
+    _exits(tp={"status": "PendingCancel"}),
+    _exits(tp={"limit_price": None}),
+    _exits(tp={"limit_price": float("nan")}),
+    _exits(tp={"limit_price": 65.0}),                                    # on the loss side of the stop
+    # its stop
+    _exits(stop={"status": "PendingCancel"}),                            # an earlier close is already taking the bracket down
+    _exits(stop={"status": "PendingSubmit"}),
+    _exits(stop={"status": "Inactive"}),
+    _exits(stop={"status": None}),
+    _exits(stop={"remaining": 0.0}),
+    _exits(stop={"stop_price": None}),
+    _exits()[:1],                                                        # no stop at all
+    # the pairing
+    _exits(oca_group=None),
+    _exits(tp={"oca_group": "other"}),
+    _exits(tp={"oca_type": 1}),
+    _exits(oca_type=0),
+    [*_exits(), {**_exits()[0], "order_id": 13}],                        # three in the group
+    [*_exits(), {**_exits()[1], "order_id": 13, "symbol": "NVDA", "con_id": 5}],      # a group spanning contracts
+    _exits(parent_id=77) + [{**_order(symbol="FER", action="SELL"), "order_id": 77}],     # the entry has not filled
+    # account, contract, side, quantity
+    _exits(tp={"account": "DU7654321"}),
+    _exits(account="DU7654321"),
+    _exits(account=None),
+    _exits(tp={"con_id": 5}),
+    _exits(con_id=5),
+    _exits(sec_type="OPT"),
+    _exits(stop={"action": "SELL"}),
+    _exits(tp={"remaining": 4.0}),
+    _exits(remaining=6.0),                                               # more than the position
+    _exits() + _exits(oca_group="g2"),                                   # two pairs together exceed it
+    # a real close beside a good bracket
+    [*_exits(), {**_order(), "order_id": 13}],
 ])
-async def test_anything_else_on_the_closing_side_still_blocks(orders):
-    broker = _broker(orders=orders)
-    with pytest.raises(pr.ClosePending):
-        await _close(broker)
-    broker.cancel_open_orders.assert_not_awaited()
-    broker.place_equity_order.assert_not_awaited()
+async def test_anything_unproven_on_the_closing_side_still_blocks(orders):
+    assert "Nothing was cancelled or sent" in await _is_refused(_held(orders))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("identity", [{"account": None}, {"con_id": None}, {"account": "DU7654321"}, {"con_id": 5}])
+async def test_a_position_that_cannot_be_matched_to_the_orders_blocks(identity):
+    await _is_refused(_held(_exits(), **identity))
+
+
+@pytest.mark.asyncio
+async def test_the_position_carries_its_account_and_contract_but_never_serialises_them():
+    client = _make_client([])
+    client._require_connection = lambda: None
+    client.ib.portfolio = lambda: [SimpleNamespace(
+        contract=SimpleNamespace(secType="STK", symbol="AAA", conId=9), marketPrice=1.0, unrealizedPNL=0.0, position=3,
+        averageCost=1.0, account=ACCT)]
+    for held in ((await client.get_positions())[0], (await client.get_equity_positions())[0]):
+        assert (held.account, held.con_id) == (ACCT, 9)
+        assert ACCT not in held.model_dump_json() and ACCT not in repr(held)
 
 
 @pytest.mark.asyncio
@@ -68,48 +138,87 @@ async def test_the_broker_client_reports_the_group():
     client = _make_client([])
     client._require_connection = lambda: None
     client.ib.openTrades = lambda: [SimpleNamespace(
-        order=SimpleNamespace(orderId=5, ocaGroup="123", orderType="LMT"), contract=SimpleNamespace(symbol="AAA"),
+        order=SimpleNamespace(orderId=5, ocaGroup="123", ocaType=3, orderType="LMT"), contract=SimpleNamespace(symbol="AAA", conId=9),
         orderStatus=SimpleNamespace(status="Submitted", remaining=1))]
-    assert (await client.get_open_orders(refresh=False))["orders"][0]["oca_group"] == "123"
+    order = (await client.get_open_orders(refresh=False))["orders"][0]
+    assert (order["oca_group"], order["oca_type"], order["con_id"]) == ("123", 3, 9)
 
 
 # ── manual market orders ─────────────────────────────────────────────────────
 
-async def _signal_from(req, *, quote=None, spot=None):
-    """The signal manual_trade hands to the pipeline."""
-    broker = MagicMock()
-    broker.get_latest_quote = AsyncMock(return_value=quote, side_effect=None if quote else RuntimeError("no data"))
+NOW = 1_800_000_000.0
+
+
+def _meta(**change):
+    return {"symbol": "SPY", "currency": "USD", "regularMarketPrice": 735.0, "regularMarketTime": NOW - 5, **change}
+
+
+async def _signal_from(req, *, meta=None, error=None, source=None):
+    """The signal manual_trade hands to the pipeline, with the price source answering `meta` over the wire."""
+    def answer(request):
+        if source is not None:
+            source.append(request.url.path)
+        if error:
+            raise error
+        return httpx.Response(200, json={"chart": {"result": [{"meta": meta}]}})
     pipeline = AsyncMock(return_value={"result": "submitted"})
-    with patch("app.broker.broker_factory.get_broker", return_value=broker), patch.object(td, "_execute_signal", pipeline), \
-         patch.object(td, "_log_execution", AsyncMock()), \
-         patch("app.api.routes.risk._fetch_spot", AsyncMock(return_value=spot, side_effect=None if spot else ValueError("none"))):
+    real = httpx.AsyncClient
+    broker = MagicMock(get_latest_quote=AsyncMock(return_value=_quote(1.0, 1.0)))
+    with patch.object(reference_price.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)), \
+         patch.object(reference_price.time, "time", lambda: NOW), patch.object(td, "_execute_signal", pipeline), \
+         patch("app.broker.broker_factory.get_broker", return_value=broker), patch.object(td, "_log_execution", AsyncMock()):
         await manual_trade(req, MagicMock())
-    return pipeline.await_args.args[0], broker
+    broker.get_latest_quote.assert_not_awaited()        # its timestamp is when we asked, so it can never size an order
+    return pipeline.await_args.args[0]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action,price", [("buy", 151.0), ("sell", 150.0)])
-async def test_a_market_order_is_sized_from_the_side_it_trades_at(action, price):
-    signal, _ = await _signal_from(ManualTradeRequest(ticker="spy", action=action, shares=2), quote=_quote(150, 151))
-    assert signal["trade_plan"]["entry_price"] == price and signal["order_type"] == "market"
+@pytest.mark.parametrize("age", [-60, 0, 300])
+async def test_a_market_order_is_sized_from_a_fresh_trade_price(age):
+    signal = await _signal_from(ManualTradeRequest(ticker="spy", action="buy", shares=2), meta=_meta(regularMarketTime=NOW - age))
+    assert signal["trade_plan"]["entry_price"] == 735.0 and signal["order_type"] == "market"
     result = evaluate_portfolio_gates(signal, _portfolio())
-    assert result.allowed and result.proposed_risk_dollars == 2 * price
+    assert result.allowed and result.proposed_risk_dollars == 1470.0
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("quote", [None, _quote(-1, -1), _quote(0, 0), _quote(float("nan"), float("nan"))])
-async def test_without_a_usable_quote_the_last_public_price_is_used_and_without_that_it_is_refused(quote):
-    req = ManualTradeRequest(ticker="SPY", action="BUY")
-    signal, _ = await _signal_from(req, quote=quote, spot=735.0)
-    assert signal["trade_plan"]["entry_price"] == 735.0
-    signal, _ = await _signal_from(req, quote=quote, spot=None)
+@pytest.mark.parametrize("meta", [
+    _meta(regularMarketTime=NOW - 301), _meta(regularMarketTime=NOW - 900), _meta(regularMarketTime=NOW - 86400),      # stale
+    _meta(regularMarketTime=NOW + 61),                                                                             # from the future
+    _meta(regularMarketTime=None), _meta(regularMarketTime="2027-01-15"), _meta(regularMarketTime=True),              # no usable time
+    _meta(regularMarketPrice=None), _meta(regularMarketPrice=0), _meta(regularMarketPrice=-1), _meta(regularMarketPrice="735"),
+    _meta(symbol="SPYX"), _meta(currency="GBp"), {}, None,
+])
+async def test_a_stale_or_unverifiable_price_refuses_the_order(meta):
+    signal = await _signal_from(ManualTradeRequest(ticker="SPY", action="BUY"), meta=meta)
     assert signal["trade_plan"]["entry_price"] is None
-    assert evaluate_portfolio_gates(signal, _portfolio()).flags == ["risk_unknown"]
+    refused = evaluate_portfolio_gates(signal, _portfolio())
+    assert not refused.allowed and refused.flags == ["risk_unknown"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [httpx.ConnectError("down"), httpx.ReadTimeout("slow")])
+async def test_no_answer_refuses_instead_of_falling_back(error):
+    signal = await _signal_from(ManualTradeRequest(ticker="SPY", action="SELL"), error=error)
+    assert signal["trade_plan"]["entry_price"] is None
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_non_finite_numbers_are_not_a_price_or_a_time(value):
+    assert reference_price.judge(_meta(regularMarketPrice=value), "SPY", NOW)[0] is None
+    assert reference_price.judge(_meta(regularMarketTime=value), "SPY", NOW)[0] is None
+
+
+@pytest.mark.asyncio
+async def test_a_share_class_is_asked_for_in_the_sources_own_spelling():
+    asked = []
+    signal = await _signal_from(ManualTradeRequest(ticker="brk.b", action="BUY"), meta=_meta(symbol="BRK-B"), source=asked)
+    assert asked == ["/v8/finance/chart/BRK-B"] and signal["ticker"] == "BRK.B" and signal["trade_plan"]["entry_price"] == 735.0
 
 
 @pytest.mark.asyncio
 async def test_an_oversized_market_order_is_now_caught_by_the_dollar_risk_check():
-    signal, _ = await _signal_from(ManualTradeRequest(ticker="SPY", action="BUY", shares=5000), quote=_quote(735, 736))
+    signal = await _signal_from(ManualTradeRequest(ticker="SPY", action="BUY", shares=5000), meta=_meta())
     assert not evaluate_portfolio_gates(signal, _portfolio()).allowed
 
 
@@ -132,15 +241,16 @@ async def _through_the_pipeline(signal, broker):
 
 @pytest.mark.asyncio
 async def test_a_manual_limit_reaches_the_broker_exactly_as_typed(stub_position_claim):
-    signal, quoted = await _signal_from(ManualTradeRequest(ticker="AAPL", action="BUY", order_type="limit", limit_price=150.0))
-    quoted.get_latest_quote.assert_not_awaited()
+    asked = []
+    signal = await _signal_from(ManualTradeRequest(ticker="AAPL", action="BUY", order_type="limit", limit_price=150.0), source=asked)
+    assert asked == []
     sent = await _through_the_pipeline(signal, _pipeline_broker())
     assert (sent["order_type"], sent["limit_price"], sent["exact_limit"]) == ("limit", 150.0, True)
 
 
 @pytest.mark.asyncio
 async def test_a_manual_market_order_stays_a_market_order(stub_position_claim):
-    signal, _ = await _signal_from(ManualTradeRequest(ticker="AAPL", action="BUY"), quote=_quote(159.9, 160))
+    signal = await _signal_from(ManualTradeRequest(ticker="AAPL", action="BUY"), meta=_meta(symbol="AAPL", regularMarketPrice=160.0))
     sent = await _through_the_pipeline(signal, _pipeline_broker())
     assert sent["order_type"] == "market" and "exact_limit" not in sent
 

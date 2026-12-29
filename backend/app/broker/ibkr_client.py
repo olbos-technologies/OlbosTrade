@@ -238,6 +238,13 @@ def _price_or_none(v) -> Optional[float]:
     return f if 0.0 < f < 1e300 else None
 
 
+def _holding_identity(item) -> dict:
+    """Account and contract of a held position. A value IBKR did not send is None: it must not make the position unreadable."""
+    account, con_id = getattr(item, "account", None), getattr(item.contract, "conId", None)
+    return {"account": account if isinstance(account, str) and account else None,
+            "con_id": con_id if type(con_id) is int and con_id > 0 else None}
+
+
 def _contract_fields(c) -> dict:
     return {
         "symbol": getattr(c, "symbol", None), "sec_type": getattr(c, "secType", None), "con_id": getattr(c, "conId", None) or None,
@@ -1035,6 +1042,7 @@ class IBKRClient(BrokerInterface):
                         current_price=current_price,
                         unrealized_pnl=unrealized_pnl,
                         asset_type="equity",
+                        **_holding_identity(item),
                     )
                 )
         return positions
@@ -1057,6 +1065,8 @@ class IBKRClient(BrokerInterface):
                     current_price=pos.current_price,
                     unrealized_pnl=pos.unrealized_pnl,
                     market_value=market_value,
+                    account=pos.account,
+                    con_id=pos.con_id,
                 ))
         return result
 
@@ -1567,6 +1577,8 @@ class IBKRClient(BrokerInterface):
                 "parent_id": getattr(o, "parentId", 0) or None,
                 # Survives when IBKR stops reporting parent_id: a bracket's exits share one group.
                 "oca_group": getattr(o, "ocaGroup", "") or None,
+                "oca_type": getattr(o, "ocaType", None),
+                "con_id": getattr(c, "conId", None) or None,
                 "symbol": getattr(c, "symbol", None),
                 "sec_type": getattr(c, "secType", None),
                 "action": getattr(o, "action", None),

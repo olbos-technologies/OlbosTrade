@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import math
 import threading
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -30,6 +29,7 @@ from app.services.execution_interlock import EntryHalted, capture_entry_permit
 from app.services.guardrails import GuardrailEngine, PortfolioState
 from app.services.kill_switch import kill_switch_service
 from app.services.observability import observability
+from app.services.reference_price import fresh_reference_price
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -1185,35 +1185,6 @@ async def reject_all_pending():
 
 # ── Manual trade ──────────────────────────────────────────────────────────────
 
-async def _manual_reference_price(ticker: str, action: str) -> Optional[float]:
-    """A current price to size a manual MARKET order's risk, or None.
-
-    The portfolio gate refuses an order whose risk it cannot determine, and a
-    market order carries no price of its own. The broker's quote on the side the
-    order would trade at comes first, then the last public price. None is left
-    for the gate to refuse: no price is ever invented. It is never sent to the
-    broker as a limit, because the order stays a market order.
-    """
-    def usable(value) -> Optional[float]:
-        price = float(value)
-        return price if math.isfinite(price) and price > 0 else None
-
-    try:
-        from app.broker.broker_factory import get_broker
-        quote = await asyncio.wait_for(get_broker().get_latest_quote(ticker), timeout=10.0)
-        price = usable(quote.ask_price if action == "BUY" else quote.bid_price)
-        if price is not None:
-            return price
-    except Exception as exc:
-        logger.info("Manual %s: no broker quote (%s)", ticker, type(exc).__name__)
-    try:
-        from app.api.routes.risk import _fetch_spot
-        return usable(await asyncio.wait_for(_fetch_spot(ticker), timeout=10.0))
-    except Exception as exc:
-        logger.warning("Manual %s: no reference price (%s)", ticker, type(exc).__name__)
-        return None
-
-
 @router.post("/manual-trade", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access), Depends(require_broker_writes)])
 async def manual_trade(req: ManualTradeRequest, conn: HTTPConnection):
     """
@@ -1223,7 +1194,9 @@ async def manual_trade(req: ManualTradeRequest, conn: HTTPConnection):
     ticker, action = req.ticker.upper(), req.action.upper()
     price = req.limit_price
     if req.order_type == "market":
-        price = await _manual_reference_price(ticker, action)
+        # Only to size the risk: the order stays a market order. None (no price, or one that cannot be shown to be
+        # fresh) is left for the portfolio gate, which refuses an order whose risk it cannot determine.
+        price = await fresh_reference_price(ticker)
     signal = {
         "id":         str(uuid.uuid4()),
         "ticker":     ticker,
@@ -1407,7 +1380,7 @@ async def close_untracked_position(req: CloseUntrackedPositionRequest, conn: HTT
         ClosePending, CloseOutcomeUnknown, close_submission_guard,
     )
     try:
-        async with close_submission_guard(broker, ticker, close_side, qty):
+        async with close_submission_guard(broker, ticker, close_side, qty, position=pos):
             cancelled = await broker.cancel_open_orders(ticker)
             result = await ibkr_coordinator.submit(
                 Priority.P0,

@@ -174,6 +174,9 @@ class Position(BaseModel):
     # option and was the root cause of untracked equity positions
     # displaying as "OPTIONS" in the Positions UI.
     asset_type: Literal["equity", "option"] = "option"
+    # Which holding this is, for matching orders to it. Never serialised: the account number stays inside the process.
+    account: Optional[str] = Field(default=None, exclude=True, repr=False)
+    con_id: Optional[int] = Field(default=None, exclude=True, repr=False)
 
 
 class EquityPosition(BaseModel):
@@ -184,6 +187,9 @@ class EquityPosition(BaseModel):
     current_price: Optional[Decimal] = None
     unrealized_pnl: Optional[Decimal] = None
     market_value: Optional[Decimal] = None
+    # Which holding this is, for matching orders to it. Never serialised: the account number stays inside the process.
+    account: Optional[str] = Field(default=None, exclude=True, repr=False)
+    con_id: Optional[int] = Field(default=None, exclude=True, repr=False)
 
 
 class AccountSummary(BaseModel):
