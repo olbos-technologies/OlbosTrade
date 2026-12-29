@@ -41,7 +41,7 @@ run() {
   exec 9>"$DIR/.lock"; flock -n 9 || stop "another backup is running"
   find "$DIR" -maxdepth 1 -name '.work.*' -type d -mmin +1440 -exec rm -rf -- {} +       # left by a power cut
   WORK="$(mktemp -d "$DIR/.work.XXXXXX")"; trap 'rm -rf -- "$WORK"' EXIT
-  local stamp name tables size want
+  local stamp name tables size want got
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"; name="olbostrade-$stamp.dump"
   [ ! -e "$DIR/$name" ] || stop "$name already exists"
   timeout 1800 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc > "$WORK/dump" || stop "the database could not be read"
@@ -55,7 +55,9 @@ run() {
   age -r "$RECIPIENT" -o "$WORK/$name.age" "$DIR/$name" || stop "the backup could not be encrypted; the copy on this server is kept"
   want="$(sum < "$WORK/$name.age")"
   remote copyto "$WORK/$name.age" "offsite:$BUCKET/$name.age" || stop "the off-server copy failed; the copy on this server is kept"
-  [ "$(remote cat "offsite:$BUCKET/$name.age" | sum)" = "$want" ] || stop "the off-server copy does not match; the copy on this server is kept"
+  # Assigned first: inside a comparison, a read that failed after sending its bytes would go unnoticed.
+  got="$(remote cat "offsite:$BUCKET/$name.age" | sum)" || stop "the off-server copy could not be read back; the copy on this server is kept"
+  [ "$got" = "$want" ] || stop "the off-server copy does not match; the copy on this server is kept"
   echo "off-server copy verified: $name.age"
 
   printf '%s %s %s %s\n' "$(date +%s)" "$name" "$size" "$tables" > "$WORK/ok"
@@ -79,7 +81,7 @@ status() {
 restore_test() {
   load
   local name image box key tables trades source_trades
-  name="$(remote lsf "offsite:$BUCKET" --include 'olbostrade-*.dump.age' | sort | tail -n 1)"
+  name="$(remote lsf "offsite:$BUCKET" --include 'olbostrade-*.dump.age' | sort | tail -n 1)" || stop "the off-server storage could not be read"
   [ -n "$name" ] || stop "no off-server copy was found"
   image="$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")"
   install -d -m 700 "$DIR"

@@ -30,7 +30,7 @@ case "$verb" in
   copyto) [ "${FAIL:-}" != upload ] || exit 1
           src=${1#offsite:bucket-1/}; dst=${2#offsite:bucket-1/}
           case "$1" in offsite:*) cp "$REMOTE/$src" "$2" ;; *) cp "$1" "$REMOTE/$dst" ;; esac ;;
-  cat) [ "${FAIL:-}" != corrupt ] || { echo other; exit 0; }; cat "$REMOTE/${1#offsite:bucket-1/}" ;;
+  cat) [ "${FAIL:-}" != corrupt ] || { echo other; exit 0; }; cat "$REMOTE/${1#offsite:bucket-1/}"; [ "${FAIL:-}" != readback ] || exit 1 ;;
   lsf) [ "${FAIL:-}" != login ] || exit 1; ls "$REMOTE" ;;
 esac''',
     "age": '''if [ "$1" = -r ]; then [ "${FAIL:-}" != encrypt ] || exit 1; { echo "for $2"; cat "$5"; } > "$4"
@@ -109,7 +109,8 @@ def test_a_complete_run_keeps_a_local_copy_and_a_verified_encrypted_one(box):
     assert not [p for p in box.local.iterdir() if p.name.startswith(".work")]
 
 
-@pytest.mark.parametrize("fail,local_copy", [("dump", False), ("empty", False), ("encrypt", True), ("upload", True), ("corrupt", True)])
+@pytest.mark.parametrize("fail,local_copy", [("dump", False), ("empty", False), ("encrypt", True), ("upload", True), ("corrupt", True),
+                                             ("readback", True)])       # the right bytes, then an error
 def test_a_failed_run_is_never_reported_as_a_backup_and_removes_nothing(box, fail, local_copy):
     old = box.configured().old_copy()
     done = box("run", FAIL=fail)
@@ -176,7 +177,7 @@ def test_the_restore_test_uses_the_off_server_copy_and_an_isolated_database(box)
     assert "AGE-SECRET-KEY-1GOOD" not in done.stdout
 
 
-@pytest.mark.parametrize("answer,fail", [("AGE-SECRET-KEY-1WRONG", ""), ("AGE-SECRET-KEY-1GOOD", "restore")])
+@pytest.mark.parametrize("answer,fail", [("AGE-SECRET-KEY-1WRONG", ""), ("AGE-SECRET-KEY-1GOOD", "restore"), ("", "login")])
 def test_a_restore_that_does_not_work_says_so(box, answer, fail):
     box.configured()
     box("run")
