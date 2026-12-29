@@ -165,8 +165,11 @@ def retire(command=run, *, execute=False, confirm="", owner_uid=0, lstat=os.lsta
         if contained() != pid or state != {"chain": "absent", "host": False, "ns": False}:
             raise ValueError("final state not verified")
         started = True
-        suffix = f".retired-{digest[:12]}"
-        for path in (draft, journal_dir.rstrip("/"), inst.bundle_path(journal_dir)):     # the bundle last: without it no re-run is possible
+        records = (draft, journal_dir.rstrip("/"), inst.bundle_path(journal_dir))        # the bundle last: without it no re-run is possible
+        # The same installed state gives the same digest, so an earlier retirement may already have used this name.
+        suffix = next(s for s in (f".retired-{digest[:12]}" + (f".{n}" if n else "") for n in range(1000))
+                      if not any(os.path.lexists(path + s) for path in records))
+        for path in records:
             if os.path.lexists(path):
                 os.rename(path, path + suffix)
         out.status = "retired_quarantined"

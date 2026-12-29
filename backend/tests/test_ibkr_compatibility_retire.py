@@ -75,6 +75,18 @@ class RetireTests(base.InstallFixture):
         self.assertFalse(os.path.exists(os.path.join(self.review_dir, receipt.DRAFT_NAME)))
         self.assertEqual(self.retire().status, "refused")        # nothing recorded any more
 
+    def test_records_of_an_earlier_retirement_in_the_same_state_are_kept_and_do_not_stop_it(self):
+        """2026-12-29: the second replacement met the first one's directory and stopped after the firewall was already gone."""
+        confirm = self.digest()
+        earlier = pathlib.Path(self.journal_dir.rstrip("/") + f".retired-{confirm}")
+        earlier.mkdir()
+        (earlier / "record").write_text("earlier")
+        out = self.retire(execute=True, confirm=confirm)
+        self.assertEqual(out.status, "retired_quarantined", out.lines)
+        self.assertEqual((earlier / "record").read_text(), "earlier")
+        self.assertTrue(os.path.isdir(self.journal_dir.rstrip("/") + f".retired-{confirm}.1"))
+        self.assertFalse(os.path.lexists(self.journal_dir.rstrip("/")) or os.path.lexists(inst.bundle_path(self.journal_dir)))
+
     def test_it_works_when_the_recorded_backend_and_gateway_are_gone(self):
         for ident in ("backend_id", "gateway_id"):
             del self.host.containers[self.host.ids[ident]]
