@@ -766,6 +766,15 @@ def test_config_digest_survives_docker_dropping_the_default_oom_setting_at_start
     assert g.config_digest(dict(created, Privileged=True), CFG, []) != g.config_digest(created, CFG, [])
 
 
+@pytest.mark.parametrize("key", ["Dns", "DnsOptions", "DnsSearch"])
+def test_config_digest_survives_a_docker_restart_rewriting_an_empty_dns_setting(key):
+    """29 Dec 2026: after a reboot Docker reported [] instead of null, so the approval of unchanged containers no longer matched."""
+    before = {**HOSTCFG, key: None}
+    assert g.config_digest(before, CFG, []) == g.config_digest({**HOSTCFG, key: []}, CFG, []) and before[key] is None
+    for other in (["8.8.8.8"], "", False):
+        assert g.config_digest({**HOSTCFG, key: other}, CFG, []) != g.config_digest(before, CFG, [])
+
+
 # ── audit: the extra inventory rows ─────────────────────────────────────────
 
 def test_a_queued_at_job_fails(tmp_path):

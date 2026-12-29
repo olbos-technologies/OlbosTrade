@@ -49,8 +49,7 @@ if [ -e /etc/olbos/trading-approval ]; then mv /etc/olbos/trading-approval "$RUN
 
 step "A/D server check"
 if ! audit; then
-  # Docker re-reads its containers when it starts, which can change their settings fingerprint without any container being replaced.
-  # Only that, and the date, may be approved again here. Another container, image, permission or cron file is not offered.
+  # Only the date may be renewed here. Any other difference, including a settings fingerprint, needs a review first.
   echo "The server check did not pass. Comparing the approved Coolify containers with the running ones."
   python3 deploy/contabo/management_inventory.py --write "$RUN/proposal.json" >> "$LOG" 2>&1 || { grep FAIL <<<"$AUDIT" || true; stop "the containers could not be compared; see $LOG"; }
   need '^proposal digest=' python3 deploy/contabo/management_approval_draft.py --proposal "$RUN/proposal.json" --show
@@ -59,17 +58,13 @@ if ! audit; then
   need '^expires ' python3 deploy/contabo/management_approval_draft.py --proposal "$RUN/proposal.json" --expect-proposal-digest "$DIGEST" \
     --expect-cron-sha256 "$CRON" --days 14 --out "$RUN/approval.json"
   EXPIRES="$(sed -n 's/^expires //p' <<<"$OUT")"
-  python3 - "$APPROVAL" "$RUN/approval.json" <<'PY' || { grep FAIL <<<"$AUDIT" || true; stop "something other than the settings fingerprint changed; have it reviewed before approving it"; }
+  python3 - "$APPROVAL" "$RUN/approval.json" <<'PY' || { grep FAIL <<<"$AUDIT" || true; stop "the containers, their settings or the cron file are not the approved ones; have that reviewed before approving anything"; }
 import json, sys
 old, new = (json.load(open(p)) for p in sys.argv[1:])
-fixed = lambda doc: sorted(json.dumps({k: v for k, v in row.items() if k != "config_sha256"}, sort_keys=True) for row in doc["peers"])
-if fixed(old) != fixed(new) or old["cron_files"] != new["cron_files"]:
-    sys.exit(1)
-before = {row["id"]: row["config_sha256"] for row in old["peers"]}
-for row in sorted(new["peers"], key=lambda r: r["name"]):
-    print(f"  {row['name']}: same container, image and permissions;", "same settings" if before[row["id"]] == row["config_sha256"] else "new settings fingerprint")
+rows = lambda doc: sorted(json.dumps(row, sort_keys=True) for row in doc["peers"])
+sys.exit(0 if rows(old) == rows(new) and old["cron_files"] == new["cron_files"] else 1)
 PY
-  echo "These are the containers you approved before. The new approval lasts until $EXPIRES"
+  echo "Only the date ran out: containers, images, settings and the cron file are exactly the approved ones. Renewed until $EXPIRES"
   ask "Type APPROVE to continue: " APPROVE
   cp -p "$APPROVAL" "$RUN/approval.before.json"
   install -m 0600 -o root -g root "$RUN/approval.json" "$APPROVAL.new"

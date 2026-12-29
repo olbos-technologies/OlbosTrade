@@ -1,4 +1,4 @@
-"""After a server reboot: nothing starts before the private network is blocked, and only a re-read fingerprint can be approved again.
+"""After a server reboot: nothing starts before the private network is blocked, and only an expired date can be approved again.
 
 Real: the script, on a real terminal. Substituted: docker, the reviewed Python tools and the two scripts it hands over to. The whole
 sequence with a real Docker daemon and real firewall rules is a separate rehearsal, not run here.
@@ -29,10 +29,10 @@ esac'''
 TOOL = '''case "$1" in -|-c) exec {python} "$@" ;; esac
 name=$(basename "$1"); echo "$name ${{*:2}}" >> "$CALLS"
 case "$name $*" in
-  gateway_startup_gate*) [ -e "$BOX/drift" ] && ! grep -q '"config_sha256": "new"' "$BOX/approval.json" && echo "[FAIL] peers" || echo "AUDIT AUTOMATED CHECKS PASSED" ;;
+  gateway_startup_gate*) [ -e "$BOX/draft" ] && ! grep -q expires "$BOX/approval.json" && echo "[FAIL] peers" || echo "AUDIT AUTOMATED CHECKS PASSED" ;;
   management_inventory*) echo ok ;;
   management_approval_draft*--show*) echo "proposal digest=abc" ;;
-  management_approval_draft*) cp "$BOX/drift" "${{@: -1}}"; echo "expires 2027-01-12 (14 days)" ;;
+  management_approval_draft*) cp "$BOX/draft" "${{@: -1}}"; echo "expires 2027-01-12 (14 days)" ;;
   quarantine_apply*status*) [ ! -e "$BOX/blocked" ] || echo "RESULT: verified_present" ;;
   quarantine_apply*--execute*) [ -n "${{NOBLOCK:-}}" ] || touch "$BOX/blocked"; echo "RESULT: installed_verified" ;;
   quarantine_apply*install*) echo "plan digest 0123456789ab"; echo "RESULT: dry_run" ;;
@@ -67,8 +67,9 @@ def box(tmp_path):
             p = tmp_path / "calls"
             return p.read_text() if p.exists() else ""
 
-        def drift(self, **peer):
-            (tmp_path / "drift").write_text(json.dumps({"peers": [{**ROWS[0], "config_sha256": "new", **peer}], "cron_files": CRON}))
+        def renewal(self, **peer):
+            """The present approval is refused; this is the one the drafting tool would write."""
+            (tmp_path / "draft").write_text(json.dumps({"expires": 9, "peers": [{**ROWS[0], **peer}], "cron_files": CRON}))
 
         def __call__(self, *answers, **extra):
             pid, fd = pty.fork()
@@ -127,20 +128,20 @@ def test_an_unconfirmed_network_block_starts_nothing(box):
     assert code == 1 and "expected: ^RESULT: verified_present" in seen and not started(box.calls())
 
 
-def test_a_changed_fingerprint_needs_its_own_word(box):
-    box.drift()
+def test_an_expired_approval_of_the_same_containers_needs_its_own_word(box):
+    box.renewal()
     code, _seen = box("RECOVER", "no")
-    assert code == 1 and '"old"' in (box.path / "approval.json").read_text() and not started(box.calls())
+    assert code == 1 and "expires" not in (box.path / "approval.json").read_text() and not started(box.calls())
     code, seen = box("RECOVER", "APPROVE")
-    assert code == 0 and "new settings fingerprint" in seen and '"new"' in (box.path / "approval.json").read_text(), seen
+    assert code == 0 and "Only the date ran out" in seen and '"expires"' in (box.path / "approval.json").read_text(), seen
 
 
-@pytest.mark.parametrize("change", [{"id": "b"}, {"image_id": "j"}, {"risks": ["r", "s"]}])
-def test_any_other_change_is_never_offered_for_approval(box, change):
-    box.drift(**change)
+@pytest.mark.parametrize("change", [{"id": "b"}, {"image_id": "j"}, {"risks": ["r", "s"]}, {"config_sha256": "new"}])
+def test_any_change_to_a_container_is_never_offered_for_approval(box, change):
+    box.renewal(**change)
     code, seen = box("RECOVER", "APPROVE")
-    assert code == 1 and "have it reviewed" in seen and "Type APPROVE" not in seen
-    assert '"old"' in (box.path / "approval.json").read_text() and not started(box.calls())
+    assert code == 1 and "have that reviewed" in seen and "Type APPROVE" not in seen
+    assert "expires" not in (box.path / "approval.json").read_text() and not started(box.calls())
 
 
 def test_leftovers_of_an_earlier_attempt_are_stopped_behind_the_block(box):

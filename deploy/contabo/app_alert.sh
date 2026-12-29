@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tells the owner when OlbosTrade on Contabo is down. Root only.
 #
-#   app_alert.sh setup <backend container> <frontend container> <dashboard container>   once, attended
+#   app_alert.sh setup <backend> <frontend> <dashboard> <database>   once, attended (container names)
 #   app_alert.sh run        what the job runs every 5 minutes
 #   app_alert.sh status     whether OlbosTrade is up now, and the last changes
 #   app_alert.sh test       makes the outside service send one real alert, then clears it
@@ -16,14 +16,15 @@ umask 077
 CONF_DIR="${OLBOS_ALERT_CONF:-/etc/olbos-alert}"
 DIR="${OLBOS_ALERT_DIR:-/var/lib/olbos-alert}"
 INSTALLED="${OLBOS_ALERT_BIN:-/usr/local/sbin/olbos-app-alert}"
+PROXY=coolify-proxy                                           # serves the dashboard address
 CRON="${OLBOS_ALERT_CRON:-/etc/cron.d/olbos-app-alert}"
 
 stop() { echo "STOPPED: $*" >&2; exit 1; }
 load() {
-  [ -r "$CONF_DIR/alert.conf" ] || stop "not set up yet; run: app_alert.sh setup <backend> <frontend> <dashboard>"
+  [ -r "$CONF_DIR/alert.conf" ] || stop "not set up yet; run: app_alert.sh setup <backend> <frontend> <dashboard> <database>"
   # shellcheck disable=SC1091
   . "$CONF_DIR/alert.conf"
-  [[ -n "${BACKEND:-}" && -n "${FRONTEND:-}" && -n "${DASHBOARD:-}" && -n "${URL:-}" ]] || stop "the settings are incomplete"
+  [[ -n "${BACKEND:-}" && -n "${FRONTEND:-}" && -n "${DASHBOARD:-}" && -n "${DB:-}" && -n "${URL:-}" ]] || stop "the settings are incomplete"
 }
 # The address goes in on standard input, so it does not show in the process list.
 signal() { printf 'url = "%s"\n' "$URL${1:-}" | curl -K - -fsS -m 10 --retry 3 -A olbos-alert -o /dev/null; }
@@ -31,11 +32,13 @@ health() { timeout 20 docker inspect -f '{{if .State.Health}}{{.State.Health.Sta
 
 problem() {                                                    # prints the first thing that is wrong, or nothing
   local reply
+  [ "$(health "$DB")" = healthy ] || { echo "the database is not running"; return; }      # the app's own health answer does not cover it
   [ "$(health "$BACKEND")" = healthy ] || { echo "the app is not running"; return; }
   reply="$(timeout 30 docker exec "$BACKEND" curl -fsS -m 10 http://127.0.0.1:8000/health 2>/dev/null)" || { echo "the app does not answer"; return; }
   grep -qE '"broker_connected": ?true' <<<"$reply" || { echo "the app is not connected to IBKR"; return; }
   [ "$(health "$FRONTEND")" = running ] || { echo "the web page is not running"; return; }
   [ "$(health "$DASHBOARD")" = healthy ] || { echo "the dashboard is not running"; return; }
+  case "$(health "$PROXY")" in healthy|running) ;; *) echo "the web proxy is not running"; return ;; esac
 }
 
 run() {
@@ -69,16 +72,16 @@ send_test() {
 }
 
 setup() {
-  [ $# = 3 ] || stop "usage: app_alert.sh setup <backend container> <frontend container> <dashboard container>"
+  [ $# = 4 ] || stop "usage: app_alert.sh setup <backend> <frontend> <dashboard> <database>"
   [ ! -e "$CONF_DIR/alert.conf" ] || stop "already set up ($CONF_DIR); move that directory aside first to start over"
   for tool in curl flock timeout; do command -v "$tool" >/dev/null || stop "$tool is missing"; done
-  BACKEND="$1" FRONTEND="$2" DASHBOARD="$3" URL=""
+  BACKEND="$1" FRONTEND="$2" DASHBOARD="$3" DB="$4" URL=""
   local now; now="$(problem)"; [ -z "$now" ] || stop "OlbosTrade must be up during the setup: $now"
   read -r -p 'Ping URL from healthchecks.io: ' URL </dev/tty || true
   [[ "$URL" =~ ^https://hc-ping\.com/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || stop "that is not a ping URL (https://hc-ping.com/ and a long id)"
   signal || stop "the alert service did not accept this address; nothing was installed"
   install -d -m 700 "$CONF_DIR" "$DIR"
-  printf 'BACKEND=%q\nFRONTEND=%q\nDASHBOARD=%q\nURL=%q\n' "$BACKEND" "$FRONTEND" "$DASHBOARD" "$URL" > "$CONF_DIR/alert.conf"
+  printf 'BACKEND=%q\nFRONTEND=%q\nDASHBOARD=%q\nDB=%q\nURL=%q\n' "$BACKEND" "$FRONTEND" "$DASHBOARD" "$DB" "$URL" > "$CONF_DIR/alert.conf"
   install -m 0700 "$0" "$INSTALLED"                            # a copy: the job does not change when the checkout does
   printf 'SHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n*/5 * * * * root %s run > /dev/null 2>&1\n' "$INSTALLED" > "$CRON"
   chmod 0644 "$CRON"
@@ -92,5 +95,5 @@ case "${1:-}" in
   run) run ;;
   status) status ;;
   test) send_test ;;
-  *) stop "usage: app_alert.sh setup <backend> <frontend> <dashboard> | run | status | test" ;;
+  *) stop "usage: app_alert.sh setup <backend> <frontend> <dashboard> <database> | run | status | test" ;;
 esac

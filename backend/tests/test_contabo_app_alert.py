@@ -38,7 +38,7 @@ def alert(tmp_path):
 
         def configured(self):
             (tmp_path / "conf").mkdir()
-            (tmp_path / "conf/alert.conf").write_text(f"BACKEND=app\nFRONTEND=web\nDASHBOARD=dash\nURL={URL}\n")
+            (tmp_path / "conf/alert.conf").write_text(f"BACKEND=app\nFRONTEND=web\nDASHBOARD=dash\nDB=db\nURL={URL}\n")
             return self
 
         def sent(self):
@@ -77,7 +77,8 @@ def test_a_working_app_sends_one_bare_signal(alert):
 
 @pytest.mark.parametrize("broken,reason", [
     ({"DOWN": "app"}, "the app is not running"), ({"DOWN": "silent"}, "the app does not answer"), ({"BROKER": "false"}, "not connected to IBKR"),
-    ({"BROKER": "null"}, "not connected to IBKR"), ({"DOWN": "web"}, "the web page"), ({"DOWN": "dash"}, "the dashboard")])
+    ({"BROKER": "null"}, "not connected to IBKR"), ({"DOWN": "web"}, "the web page"), ({"DOWN": "dash"}, "the dashboard"),
+    ({"DOWN": "db"}, "the database"), ({"DOWN": "coolify-proxy"}, "the web proxy")])
 def test_no_signal_is_sent_while_anything_is_down(alert, broken, reason):
     done = alert.configured()("run", **broken)
     assert done.returncode == 1 and reason in done.stdout and not alert.sent()
@@ -104,18 +105,18 @@ def test_the_test_asks_for_a_real_alert(alert):
 
 
 def test_setup_installs_a_job_the_server_check_accepts(alert):
-    done = alert("setup", "app", "web", "dash", answer=URL)
+    done = alert("setup", "app", "web", "dash", "db", answer=URL)
     assert done.returncode == 0 and "RESULT: alert_installed" in done.stdout, done.stdout
     cron = (alert.path / "cron").read_text()
     assert cron.endswith("\n") and "*/5 * * * * root " in cron
     assert not re.search(r"gateway|ibkr|@reboot", cron, re.I)                # gateway_startup_gate.py refuses a cron file with these
     assert (alert.path / "conf/alert.conf").stat().st_mode & 0o777 == 0o600
-    assert "already set up" in alert("setup", "app", "web", "dash", answer=URL).stdout
+    assert "already set up" in alert("setup", "app", "web", "dash", "db", answer=URL).stdout
 
 
 @pytest.mark.parametrize("url", ["", "https://example.com/x", URL + "/fail", URL + '"; x', "http" + URL[5:]])
 def test_setup_refuses_another_address(alert, url):
-    done = alert("setup", "app", "web", "dash", answer=url)
+    done = alert("setup", "app", "web", "dash", "db", answer=url)
     assert done.returncode == 1 and "not a ping URL" in done.stdout and not alert.sent() and not (alert.path / "conf").exists()
 
 
