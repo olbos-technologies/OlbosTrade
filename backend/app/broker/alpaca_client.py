@@ -266,6 +266,7 @@ class AlpacaClient(BrokerInterface):
         limit_price: Optional[float] = None,
         stop: Optional[float] = None,
         take_profit: Optional[float] = None,
+        exact_limit: bool = False,
     ) -> EquityOrderResult:
         require_writes("AlpacaClient.place_equity_order")        # R1: refuse at the public mutation boundary, before any read or other action
         body: dict = {

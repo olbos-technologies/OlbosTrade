@@ -92,16 +92,28 @@ def _pending_close_orders(orders: list[dict], ticker: str, close_side: str) -> l
     A bracket's take-profit child is also on the closing side, but it has a
     parent and is exactly what a close is meant to replace, so it does not
     count. A stop is protective and never a close.
+
+    IBKR stops reporting the parent link once the entry has filled and the
+    session is new (observed 2026-12-29: every held position), so a take-profit
+    is also recognised by sharing a one-cancels-the-other group with a working
+    stop on the same symbol and side. A close sent by this app has no group.
     """
+    def _matches(o: dict) -> bool:
+        return ((o.get("symbol") or "").upper() == ticker.upper()
+                and (o.get("action") or "").upper() == close_side
+                and (o.get("remaining") or 0) > 0)
+
+    stop_groups = {
+        o["oca_group"] for o in orders
+        if o.get("oca_group") and o.get("is_protective") and _matches(o)
+    }
     out = []
     for o in orders:
-        if (o.get("symbol") or "").upper() != ticker.upper():
-            continue
-        if (o.get("action") or "").upper() != close_side:
+        if not _matches(o):
             continue
         if o.get("is_protective") or o.get("parent_id"):
             continue
-        if (o.get("remaining") or 0) <= 0:
+        if o.get("oca_group") in stop_groups:
             continue
         out.append(o)
     return out

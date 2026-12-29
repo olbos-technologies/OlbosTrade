@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import threading
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -1184,20 +1185,53 @@ async def reject_all_pending():
 
 # ── Manual trade ──────────────────────────────────────────────────────────────
 
+async def _manual_reference_price(ticker: str, action: str) -> Optional[float]:
+    """A current price to size a manual MARKET order's risk, or None.
+
+    The portfolio gate refuses an order whose risk it cannot determine, and a
+    market order carries no price of its own. The broker's quote on the side the
+    order would trade at comes first, then the last public price. None is left
+    for the gate to refuse: no price is ever invented. It is never sent to the
+    broker as a limit, because the order stays a market order.
+    """
+    def usable(value) -> Optional[float]:
+        price = float(value)
+        return price if math.isfinite(price) and price > 0 else None
+
+    try:
+        from app.broker.broker_factory import get_broker
+        quote = await asyncio.wait_for(get_broker().get_latest_quote(ticker), timeout=10.0)
+        price = usable(quote.ask_price if action == "BUY" else quote.bid_price)
+        if price is not None:
+            return price
+    except Exception as exc:
+        logger.info("Manual %s: no broker quote (%s)", ticker, type(exc).__name__)
+    try:
+        from app.api.routes.risk import _fetch_spot
+        return usable(await asyncio.wait_for(_fetch_spot(ticker), timeout=10.0))
+    except Exception as exc:
+        logger.warning("Manual %s: no reference price (%s)", ticker, type(exc).__name__)
+        return None
+
+
 @router.post("/manual-trade", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access), Depends(require_broker_writes)])
 async def manual_trade(req: ManualTradeRequest, conn: HTTPConnection):
     """
     Force a manual equity order — bypasses signal scoring and IV filters
     but must still pass all risk guardrails (kill switch + loss limits + trade cap).
     """
+    ticker, action = req.ticker.upper(), req.action.upper()
+    price = req.limit_price
+    if req.order_type == "market":
+        price = await _manual_reference_price(ticker, action)
     signal = {
         "id":         str(uuid.uuid4()),
-        "ticker":     req.ticker.upper(),
-        "action":     req.action.upper(),
+        "ticker":     ticker,
+        "action":     action,
         "asset_type": "equity",
         "trade_plan": {
             "shares":      req.shares,
-            "entry_price": req.limit_price,
+            "entry_price": price,
             "stop_price":  None,
             "target_price": None,
         },
@@ -2108,6 +2142,9 @@ async def _execute_signal(
             trade_plan = signal.get("trade_plan", {})
             shares     = trade_plan.get("shares", 1)
             entry_price = trade_plan.get("entry_price")
+            # A person's own limit is an instruction, not a stale scan price:
+            # it is sent as typed, once.
+            own_limit = bool(signal.get("manual")) and signal.get("order_type") == "limit"
 
             # Reprice off a LIVE quote just before submission. trade_plan's
             # entry_price is the daily-bar close from scan time
@@ -2124,8 +2161,10 @@ async def _execute_signal(
             # path's existing preference for a live chain quote over its
             # Black-Scholes estimate.
             try:
-                quote = await broker.get_latest_quote(ticker)
-                if action == "BUY" and quote.ask_price > 0:
+                quote = None if own_limit else await broker.get_latest_quote(ticker)
+                if quote is None:
+                    pass
+                elif action == "BUY" and quote.ask_price > 0:
                     entry_price = float(quote.ask_price) * (1 + _EQUITY_LIMIT_BUFFER)
                 elif action == "SELL" and quote.bid_price > 0:
                     entry_price = float(quote.bid_price) * (1 - _EQUITY_LIMIT_BUFFER)
@@ -2173,6 +2212,7 @@ async def _execute_signal(
                         limit_price=entry_price,
                         stop=trade_plan.get("stop_price"),
                         take_profit=trade_plan.get("target_price"),
+                        **({"exact_limit": True} if own_limit else {}),
                     ),
                     req_type="PLACE_ORDER", symbol=ticker, timeout=150.0,
                     increases_risk=True, entry_permit=entry_permit,

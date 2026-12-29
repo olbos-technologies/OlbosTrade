@@ -1069,8 +1069,12 @@ class IBKRClient(BrokerInterface):
         limit_price: Optional[float] = None,
         stop: Optional[float] = None,
         take_profit: Optional[float] = None,
+        exact_limit: bool = False,
     ) -> EquityOrderResult:
         """Submit an equity order via IBKR.
+
+        exact_limit: the limit is a person's own price. It is sent once and
+        never repriced; unfilled at the timeout, the order is cancelled.
 
         LMT orders retry on a timeout: cancel, reprice more aggressively, and
         resubmit — mirroring place_order's (options) existing behavior. This
@@ -1097,7 +1101,7 @@ class IBKRClient(BrokerInterface):
 
         ib_action = side
         is_market = order_type == "market"
-        _retries = 0 if is_market else _max_retries()
+        _retries = 0 if is_market or exact_limit else _max_retries()
         _timeout = _fill_timeout()
         _step_pct = _equity_retry_step_pct()
         px = limit_price
@@ -1561,6 +1565,8 @@ class IBKRClient(BrokerInterface):
             out.append({
                 "order_id": getattr(o, "orderId", None),
                 "parent_id": getattr(o, "parentId", 0) or None,
+                # Survives when IBKR stops reporting parent_id: a bracket's exits share one group.
+                "oca_group": getattr(o, "ocaGroup", "") or None,
                 "symbol": getattr(c, "symbol", None),
                 "sec_type": getattr(c, "secType", None),
                 "action": getattr(o, "action", None),
@@ -1620,6 +1626,11 @@ class IBKRClient(BrokerInterface):
                 raise
         finally:
             lock.release()
+
+    def reads_need_new_session(self) -> bool:
+        """True while a timed-out read makes every authoritative read on this session refuse (see _ib_read)."""
+        session = getattr(getattr(self.ib, "client", None), "_startTime", None)
+        return session is not None and session in self.__dict__.get("_read_quarantine", {}).values()
 
     async def read_account_snapshot(self) -> dict:
         """One snapshot of the WHOLE account for authoritative reconciliation. STRICTLY READ-ONLY.

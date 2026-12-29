@@ -614,6 +614,8 @@ async def _background_scheduler() -> None:
 
     reconnect_interval_s = 60   # Check broker connection every 60s
     last_reconnect = 0.0
+    session_renewal_interval_s = 600
+    last_session_renewal = -float("inf")
 
     while True:
         try:
@@ -641,6 +643,9 @@ async def _background_scheduler() -> None:
                             logger.warning("Broker disconnected — attempting reconnect")
                             await asyncio.wait_for(_broker.connect(), timeout=30)
                             logger.info("Broker reconnected successfully")
+                        elif is_connected and now - last_session_renewal >= session_renewal_interval_s:
+                            if await _renew_session_after_read_timeout(_broker):
+                                last_session_renewal = now
                 except Exception as _rc_exc:
                     logger.warning("Broker reconnect failed: %s", _rc_exc)
                 last_reconnect = now
@@ -3558,6 +3563,24 @@ async def _capture_daily_snapshot() -> None:
     logger.info("daily snapshot %s: froze %d — buy %s / sell %s",
                 report.get("trade_date"), report.get("captured"),
                 report.get("buy"), report.get("sell"))
+
+
+async def _renew_session_after_read_timeout(broker) -> bool:
+    """Open a new broker session once a timed-out read has blocked authoritative reads on this one.
+
+    Only while broker writes are off: a reconnect then cannot interrupt an order, a close or a HALT. With
+    writes on, the reads stay refused, which is the safe answer. The caller holds the reconnect lock.
+    Returns whether a renewal was attempted.
+    """
+    from app.broker.write_guard import writes_enabled
+    needed = getattr(broker, "reads_need_new_session", None)
+    if needed is None or needed() is not True or writes_enabled():
+        return False
+    logger.warning("A broker read timed out earlier; opening a new session so full account reads work again")
+    await broker.disconnect()
+    await asyncio.wait_for(broker.connect(), timeout=30)
+    logger.info("Broker session renewed")
+    return True
 
 
 async def _run_zero_dte_recorder() -> None:

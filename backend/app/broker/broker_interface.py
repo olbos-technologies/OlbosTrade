@@ -364,8 +364,12 @@ class BrokerInterface(ABC):
         limit_price: Optional[float] = None,
         stop: Optional[float] = None,
         take_profit: Optional[float] = None,
+        exact_limit: bool = False,
     ) -> EquityOrderResult:
-        """Submit an equity order with optional bracket (stop + take-profit)."""
+        """Submit an equity order with optional bracket (stop + take-profit).
+
+        exact_limit: never reprice the limit; it is a person's own price.
+        """
         ...
 
     @abstractmethod
