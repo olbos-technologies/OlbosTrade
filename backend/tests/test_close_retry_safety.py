@@ -82,12 +82,15 @@ async def test_resting_close_order_refuses_and_touches_nothing():
 
 @pytest.mark.asyncio
 async def test_bracket_children_do_not_count_as_a_resting_close():
-    """A take-profit child (has a parent) and a stop (protective) are what a
-    close replaces. They must not block it."""
+    """A bracket's take-profit and stop, still linked to their filled entry, are
+    what a close replaces. They must not block it."""
+    both = {"parent_id": 77, "account": "DU1234567", "con_id": 9, "sec_type": "STK"}
     broker = _broker(orders=[
-        _order(order_type="LMT", parent_id=77),
-        _order(order_type="STP", protective=True),
+        {**_order(order_type="LMT"), **both, "order_id": 78, "limit_price": 40.0},
+        {**_order(order_type="STP", protective=True), **both, "order_id": 79, "stop_price": 60.0},
     ])
+    broker.get_equity_positions.return_value = [
+        SimpleNamespace(symbol="FER", quantity=-5, account="DU1234567", con_id=9)]
     out = await _close(broker)
     broker.cancel_open_orders.assert_awaited_once()
     broker.place_equity_order.assert_awaited_once()

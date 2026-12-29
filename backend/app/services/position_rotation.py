@@ -86,25 +86,65 @@ def _reset_close_guards_for_tests() -> None:
     _unconfirmed_closes.clear()
 
 
-def _pending_close_orders(orders: list[dict], ticker: str, close_side: str) -> list[dict]:
-    """Resting, parentless, non-protective orders on the closing side.
+_WORKING = frozenset({"PreSubmitted", "Submitted"})      # confirmed active at the broker; PendingCancel and the rest are not
 
-    A bracket's take-profit child is also on the closing side, but it has a
-    parent and is exactly what a close is meant to replace, so it does not
-    count. A stop is protective and never a close.
+
+def _paired_take_profits(orders: list[dict], position: Any, close_side: str) -> set[int]:
+    """Indexes of the orders proven to be the take-profit half of this position's own bracket.
+
+    IBKR stops reporting the parent link once the entry has filled and the session is new (observed 2026-12-29: every held
+    position), but still lists the two exits in one one-cancels-the-other group. A pair is accepted only when the group (or,
+    while it is reported, the filled parent) has exactly two orders in the whole book: one limit and one stop, both confirmed
+    working, on this position's account and contract, on the closing side, for the same remaining quantity, with the limit on
+    the profit side of the stop. Together the pairs may not exceed the position. Anything missing or different proves nothing.
     """
-    out = []
-    for o in orders:
-        if (o.get("symbol") or "").upper() != ticker.upper():
+    account, con_id = getattr(position, "account", None), getattr(position, "con_id", None)
+    held = abs(getattr(position, "quantity", 0) or 0)
+    if not isinstance(account, str) or not account or not isinstance(con_id, int) or con_id <= 0:
+        return set()
+    order_ids = {o.get("order_id") for o in orders}
+    families: dict[tuple, list[int]] = {}
+    for i, o in enumerate(orders):
+        if o.get("oca_group"):
+            families.setdefault(("group", o["oca_group"]), []).append(i)
+        elif o.get("parent_id") and o["parent_id"] not in order_ids:      # a parent still in the book has not filled
+            families.setdefault(("parent", o["parent_id"]), []).append(i)
+
+    def ours(o: dict) -> bool:
+        return (o.get("account") == account and o.get("con_id") == con_id and o.get("sec_type") == "STK"
+                and (o.get("action") or "").upper() == close_side and o.get("status") in _WORKING
+                and (o.get("remaining") or 0) > 0 and o.get("parent_id") not in (order_ids - {None}))
+
+    paired, total = set(), 0.0
+    for (kind, _), members in families.items():
+        limits = [i for i in members if orders[i].get("order_type") == "LMT"]
+        stops = [i for i in members if orders[i].get("order_type") in ("STP", "STP LMT")]
+        if len(members) != 2 or len(limits) != 1 or len(stops) != 1:
             continue
-        if (o.get("action") or "").upper() != close_side:
+        tp, stop = orders[limits[0]], orders[stops[0]]
+        target, trigger = tp.get("limit_price") or 0, stop.get("stop_price") or 0
+        profit_side = 0 < trigger < target < 1e300 if close_side == "SELL" else 0 < target < trigger < 1e300
+        if not (ours(tp) and ours(stop) and tp["remaining"] == stop["remaining"] and profit_side):
             continue
-        if o.get("is_protective") or o.get("parent_id"):
+        if kind == "group" and not (tp.get("oca_type") == stop.get("oca_type") and tp.get("oca_type") in (1, 2, 3)):
             continue
-        if (o.get("remaining") or 0) <= 0:
-            continue
-        out.append(o)
-    return out
+        paired.add(limits[0])
+        total += tp["remaining"]
+    return paired if total <= held else set()
+
+
+def _pending_close_orders(orders: list[dict], ticker: str, close_side: str, position: Any = None) -> list[dict]:
+    """Orders resting on the closing side that may be a close already on its way.
+
+    A stop is protective and never a close. A take-profit is what a close is meant to replace, so it does not count, but only
+    when `_paired_take_profits` proves it is one. Every other order on this side counts, including one that only looks like it.
+    """
+    take_profits = _paired_take_profits(orders, position, close_side)
+    return [
+        o for i, o in enumerate(orders)
+        if (o.get("symbol") or "").upper() == ticker.upper() and (o.get("action") or "").upper() == close_side
+        and not o.get("is_protective") and (o.get("remaining") or 0) > 0 and i not in take_profits
+    ]
 
 
 def _assert_rotation_approved(closed_by: str, rotation_approval: Optional[str]) -> None:
@@ -301,7 +341,7 @@ async def _unrealized_by_position(broker: Any) -> dict[tuple[str, str], float]:
 
 
 async def _refuse_if_close_already_resting(
-    broker: Any, ticker: str, close_side: str, qty: int,
+    broker: Any, ticker: str, close_side: str, qty: int, position: Any = None,
 ) -> None:
     """Raise ClosePending if the broker already holds a close for this ticker.
 
@@ -334,19 +374,18 @@ async def _refuse_if_close_already_resting(
             f"(source={book.get('source')}), so a resting close cannot be ruled "
             f"out. Try again in a moment."
         )
-    resting = _pending_close_orders(book.get("orders", []), ticker, close_side)
+    resting = _pending_close_orders(book.get("orders", []), ticker, close_side, position)
     if resting:
         o = resting[0]
         raise ClosePending(
-            f"A close for {ticker} is already resting at the broker "
+            f"A close for {ticker} is already resting at the broker, or an order cannot be told apart from one "
             f"({o.get('action')} {o.get('remaining'):g} {o.get('order_type')}, "
-            f"{o.get('status')}). Not submitting another; it will execute "
-            f"when the market opens, or cancel it at the broker first."
+            f"{o.get('status')}). Nothing was cancelled or sent. Check that order at the broker first."
         )
 
 
 @asynccontextmanager
-async def close_submission_guard(broker: Any, ticker: str, close_side: str, qty: int):
+async def close_submission_guard(broker: Any, ticker: str, close_side: str, qty: int, position: Any = None):
     """Retry safety for every manual close of a live equity position.
 
     Observed 2026-12-15: three manual closes of one ticker each timed out in
@@ -376,7 +415,7 @@ async def close_submission_guard(broker: Any, ticker: str, close_side: str, qty:
 
     _closes_in_flight.add(ticker_key)
     try:
-        await _refuse_if_close_already_resting(broker, ticker, close_side, qty)
+        await _refuse_if_close_already_resting(broker, ticker, close_side, qty, position)
         yield
     except asyncio.TimeoutError as exc:
         _unconfirmed_closes[ticker_key] = time.monotonic()
@@ -435,9 +474,8 @@ async def close_equity_trade(
     trade_id = str(trade.id)
 
     live_positions = await broker.get_equity_positions()
-    live_qty = next(
-        (int(p.quantity) for p in live_positions if p.symbol == ticker), 0
-    )
+    position = next((p for p in live_positions if p.symbol == ticker), None)
+    live_qty = int(position.quantity) if position is not None else 0
     if live_qty == 0:
         raise RuntimeError(
             f"{ticker} is already flat at the broker — nothing to close "
@@ -447,7 +485,7 @@ async def close_equity_trade(
     close_side = "SELL" if live_qty > 0 else "BUY"
     qty = abs(live_qty)
 
-    async with close_submission_guard(broker, ticker, close_side, qty):
+    async with close_submission_guard(broker, ticker, close_side, qty, position):
         cancelled = await broker.cancel_open_orders(ticker)
         result = await ibkr_coordinator.submit(
             Priority.P0,

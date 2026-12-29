@@ -17,12 +17,8 @@ import {
   lifecycleColor,
 } from "../executionStatus";
 
-// Backend has no per-order size cap for market orders specifically: a market
-// order's entry_price is null, so execution_portfolio_gate.py's dollar-risk
-// check (entry_price * shares) evaluates to $0 regardless of share count —
-// that gate cannot catch an oversized market order. This client-side cap is
-// the only thing standing between a typo and an enormous order for that
-// case, so don't remove it as "dead-looking validation."
+// A typo guard in front of the backend's own dollar-risk check. That check sizes a
+// market order from the current price and refuses the order when there is none.
 const MAX_SHARES = 10_000;
 
 type Action = "BUY" | "SELL";

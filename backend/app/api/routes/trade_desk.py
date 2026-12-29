@@ -29,6 +29,7 @@ from app.services.execution_interlock import EntryHalted, capture_entry_permit
 from app.services.guardrails import GuardrailEngine, PortfolioState
 from app.services.kill_switch import kill_switch_service
 from app.services.observability import observability
+from app.services.reference_price import fresh_reference_price
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -1190,14 +1191,20 @@ async def manual_trade(req: ManualTradeRequest, conn: HTTPConnection):
     Force a manual equity order — bypasses signal scoring and IV filters
     but must still pass all risk guardrails (kill switch + loss limits + trade cap).
     """
+    ticker, action = req.ticker.upper(), req.action.upper()
+    price = req.limit_price
+    if req.order_type == "market":
+        # Only to size the risk: the order stays a market order. None (no price, or one that cannot be shown to be
+        # fresh) is left for the portfolio gate, which refuses an order whose risk it cannot determine.
+        price = await fresh_reference_price(ticker)
     signal = {
         "id":         str(uuid.uuid4()),
-        "ticker":     req.ticker.upper(),
-        "action":     req.action.upper(),
+        "ticker":     ticker,
+        "action":     action,
         "asset_type": "equity",
         "trade_plan": {
             "shares":      req.shares,
-            "entry_price": req.limit_price,
+            "entry_price": price,
             "stop_price":  None,
             "target_price": None,
         },
@@ -1373,7 +1380,7 @@ async def close_untracked_position(req: CloseUntrackedPositionRequest, conn: HTT
         ClosePending, CloseOutcomeUnknown, close_submission_guard,
     )
     try:
-        async with close_submission_guard(broker, ticker, close_side, qty):
+        async with close_submission_guard(broker, ticker, close_side, qty, position=pos):
             cancelled = await broker.cancel_open_orders(ticker)
             result = await ibkr_coordinator.submit(
                 Priority.P0,
@@ -2108,6 +2115,9 @@ async def _execute_signal(
             trade_plan = signal.get("trade_plan", {})
             shares     = trade_plan.get("shares", 1)
             entry_price = trade_plan.get("entry_price")
+            # A person's own limit is an instruction, not a stale scan price:
+            # it is sent as typed, once.
+            own_limit = bool(signal.get("manual")) and signal.get("order_type") == "limit"
 
             # Reprice off a LIVE quote just before submission. trade_plan's
             # entry_price is the daily-bar close from scan time
@@ -2124,8 +2134,10 @@ async def _execute_signal(
             # path's existing preference for a live chain quote over its
             # Black-Scholes estimate.
             try:
-                quote = await broker.get_latest_quote(ticker)
-                if action == "BUY" and quote.ask_price > 0:
+                quote = None if own_limit else await broker.get_latest_quote(ticker)
+                if quote is None:
+                    pass
+                elif action == "BUY" and quote.ask_price > 0:
                     entry_price = float(quote.ask_price) * (1 + _EQUITY_LIMIT_BUFFER)
                 elif action == "SELL" and quote.bid_price > 0:
                     entry_price = float(quote.bid_price) * (1 - _EQUITY_LIMIT_BUFFER)
@@ -2173,6 +2185,7 @@ async def _execute_signal(
                         limit_price=entry_price,
                         stop=trade_plan.get("stop_price"),
                         take_profit=trade_plan.get("target_price"),
+                        **({"exact_limit": True} if own_limit else {}),
                     ),
                     req_type="PLACE_ORDER", symbol=ticker, timeout=150.0,
                     increases_risk=True, entry_permit=entry_permit,
