@@ -323,8 +323,9 @@ export default function GlobalRiskStatus() {
       className="global-risk-status"
       style={{
         display: "flex",
-        // One scrolling line on a phone instead of three wrapped rows.
-        flexWrap: isMobile ? "nowrap" : "wrap",
+        // Expanded on a phone: one scrolling line instead of three wrapped rows.
+        // Otherwise only alerts are left, and an alert must never sit off screen, so they wrap.
+        flexWrap: isMobile && expanded && nominal.length > 0 ? "nowrap" : "wrap",
         overflowX: isMobile ? "auto" : undefined,
         WebkitOverflowScrolling: isMobile ? "touch" : undefined,
         gap: isMobile ? 5 : 6,
