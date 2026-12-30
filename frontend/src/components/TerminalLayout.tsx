@@ -23,8 +23,8 @@ import KillSwitchButton from "./KillSwitchButton";
 import { api } from "../api/client";
 import { statusLabelForPage, filterNavForDisplay, type NavGroup } from "../utils/navLabels";
 import { useAuthOptional } from "../auth/AuthContext";
-import { useIsCustomer } from "../auth/useIsCustomer";
-import { customerNav } from "../utils/customerMode";
+import { useCustomerFeatures, useIsCustomer } from "../auth/useIsCustomer";
+import { canOpen, customerNav } from "../utils/customerMode";
 import { NAV_MODEL_LEGACY, NAV_MODEL_V2, groupIdForKey } from "../utils/navModels";
 import BottomSheet from "./BottomSheet";
 import MobileBottomNav, { BOTTOM_NAV_ITEMS, CUSTOMER_BOTTOM_NAV_ITEMS } from "./MobileBottomNav";
@@ -1029,8 +1029,9 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
   const accountBtnRef = useRef<HTMLButtonElement>(null);
   // Accordion state: which group section is expanded. Auto-opens the group that
   // owns the active page.
-  const customer = useIsCustomer();
-  const navModel = useMemo(() => (customer ? customerNav(activeNavModel()) : activeNavModel()), [customer]);
+  const features = useCustomerFeatures();
+  const customer = features !== null;
+  const navModel = useMemo(() => (features ? customerNav(activeNavModel(), features) : activeNavModel()), [features]);
   const [openGroup, setOpenGroup] = useState<string | null>(() => groupIdForKey(active, navModel));
 
   const showIconTip = (label: string, el: HTMLElement) => {
@@ -1541,7 +1542,8 @@ export default function TerminalLayout({ children, activePage, onNav, isDeskV2Sh
   // Desktop keeps the full labeled workspace nav (no compact More rail).
   // Phones keep a closed overlay drawer opened from bottom-nav More.
   const [sidebarExpanded, setSidebarExpanded] = useState(!isMobile);
-  const customer = useIsCustomer();
+  const features = useCustomerFeatures();
+  const customer = features !== null;
   const showContext = !useIsMobile(1599) && !customer;
 
   // Crossing the breakpoint must not leave a desktop rail covering a phone,
@@ -1635,7 +1637,7 @@ export default function TerminalLayout({ children, activePage, onNav, isDeskV2Sh
       {isMobile && (
         <ErrorBoundary label="Bottom navigation">
           <MobileBottomNav
-            items={customer ? CUSTOMER_BOTTOM_NAV_ITEMS : BOTTOM_NAV_ITEMS}
+            items={features ? CUSTOMER_BOTTOM_NAV_ITEMS.filter((i) => canOpen(i.key, features)) : BOTTOM_NAV_ITEMS}
             active={activePage}
             onNav={handleNav}
             onOpenMore={() => setSidebarExpanded(p => !p)}

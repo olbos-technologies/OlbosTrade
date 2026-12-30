@@ -14,7 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 import app.api.access as access
 import app.api.auth_deps as auth_deps
 import app.main as main
-from app.api.access import TRADE_IDEA_ROUTES, CUSTOMER_ROUTES, STOP_ROUTES, customer_may_call
+from app.api.access import CUSTOMER_ROUTES, STOP_ROUTES, TRADE_IDEA_ROUTES, customer_state
 from app.api.auth_deps import is_public_path
 from app.core.config import settings
 from test_auth_route_coverage import _walk
@@ -72,7 +72,7 @@ def test_the_lists_name_only_routes_that_exist():
 
 def test_no_customer_pattern_also_covers_a_closed_route():
     """`GET /api/journal/{entry_id}` must not open a future `GET /api/journal/secret`."""
-    assert [r for r in CLOSED if customer_may_call(r[0], _example(r[1]))] == []
+    assert [r for r in CLOSED if customer_state(r[0], _example(r[1]), "elite")] == []
 
 
 def test_nothing_about_the_account_or_that_changes_anything_shared_is_on_the_list():
@@ -201,8 +201,8 @@ async def test_nothing_changes_while_sign_in_is_off(signed_in, monkeypatch):
 
 @pytest.mark.parametrize("path", ["/api/market/status/", "/api/journal/a/b", "/api/market/status\n", "/API/MARKET/STATUS", "/api/market/snapshot/"])
 def test_only_the_exact_path_is_open(path):
-    assert not customer_may_call("GET", path)
-    assert not customer_may_call("POST", "/api/market/status")
+    assert customer_state("GET", path, "elite") is None
+    assert customer_state("POST", "/api/market/status", "elite") is None
 
 
 @pytest.mark.asyncio

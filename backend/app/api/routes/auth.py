@@ -65,7 +65,9 @@ async def _for_the_page(user: dict) -> dict:
     showing the emergency stop and the desk state: hiding them from the operator because a lookup failed is the worse mistake.
     """
     from app.api import access
-    return {**{k: user[k] for k in ("id", "email", "tier") if k in user}, "operator": await access.operator_status(user.get("id"))}
+    from app.services.features import states
+    return {**{k: user[k] for k in ("id", "email", "tier") if k in user}, "operator": await access.operator_status(user.get("id")),
+            "features": states(user.get("tier"))}
 
 
 @router.post("/login")

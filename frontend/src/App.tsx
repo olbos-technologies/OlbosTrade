@@ -55,8 +55,8 @@ export function WorkspaceMovedToChart() {
   return <div style={{ padding: 24, color: "var(--ink-dim)", font: "12px var(--mono)" }} role="status">Opening Chart…</div>;
 }
 import { isTradeDeskV2Enabled } from "./trade-desk/featureFlags";
-import { useIsCustomer } from "./auth/useIsCustomer";
-import { CUSTOMER_HOME, CUSTOMER_PAGES } from "./utils/customerMode";
+import { useCustomerFeatures } from "./auth/useIsCustomer";
+import { CUSTOMER_HOME, pageState } from "./utils/customerMode";
 import SignalCalendar from "./components/SignalCalendar";
 
 function UnknownPage() {
@@ -73,13 +73,14 @@ function UnknownPage() {
 }
 
 /** A customer who follows a link to a page of the operator's desk. The server refuses its data as well. */
-function NotForCustomersPage() {
+function NotForCustomersPage({ plan }: { plan: string }) {
   const navigate = useNavigate();
+  const upgrade = plan === "pro" || plan === "elite";
   return (
     <div style={{ padding: 32, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, maxWidth: 520 }}>
-      <h1 style={{ margin: 0, fontSize: 20 }}>Not available for your account</h1>
+      <h1 style={{ margin: 0, fontSize: 20 }}>{upgrade ? `Included in the ${plan === "pro" ? "Pro" : "Elite"} plan` : "Not available for your account"}</h1>
       <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: "var(--ink-dim)" }}>
-        Your account includes charts, market data, news, the trading journal and your own performance.
+        {upgrade ? "Your current plan does not include this page." : "This page is not offered to customer accounts."}
       </p>
       <button type="button" className="btn-t" onClick={() => navigate(pageKeyToUrl(CUSTOMER_HOME))}>Open charts</button>
     </div>
@@ -195,9 +196,11 @@ export default function App() {
   // page, because it is not inside the page ErrorBoundary. Any visitor could
   // white-screen the terminal by typing a URL.
   const known = Object.prototype.hasOwnProperty.call(PAGES, page);
-  const customer = useIsCustomer();
-  const closed = customer && known && !CUSTOMER_PAGES.has(page);
-  const Page = closed ? NotForCustomersPage : known ? PAGES[page] : UnknownPage;
+  const features = useCustomerFeatures();
+  const customer = features !== null;
+  const access = features && known ? pageState(page, features) : "open";
+  const closed = access !== "open";
+  const Page = known ? PAGES[page] : UnknownPage;
   // The app opens on the desk's Command Center. A customer has none, so theirs opens on the charts.
   React.useEffect(() => {
     if (customer && page === "dashboard") navigate(pageKeyToUrl(CUSTOMER_HOME), { replace: true });
@@ -234,7 +237,7 @@ export default function App() {
 
   return (
     <TerminalLayout activePage={page} onNav={handleNav} isDeskV2Shell={isDeskV2Shell}>
-      {closed ? <Page /> : <WorkspaceFrame page={page}><Page /></WorkspaceFrame>}
+      {closed ? <NotForCustomersPage plan={access} /> : <WorkspaceFrame page={page}><Page /></WorkspaceFrame>}
     </TerminalLayout>
   );
 }
