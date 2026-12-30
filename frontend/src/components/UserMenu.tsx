@@ -112,6 +112,7 @@ export default function UserMenu({ opens = "up" }: { opens?: "up" | "down" } = {
       {open && anchor && createPortal(
         <div
           ref={menuRef}
+          className="olbos-terminal-portal"
           role="menu"
           style={{
             // Fixed, positioned from the button's rect — see place().

@@ -112,8 +112,7 @@
 
 /* UX-1 / UX-5: source typography (Figma export, self-hosted). */
 .app-shell {
- --mono:"IBM Plex Mono",monospace;
- --sans:"Inter",system-ui,sans-serif;
+ /* Font tokens are owned by index.css (public) and bloomberg.css (terminal). */
  --line:#303638; --line-dim:#242a2e;
  --ink-dim:#b5bab7; --ink-faint:#9aa39f;
  --design-action:#ffc247;

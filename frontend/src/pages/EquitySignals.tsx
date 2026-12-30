@@ -493,7 +493,7 @@ function TopSignals({
               flexWrap: "wrap",
             }}>
               <TickerLogo ticker={sig.ticker} size={24} />
-              <span style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontSize: 13, fontWeight: 700, minWidth: 56 }}>
+              <span className="ticker-symbol" style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontSize: 13, fontWeight: 700, minWidth: 56 }}>
                 {sig.ticker}
               </span>
               <span style={{

@@ -210,7 +210,7 @@ function ApprovalsQueue() {
             }}>
               <div style={{ flex: 1 }}>
                 <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 4 }}>
-                  <span style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>
+                  <span className="ticker-symbol" style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>
                     {s.ticker}
                   </span>
                   <Badge text={s.asset_type?.toUpperCase() || "EQUITY"} color="var(--ink-dim)" />
@@ -951,7 +951,7 @@ export default function TradeDesk({
                     </div>
                   )}
                   <dl className="position-close-review__facts">
-                    <div><dt>Symbol</dt><dd>{symbol}</dd></div>
+                    <div><dt>Symbol</dt><dd className="ticker-symbol">{symbol}</dd></div>
                     <div><dt>Asset</dt><dd>{p.asset_type?.toUpperCase() || "OPTIONS"}</dd></div>
                     <div><dt>Quantity</dt><dd>{p.quantity ?? "Entire open position"}</dd></div>
                     <div><dt>Order</dt><dd>Market close request</dd></div>
