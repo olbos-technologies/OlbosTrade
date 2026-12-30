@@ -99,4 +99,9 @@ test("larger text keeps the kill switch beside the desk status at 1440px, and th
     const box = (await alert.boundingBox())!;
     expect(box.x + box.width, "an alert sits off screen").toBeLessThanOrEqual(390);
   }
+
+  // Expanded, the row is one scrolling line, and the button that closes it stays on screen.
+  await row.getByRole("button").click();
+  const less = (await row.getByRole("button", { name: "Hide nominal status indicators" }).boundingBox())!;
+  expect(less.x + less.width).toBeLessThanOrEqual(390);
 });

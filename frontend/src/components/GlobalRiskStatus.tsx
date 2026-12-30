@@ -99,7 +99,7 @@ function Chip({
   tone: string;
   order: number;
   title?: string;
-  /** Tighter padding / tracking: more chips fit a phone line, and wrapped lines leave the page its height. */
+  /** Tighter padding / tracking so more chips fit a phone width before scroll. */
   compact?: boolean;
 }) {
   return (
@@ -110,7 +110,7 @@ function Chip({
         display: "inline-flex",
         alignItems: "center",
         gap: compact ? 3 : 6,
-        padding: compact ? "1px 4px" : "3px 9px",
+        padding: compact ? "3px 4px" : "3px 9px",
         border: `1px solid ${tint(tone, 0.333)}`,
         borderRadius: 3,
         background: "var(--bg-3)",
@@ -315,6 +315,9 @@ export default function GlobalRiskStatus() {
   const alerts = chips.filter(isAlertChip);
   const nominal = chips.filter((c) => !isAlertChip(c));
   const collapsed = isMobile && !expanded && nominal.length > 0;
+  // On a phone up to four alerts wrap, so none sits off screen: two short lines at most. The expanded list, or a status outage that
+  // makes nearly every chip an alert, stays one scrolling line, because stacked lines would push the page's content down.
+  const oneLine = isMobile && ((expanded && nominal.length > 0) || alerts.length > 4);
 
   return (
     <div
@@ -323,9 +326,7 @@ export default function GlobalRiskStatus() {
       className="global-risk-status"
       style={{
         display: "flex",
-        // Expanded on a phone: one scrolling line instead of three wrapped rows.
-        // Otherwise only alerts are left, and an alert must never sit off screen, so they wrap.
-        flexWrap: isMobile && expanded && nominal.length > 0 ? "nowrap" : "wrap",
+        flexWrap: oneLine ? "nowrap" : "wrap",
         overflowX: isMobile ? "auto" : undefined,
         WebkitOverflowScrolling: isMobile ? "touch" : undefined,
         gap: isMobile ? 5 : 6,
@@ -351,6 +352,9 @@ export default function GlobalRiskStatus() {
           style={{
             order: 99,
             flexShrink: 0,
+            // Pinned, so it is reachable without scrolling the line.
+            position: "sticky",
+            right: 0,
             minHeight: 28,
             display: "inline-flex",
             alignItems: "center",
