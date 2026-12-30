@@ -125,7 +125,7 @@ for(const width of [390,1440]) {
       post_trade_notes:'Review sizing before the next simulated trade.',followed_rules:true,
       exit_felt_right:true,tags:['good-entry'],loss_category:null,mistake_tags:[],pnl:75,
       mfe:100,mae:-25,signal_score:.7,entry_date:'2026-10-01',exit_date:'2026-10-03'};
-    await page.route('**/api/journal/entries',r=>r.fulfill({json:{entries:[entry]}}));
+    await page.route('**/api/journal/entries**',r=>r.fulfill({json:{entries:[entry]}}));
     await page.setViewportSize({width,height:1000});await page.goto('/terminal/journal');
     await page.getByRole('button',{name:'Review journal entry SPY'}).click();
     await expect(page.getByRole('dialog',{name:'Edit journal entry'})).toBeVisible();
