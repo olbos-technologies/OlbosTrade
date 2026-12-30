@@ -1838,8 +1838,8 @@ summary span[aria-hidden="true"] { display: inline-block; transition: transform 
       "symbol   type   pnl"
       "strategy strategy strategy"
       "credit   latest exit"
-      "hold     mode   status"
-      "mfe      mae    mae"
+      "hold     mfe    mae"
+      "status   status mode"
       "action   action action";
     gap: 5px 9px;
     align-items: center;
@@ -1878,7 +1878,7 @@ summary span[aria-hidden="true"] { display: inline-block; transition: transform 
   .t-table--cards td[data-col="exit"]     { grid-area: exit; }
   .t-table--cards td[data-col="hold"]     { grid-area: hold; }
   .t-table--cards td[data-col="mode"]     { grid-area: mode; }
-  .t-table--cards td[data-col="status"]   { grid-area: status; justify-content: flex-end; }
+  .t-table--cards td[data-col="status"]   { grid-area: status; }
   .t-table--cards td[data-col="action"]   { grid-area: action; margin-top: 4px; }
 
   /* The header row is gone, so the numeric cells carry their own label —
