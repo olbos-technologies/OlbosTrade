@@ -51,7 +51,7 @@ describe("BrandWordmark", () => {
     const img = container.querySelector("img")!;
     expect(img.getAttribute("src")).toBe(BRANDS.olbos.wordmark.src);
     expect(img.getAttribute("alt")).toBe("Olbos Trade");
-    expect(img.getAttribute("width")).toBe(String(Math.round(28 * (1086 / 280))));
+    expect(img.getAttribute("width")).toBe(String(Math.round(28 * (714 / 184))));
   });
   it("Cimphawng renders its own lockup, labelled for assistive tech", () => {
     previewBrand("cimphawng");

@@ -62,7 +62,7 @@ export const BRANDS: Readonly<Record<BrandKey, BrandConfig>> = {
     locales: ["en"],
     defaultLocale: "en",
     title: "Olbos",
-    wordmark: { src: "/olbos-trade-lockup.webp", alt: "Olbos Trade", aspect: 1086 / 280 },
+    wordmark: { src: "/olbos-trade-wordmark.webp", alt: "Olbos Trade", aspect: 714 / 184 },
     standaloneMark: { src: "/olbos-mark.webp" },
   },
   cimphawng: {

@@ -1,6 +1,6 @@
 """Brand artwork must stay centralized and loadable on every UI surface.
 
-The complete angular mark, OLBOS lettering and TRADE descriptor are one
+The OLBOS lettering and TRADE descriptor (without the standalone O mark) are one
 transparent lockup.  Keeping the proportions in one asset prevents the
 landing page, authentication shell and terminal chrome from drifting into
 three slightly different logos.
@@ -16,7 +16,7 @@ FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 COMPONENT = FRONTEND / "src" / "components" / "BrandWordmark.tsx"
 REGISTRY = FRONTEND / "src" / "brand" / "brands.ts"
 PUBLIC = FRONTEND / "public"
-LOCKUP = PUBLIC / "olbos-trade-lockup.webp"
+LOCKUP = PUBLIC / "olbos-trade-wordmark.webp"
 MARK = PUBLIC / "olbos-mark.webp"
 CIMPHAWNG = PUBLIC / "brands" / "cimphawng"
 SURFACES = [
@@ -43,14 +43,14 @@ def test_component_reserves_the_lockup_aspect_ratio():
     """
     registry = REGISTRY.read_text()
     assert registry.strip(), "brands.ts did not load - this scan is reading nothing"
-    assert 'src: "/olbos-trade-lockup.webp"' in registry
-    assert "aspect: 1086 / 280" in registry
+    assert 'src: "/olbos-trade-wordmark.webp"' in registry
+    assert "aspect: 714 / 184" in registry
     assert 'alt: "Olbos Trade"' in registry
     component = COMPONENT.read_text()
     assert "wordmark.aspect" in component, "width must be reserved from the brand's aspect ratio"
     assert "wordmark.src" in component and "wordmark.alt" in component
     # No brand's artwork path is hard-coded in the component any more.
-    assert "olbos-trade-lockup" not in component
+    assert "olbos-trade-wordmark" not in component
 
 
 def test_every_brand_lockup_asset_exists():

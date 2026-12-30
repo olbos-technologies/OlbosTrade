@@ -135,6 +135,8 @@ body {
 
 /* Mobile header — 48px bar, so the mark can be bigger than on desktop. */
 .brand-lockup--mobile { gap: 0; }
+/* The Olbos artwork has almost no blank edge of its own, so keep it off the screen edge. */
+html[data-brand="olbos"] .brand-lockup--mobile { padding-left: 8px; }
 .brand-lockup--mobile .brand-lockup-word { height: 32px; width: 124px; }
 
 /* Narrow phones: step down so the wordmark cannot collide with the mode chip
