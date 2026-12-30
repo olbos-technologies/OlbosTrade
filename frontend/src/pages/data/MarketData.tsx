@@ -34,7 +34,7 @@ export default function MarketData() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">Market Data</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           Session and regime status · polls every 15s
         </span>
       </div>
@@ -46,7 +46,7 @@ export default function MarketData() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 10, maxWidth: 720 }}>
         {cards.map(c => (
           <div key={c.label} className="instrument-card" style={{ padding: "12px 14px" }}>
-            <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>
+            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>
               {c.label}
             </div>
             <div style={{ fontFamily: "var(--mono)", fontSize: 17, fontWeight: 600, color: c.color ?? "var(--ink)" }}>
@@ -57,7 +57,7 @@ export default function MarketData() {
       </div>
 
       {regime?.description && (
-        <div style={{ marginTop: 14, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", borderLeft: "2px solid var(--line-dim)", paddingLeft: 10, maxWidth: 720 }}>
+        <div style={{ marginTop: 14, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)", borderLeft: "2px solid var(--line-dim)", paddingLeft: 10, maxWidth: 720 }}>
           {regime.description}
         </div>
       )}

@@ -73,7 +73,7 @@ function TickerLogo({ ticker, size = 32 }: { ticker: string; size?: number }) {
         width: size, height: size, borderRadius: 6,
         background: tickerColor(ticker),
         display: "flex", alignItems: "center", justifyContent: "center",
-        fontFamily: "var(--mono)", fontSize: size * 0.34, fontWeight: 700, color: "#fff",
+        fontFamily: "var(--mono)", fontSize: Math.max(11, size * 0.34), fontWeight: 700, color: "#fff",
         flexShrink: 0,
       }}>
         {ticker.slice(0, 2)}
@@ -131,7 +131,7 @@ function SourceBadge({ source }: { source: AlphaEdgeCandidate["source"] }) {
   const isHeld = source === "held";
   return (
     <span className="mono" style={{
-      fontSize: 8, fontWeight: 700, letterSpacing: "0.08em",
+      fontSize: 11, fontWeight: 700, letterSpacing: "0.08em",
       padding: "2px 7px", borderRadius: 10,
       background: isHeld ? "rgba(59,130,246,0.12)" : "var(--bg-4)",
       border: `1px solid ${isHeld ? "rgba(59,130,246,0.35)" : "var(--line-dim)"}`,
@@ -149,7 +149,7 @@ function ScoreTile({ label, value, sublabel }: { label: string; value: number | 
       <span className="data-val sm" style={{ color: value != null ? scoreColor(value) : "var(--ink-faint)" }}>
         {value != null ? value.toFixed(0) : "—"}
       </span>
-      {sublabel && <span className="mono" style={{ fontSize: 9, color: "var(--ink-faint)" }}>{sublabel}</span>}
+      {sublabel && <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>{sublabel}</span>}
     </div>
   );
 }
@@ -191,13 +191,13 @@ function AlphaEdgeDetail({ data }: { data: AlphaEdgeResponse }) {
             <SignalDirectionBadge action={data.position.direction} showSide={false} />
           )}
           {data.position.held && data.position.quantity != null && (
-            <span className="mono" style={{ fontSize: 10, color: "var(--ink-dim)" }}>
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
               × {data.position.quantity}
             </span>
           )}
           <span style={{ flex: 1 }} />
           <span className="mono" style={{
-            fontSize: 10,
+            fontSize: 11,
             color: data.score_trend.direction === "improving" ? "var(--green)"
               : data.score_trend.direction === "declining" ? "var(--red)"
                 : "var(--ink-faint)",
@@ -220,7 +220,7 @@ function AlphaEdgeDetail({ data }: { data: AlphaEdgeResponse }) {
           <SignalAttribution data={attribution} />
         </div>
 
-        <div className="mono" style={{ fontSize: 9, color: "var(--ink-faint)" }}>
+        <div className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>
           {Object.entries(data.data_sources).map(([k, v]) => `${k}: ${v}`).join(" · ")}
         </div>
       </div>
@@ -316,9 +316,9 @@ function SectionHeader({ title, count, hint }: { title: string; count: number; h
     <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 10, gap: 8 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
         <span className="panel-title">{title}</span>
-        <span className="mono" style={{ fontSize: 11, color: "var(--accent)", fontWeight: 700 }}>{count}</span>
+        <span className="mono" style={{ fontSize: 12, color: "var(--accent)", fontWeight: 700 }}>{count}</span>
       </div>
-      {hint && <span className="mono" style={{ fontSize: 9, color: "var(--ink-faint)" }}>{hint}</span>}
+      {hint && <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>{hint}</span>}
     </div>
   );
 }
@@ -512,7 +512,7 @@ export default function AlphaEdgePanel() {
           disabled={loading}
           className="mono instrument-card--flat"
           style={{
-            padding: "8px 14px", color: "var(--ink-dim)", fontSize: 10,
+            padding: "8px 14px", color: "var(--ink-dim)", fontSize: 12,
             cursor: loading ? "wait" : "pointer", border: "1px solid var(--line-dim)",
           }}
         >
@@ -527,7 +527,7 @@ export default function AlphaEdgePanel() {
           aria-label="Alpha Edge symbol lookup"
           className="mono instrument-card--flat"
           style={{
-            fontSize: 11, padding: "8px 12px", color: "var(--ink)",
+            fontSize: 12, padding: "8px 12px", color: "var(--ink)",
             border: "1px solid var(--line-dim)", width: 140,
           }}
         />
@@ -537,7 +537,7 @@ export default function AlphaEdgePanel() {
           className="mono"
           style={{
             padding: "8px 16px", background: "var(--accent)", color: "var(--bg-0)",
-            border: "none", borderRadius: "var(--radius-control)", fontWeight: 700, fontSize: 11,
+            border: "none", borderRadius: "var(--radius-control)", fontWeight: 700, fontSize: 12,
             cursor: manualLoading ? "wait" : "pointer", opacity: manualLoading ? 0.6 : 1,
           }}
         >
@@ -549,7 +549,7 @@ export default function AlphaEdgePanel() {
         <div style={{
           background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)",
           borderRadius: "var(--radius-control)", padding: "10px 14px",
-          fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)",
+          fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)",
         }}>
           {error || manualError}
         </div>

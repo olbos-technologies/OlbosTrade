@@ -247,7 +247,7 @@ export default function CandlestickChart({
     if (!container) return;
 
     const chart = createChart(container, {
-      layout: { background: { color: COLOR.bg }, textColor: COLOR.text, fontFamily: "var(--mono)", fontSize: 10 },
+      layout: { background: { color: COLOR.bg }, textColor: COLOR.text, fontFamily: "var(--mono)", fontSize: 11 },
       grid: {
         vertLines: { color: COLOR.gridLine, style: 2 },
         horzLines: { color: COLOR.gridLine, style: 2 },
@@ -377,7 +377,7 @@ export default function CandlestickChart({
     return (
       <div style={{
         height, display: "flex", alignItems: "center", justifyContent: "center",
-        color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 11,
+        color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 12,
       }}>
         NO CHART DATA
       </div>

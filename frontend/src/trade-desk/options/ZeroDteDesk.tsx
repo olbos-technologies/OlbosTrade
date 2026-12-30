@@ -51,7 +51,7 @@ export default function ZeroDteDesk({ symbol }: { symbol: string }) {
       </div>
 
       {error && (
-        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>{error}</div>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>{error}</div>
       )}
 
       {rows.length === 0 && !loading ? (

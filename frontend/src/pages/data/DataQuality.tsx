@@ -51,7 +51,7 @@ function Check({ ok, label, detail }: { ok: boolean; label: string; detail: stri
     <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: "1px solid var(--line-dim)" }}>
       <span className={`dot ${ok ? "live" : "dead"}`} />
       <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: ok ? "var(--ink)" : "var(--red)", minWidth: 170 }}>{label}</span>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginLeft: "auto" }}>{detail}</span>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", marginLeft: "auto" }}>{detail}</span>
     </div>
   );
 }
@@ -92,7 +92,7 @@ function CounterStrip({ counters }: { counters: Record<string, number> }) {
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "10px 0", borderBottom: "1px solid var(--line-dim)" }}>
       {entries.map(([k, v]) => (
         <span key={k} style={{
-          fontFamily: "var(--mono)", fontSize: 10.5, padding: "3px 9px",
+          fontFamily: "var(--mono)", fontSize: 11, padding: "3px 9px",
           background: "var(--bg-3)", border: "1px solid var(--line-dim)", color: "var(--ink-dim)",
         }}>
           {k.replace(/_/g, " ")} <span style={{ color: "var(--ink)", fontWeight: 700 }}>{v}</span>
@@ -108,12 +108,12 @@ function EventRow({ e, now }: { e: ObsEvent; now: number }) {
   return (
     <div style={{
       display: "flex", alignItems: "baseline", gap: 10, padding: "6px 0",
-      borderBottom: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 11,
+      borderBottom: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 12,
     }}>
       <span style={{ color: "var(--ink-faint)", minWidth: 56, flexShrink: 0 }}>{relativeTime(ts, now)}</span>
       <span style={{
         color: eventTone(name), border: `1px solid ${tint(eventTone(name), 0.4)}`, padding: "0 6px",
-        textTransform: "uppercase", fontSize: 9.5, flexShrink: 0,
+        textTransform: "uppercase", fontSize: 11, flexShrink: 0,
       }}>
         {name}
       </span>
@@ -157,7 +157,7 @@ export default function DataQuality() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">Data Quality</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           operational heartbeat · polls every 15s
         </span>
       </div>
@@ -201,10 +201,10 @@ export default function DataQuality() {
           <Panel
             padding={0}
             title="Recent Events"
-            action={<span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>{obs.event_count ?? events.length} newest first</span>}
+            action={<span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>{obs.event_count ?? events.length} newest first</span>}
           >
             {events.length === 0 ? (
-              <div style={{ padding: 24, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+              <div style={{ padding: 24, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
                 No events recorded yet this process.
               </div>
             ) : (

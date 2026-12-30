@@ -127,7 +127,7 @@ export default function KillSwitchButton({
         )}
       </button>
       {variant === "panel" && message && !confirming && (
-        <div style={{ fontFamily: "var(--sans)", fontSize: 11, color: engaged ? "var(--red)" : "var(--ink-dim)", lineHeight: 1.5 }}>
+        <div style={{ fontFamily: "var(--sans)", fontSize: 12, color: engaged ? "var(--red)" : "var(--ink-dim)", lineHeight: 1.5 }}>
           {message}
         </div>
       )}
@@ -171,7 +171,7 @@ function KillConfirmModal({
           This will halt new order submission and ask the broker layer to cancel open orders and flatten positions. Resume requires a manual reset.
         </div>
         {message && (
-          <div style={{ fontFamily: "var(--sans)", color: "var(--red)", fontSize: 11, marginBottom: 12 }}>
+          <div style={{ fontFamily: "var(--sans)", color: "var(--red)", fontSize: 12, marginBottom: 12 }}>
             {message}
           </div>
         )}

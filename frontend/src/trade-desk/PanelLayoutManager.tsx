@@ -115,7 +115,7 @@ export function PanelChrome({
           background: "var(--bg-3)",
           color: "var(--ink-dim)",
           fontFamily: "var(--mono)",
-          fontSize: 10,
+          fontSize: 12,
           letterSpacing: "0.1em",
           textTransform: "uppercase",
           cursor: "pointer",

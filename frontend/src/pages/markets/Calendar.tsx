@@ -40,7 +40,7 @@ export default function Calendar() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">Calendar</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           {loading ? "loading…" : error ? error : `${events.length} events · next 45 days`}
         </span>
       </div>
@@ -71,11 +71,11 @@ export default function Calendar() {
               <td className="mono" style={{ color: "var(--cyan)" }}>{e.symbol ?? "—"}</td>
               <td className="mono" style={{
                 color: SEVERITY_COLOR[e.severity] ?? "var(--ink-dim)",
-                textTransform: "uppercase", fontSize: 11,
+                textTransform: "uppercase", fontSize: 12,
               }}>
                 {e.severity}
               </td>
-              <td style={{ color: "var(--ink-faint)", fontSize: 11 }}>{e.source}</td>
+              <td style={{ color: "var(--ink-faint)", fontSize: 12 }}>{e.source}</td>
             </tr>
           ))}
         </tbody>

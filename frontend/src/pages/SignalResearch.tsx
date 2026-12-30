@@ -52,7 +52,7 @@ function StatusPill({ status }: { status: string }) {
   const color = STATUS_COLOR[status] || "var(--ink-dim)";
   return (
     <span style={{
-      fontFamily: "var(--mono)", fontSize: 10, fontWeight: 600,
+      fontFamily: "var(--mono)", fontSize: 11, fontWeight: 600,
       padding: "2px 8px", color, background: tint(color, 0.082),
       border: `1px solid ${tint(color, 0.251)}`,
     }}>
@@ -102,7 +102,7 @@ export default function SignalResearch() {
 
   if (loading && !stats) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%",
-      fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+      fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
       LOADING SIGNAL OUTCOMES...
     </div>
   );
@@ -110,7 +110,7 @@ export default function SignalResearch() {
   if (error) return (
     <div style={{ padding: 16 }}>
       <div style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)",
-        padding: "10px 14px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+        padding: "10px 14px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
         {error}
       </div>
     </div>
@@ -119,8 +119,8 @@ export default function SignalResearch() {
   if (!stats || stats.total === 0) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%",
       flexDirection: "column", gap: 12 }}>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--cyan)" }}>NO SIGNALS TRACKED YET</span>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", maxWidth: 420, textAlign: "center", lineHeight: 1.6 }}>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--cyan)" }}>NO SIGNALS TRACKED YET</span>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", maxWidth: 420, textAlign: "center", lineHeight: 1.6 }}>
         {stats?.message || "Outcomes are recorded automatically as the equity scanner runs, and resolved every 6 hours against fresh daily bars."}
       </span>
     </div>
@@ -134,7 +134,7 @@ export default function SignalResearch() {
       {/* Header / explainer */}
       <div className="instrument-card" style={{ padding: "10px 14px", border: "1px solid color-mix(in srgb, var(--cyan) 19%, transparent)", borderLeft: "2px solid var(--cyan)" }}>
         <span className="panel-title" style={{ marginRight: 12 }}>SIGNAL RESEARCH</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>
           Every routable equity signal is tracked from generation to real forward outcome — target hit, stop hit,
           or expired after ~20 trading days. {stats.total} tracked so far, {stats.pending} still pending.
         </span>
@@ -157,7 +157,7 @@ export default function SignalResearch() {
       </div>
 
       {resolvedCount === 0 && (
-        <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", padding: "0 4px" }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", padding: "0 4px" }}>
           Hit rate and days-to-resolve fill in as tracked signals actually resolve — price needs real trading days
           to move, so this is expected to stay empty right after signals are first recorded.
         </div>
@@ -171,7 +171,7 @@ export default function SignalResearch() {
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
           {Object.entries(stats.by_confidence_bucket).map(([label, b]) => (
             <div key={label} style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", width: 100, flexShrink: 0 }}>{label}</span>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", width: 100, flexShrink: 0 }}>{label}</span>
               <div style={{ flex: 1, height: 3, background: "var(--bg-4)" }}>
                 <div style={{
                   height: "100%",
@@ -179,8 +179,8 @@ export default function SignalResearch() {
                   width: `${(b.hit_rate ?? 0) * 100}%`,
                 }} />
               </div>
-              <span className="mono" style={{ fontSize: 10, color: "var(--ink-dim)", width: 60 }}>{b.count} sig.</span>
-              <span className="mono" style={{ fontSize: 11, width: 50, textAlign: "right" }}>{pct(b.hit_rate)}</span>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)", width: 60 }}>{b.count} sig.</span>
+              <span className="mono" style={{ fontSize: 12, width: 50, textAlign: "right" }}>{pct(b.hit_rate)}</span>
             </div>
           ))}
         </div>
@@ -223,7 +223,7 @@ export default function SignalResearch() {
                   background: statusFilter === s ? "var(--bg-4)" : "transparent",
                   color: statusFilter === s ? "var(--ink)" : "var(--ink-faint)",
                   border: "1px solid var(--line-dim)", padding: "3px 10px",
-                  fontFamily: "var(--mono)", fontSize: 10, cursor: "pointer",
+                  fontFamily: "var(--mono)", fontSize: 12, cursor: "pointer",
                 }}
               >
                 {s ? STATUS_LABEL[s] : "ALL"}
@@ -233,7 +233,7 @@ export default function SignalResearch() {
         }
       >
         {raw.length === 0 ? (
-          <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+          <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
             No signals match this filter.
           </div>
         ) : (

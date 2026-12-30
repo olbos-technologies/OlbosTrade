@@ -56,7 +56,7 @@ export default function AlertsManager() {
                   <input type="checkbox" checked={r.enabled}
                     onChange={e => api.toggleAlertRule(r.id, e.target.checked).then(load)} />
                 </td>
-                <td><Button danger style={{ fontSize: 11, padding: "2px 8px" }}
+                <td><Button danger style={{ fontSize: 12, padding: "2px 8px" }}
                   onClick={() => api.deleteAlertRule(r.id).then(load)}>Delete</Button></td>
               </tr>
             ))}
@@ -88,7 +88,7 @@ export default function AlertsManager() {
           </div>
         </Field>
         <Button active style={{ marginTop: 4 }} onClick={create}>Create alert</Button>
-        <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 10, lineHeight: 1.6 }}>
+        <div style={{ fontSize: 12, color: "var(--ink-faint)", marginTop: 10, lineHeight: 1.6 }}>
           Alerts create notifications or gated candidates only — never orders. Copilot/Autopilot candidates still pass every risk, portfolio, and macro gate.
         </div>
       </div>

@@ -88,7 +88,7 @@ function EquityChart({ points, loading }: { points: ChartPoint[]; loading: boole
       ctx.setLineDash([]);
       const val = maxV - (range / 4) * i;
       ctx.fillStyle = "rgba(100,116,139,0.8)";
-      ctx.font = "10px 'JetBrains Mono'";
+      ctx.font = "11px 'JetBrains Mono'";
       ctx.textAlign = "right";
       ctx.fillText("$" + (val >= 1000 ? (val / 1000).toFixed(1) + "k" : val.toFixed(0)), pad.l - 4, y + 3.5);
     }
@@ -99,7 +99,7 @@ function EquityChart({ points, loading }: { points: ChartPoint[]; loading: boole
       if (idx >= points.length) return;
       const x = pad.l + (cW * idx) / (pts.length - 1);
       ctx.fillStyle = "rgba(100,116,139,0.6)";
-      ctx.font = "9px 'JetBrains Mono'";
+      ctx.font = "11px 'JetBrains Mono'";
       ctx.textAlign = "center";
       const d = new Date(points[idx].date);
       ctx.fillText(d.toLocaleDateString("en-US", { month: "short", day: "numeric" }), x, H - 6);
@@ -432,7 +432,7 @@ function DesktopDashboard() {
                 {curveSource === "backtest" && <Badge kind="tag" tone="var(--amber)">BACKTEST</Badge>}
                 {curveSource === "trades" && <Badge kind="tag" tone="var(--green)">LIVE</Badge>}
                 {visiblePoints.length >= 2 && (
-                  <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: pnlColor(rangePnl), marginLeft: 8 }}>
+                  <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: pnlColor(rangePnl), marginLeft: 8 }}>
                     {rangePnl >= 0 ? "+" : ""}${rangePnl.toFixed(0)}
                   </span>
                 )}
@@ -452,7 +452,7 @@ function DesktopDashboard() {
           <div style={{ flex: 1, overflow: "auto" }}>
             <div className="panel-head">
               <span className="panel-title">Open Positions</span>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                 {managedPositions.length} managed
                 {untrackedPositions.length > 0 && (
                   <span style={{ color: "var(--amber)" }}> · {untrackedPositions.length} untracked</span>
@@ -461,7 +461,7 @@ function DesktopDashboard() {
             </div>
             {untrackedPositions.length > 0 && (
               <div style={{
-                padding: "7px 14px", fontFamily: "var(--mono)", fontSize: 10,
+                padding: "7px 14px", fontFamily: "var(--mono)", fontSize: 11,
                 color: "var(--amber)", background: "rgba(245,158,11,0.06)",
                 borderBottom: "1px solid var(--line-dim)",
               }}>
@@ -518,7 +518,7 @@ function DesktopDashboard() {
               >
                 {(guardrailStatus?.trading_mode || "balanced").toUpperCase()}
               </Badge>
-              <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", marginTop: 8 }}>
+              <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 8 }}>
                 {guardrailStatus?.trading_allowed ? "TRADING ACTIVE" : "TRADING SUSPENDED"}
               </div>
             </div>
@@ -565,7 +565,7 @@ function DesktopDashboard() {
           }
         >
           {pending.length === 0 ? (
-            <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               Queue is clear
             </div>
           ) : (
@@ -576,8 +576,8 @@ function DesktopDashboard() {
               }}>
                 <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", minWidth: 60 }}>{s.ticker}</span>
                 <Badge kind="tag" tone="var(--ink-dim)">{s.asset_type?.toUpperCase() || "EQUITY"}</Badge>
-                <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>{s.action || s.strategy || "—"}</span>
-                <span className="mono" style={{ fontSize: 10, color: "var(--ink-faint)", marginLeft: "auto" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>{s.action || s.strategy || "—"}</span>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)", marginLeft: "auto" }}>
                   {s.queued_at ? new Date(s.queued_at).toLocaleTimeString() : "—"}
                 </span>
               </div>
@@ -591,7 +591,7 @@ function DesktopDashboard() {
           action={<Button size="sm" onClick={() => nav("trade:execlog")}>View all</Button>}
         >
           {execLog.length === 0 ? (
-            <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               No execution events
             </div>
           ) : (
@@ -605,8 +605,8 @@ function DesktopDashboard() {
                 }}>
                   <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", minWidth: 60 }}>{e.ticker || "—"}</span>
                   <Badge kind="tag" tone={lifecycleColor(life)}>{lifecycleLabel(life)}</Badge>
-                  <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>{e.action || e.strategy || "—"}</span>
-                  <span className="mono" style={{ fontSize: 10, color: "var(--ink-faint)", marginLeft: "auto" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>{e.action || e.strategy || "—"}</span>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)", marginLeft: "auto" }}>
                     {ts ? new Date(ts).toLocaleTimeString() : "—"}
                   </span>
                 </div>

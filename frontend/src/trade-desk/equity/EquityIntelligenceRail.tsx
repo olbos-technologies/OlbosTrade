@@ -69,7 +69,7 @@ export default function EquityIntelligenceRail({
         <div
           style={{
             fontFamily: "var(--mono)",
-            fontSize: 9,
+            fontSize: 11,
             letterSpacing: "0.1em",
             color: "var(--ink-faint)",
             marginBottom: 6,
@@ -81,29 +81,29 @@ export default function EquityIntelligenceRail({
           {status.replace(/_/g, " ")}
         </div>
         {eligibility?.environment && (
-          <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginTop: 4 }}>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginTop: 4 }}>
             Env {eligibility.environment} · Mode {eligibility.execution_mode || "—"}
           </div>
         )}
         {(eligibility?.block_reasons || []).map((r, i) => (
-          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)", marginTop: 4 }}>
+          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)", marginTop: 4 }}>
             ■ {r}
           </div>
         ))}
         {(eligibility?.warnings || []).map((r, i) => (
-          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--amber)", marginTop: 4 }}>
+          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", marginTop: 4 }}>
             · {r}
           </div>
         ))}
         {!eligibility && (
-          <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", marginTop: 6 }}>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 6 }}>
             Run Evaluate in the order composer for a current decision.
           </div>
         )}
       </div>
 
       <div className="instrument-card" style={{ padding: "10px 12px" }}>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
           PORTFOLIO HEAT
         </div>
         <div style={{ fontFamily: "var(--mono)", fontSize: 14, color: "var(--ink)", marginTop: 4 }}>{heat}</div>
@@ -111,7 +111,7 @@ export default function EquityIntelligenceRail({
 
       {setup && (
         <div className="instrument-card" style={{ padding: "10px 12px" }}>
-          <div style={{ fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
             SETUP READINESS · {symbol}
           </div>
           <div
@@ -128,7 +128,7 @@ export default function EquityIntelligenceRail({
             {setup.status}
           </div>
           {(setup.blocked_reasons || []).map((b: string, i: number) => (
-            <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)", marginTop: 4 }}>
+            <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)", marginTop: 4 }}>
               ■ {b}
             </div>
           ))}

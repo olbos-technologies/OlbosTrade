@@ -77,7 +77,7 @@ function InitialsAvatar({ ticker, size }: { ticker: string; size: number }) {
     <div style={{
       width: size, height: size, borderRadius: 6, background: tickerColor(ticker),
       display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-      fontFamily: "var(--mono)", fontSize: size * 0.36, fontWeight: 700, color: "#fff",
+      fontFamily: "var(--mono)", fontSize: Math.max(11, size * 0.36), fontWeight: 700, color: "#fff",
     }}>
       {ticker.slice(0, 2)}
     </div>
@@ -114,7 +114,7 @@ function ConfidenceBar({ value, minConfidence }: { value: number; minConfidence:
         }}>
           <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 2 }} />
         </div>
-        <span style={{ color, fontFamily: "var(--mono)", fontSize: 11, fontWeight: 600, minWidth: 36 }}>
+        <span style={{ color, fontFamily: "var(--mono)", fontSize: 12, fontWeight: 600, minWidth: 36 }}>
           {pct}%
         </span>
       </div>
@@ -310,7 +310,7 @@ function ScorePill({ label, value }: { label: string; value: number }) {
   return (
     <div style={{
       background: "var(--bg-3)", borderRadius: 3, padding: "3px 8px",
-      fontFamily: "var(--mono)", fontSize: 9, display: "flex", gap: 5, alignItems: "center",
+      fontFamily: "var(--mono)", fontSize: 11, display: "flex", gap: 5, alignItems: "center",
     }}>
       <span style={{ color: "var(--ink-dim)", letterSpacing: "0.08em" }}>{label}</span>
       <span style={{ color, fontWeight: 600 }}>
@@ -324,7 +324,7 @@ function StatPill({ label, value }: { label: string; value: string }) {
   return (
     <div style={{
       background: "var(--bg-3)", borderRadius: 3, padding: "3px 8px",
-      fontFamily: "var(--mono)", fontSize: 9, display: "flex", gap: 5, alignItems: "center",
+      fontFamily: "var(--mono)", fontSize: 11, display: "flex", gap: 5, alignItems: "center",
     }}>
       <span style={{ color: "var(--ink-dim)", letterSpacing: "0.08em" }}>{label}</span>
       <span style={{ color: "var(--ink)", fontWeight: 600 }}>{value}</span>
@@ -475,7 +475,7 @@ function TopSignals({
             background: copied ? "var(--green)" : "var(--bg-3)",
             color: copied ? "var(--bg)" : "var(--ink)",
             border: "1px solid var(--line-dim)", borderRadius: 4,
-            padding: "5px 12px", fontFamily: "var(--mono)", fontSize: 10,
+            padding: "5px 12px", fontFamily: "var(--mono)", fontSize: 12,
             fontWeight: 600, letterSpacing: "0.06em", cursor: "pointer",
           }}
         >
@@ -498,7 +498,7 @@ function TopSignals({
               </span>
               <span style={{
                 color: sig.action === "BUY" ? "var(--green)" : "var(--red)",
-                fontFamily: "var(--mono)", fontSize: 11, fontWeight: 700, minWidth: 36,
+                fontFamily: "var(--mono)", fontSize: 12, fontWeight: 700, minWidth: 36,
               }}>
                 {sig.action}
               </span>
@@ -507,7 +507,7 @@ function TopSignals({
               </div>
               <WhyBlockedChip reason={block} />
               {move != null && (
-                <span style={{ color: "var(--amber)", fontFamily: "var(--mono)", fontSize: 11, fontWeight: 600 }}>
+                <span style={{ color: "var(--amber)", fontFamily: "var(--mono)", fontSize: 12, fontWeight: 600 }}>
                   {move.toFixed(1)}% target
                 </span>
               )}
@@ -647,7 +647,7 @@ function EquitySignalsGrid({ onTabChange }: { onTabChange: (tab: AssetTab) => vo
         <div style={{
           background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)",
           borderRadius: "var(--radius-control)", padding: "10px 14px",
-          fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)",
+          fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)",
         }}>
           {error}
         </div>

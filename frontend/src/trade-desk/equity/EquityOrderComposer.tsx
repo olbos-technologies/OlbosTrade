@@ -178,7 +178,7 @@ export default function EquityOrderComposer({
         {field("TARGET", <input className="control-input" value={target} onChange={(e) => setTarget(e.target.value)} />)}
       </div>
 
-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
         <span>
           EST VALUE{" "}
           <b style={{ color: "var(--ink)" }}>
@@ -210,7 +210,7 @@ export default function EquityOrderComposer({
           Submit to desk
         </button>
         {msg && (
-          <span style={{ fontFamily: "var(--sans)", fontSize: 11, color: blocked ? "var(--red)" : "var(--ink-dim)" }}>
+          <span style={{ fontFamily: "var(--sans)", fontSize: 12, color: blocked ? "var(--red)" : "var(--ink-dim)" }}>
             {msg}
           </span>
         )}

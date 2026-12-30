@@ -83,7 +83,7 @@ export default function SignalDivergence({
         <span style={{ color: "var(--amber)", fontWeight: 700, fontSize: 12, textTransform: "uppercase", letterSpacing: "0.04em" }}>
           {label}
         </span>
-        <span className="mono" style={{ color: "var(--ink-dim)", fontSize: 11 }}>{symbol}</span>
+        <span className="mono" style={{ color: "var(--ink-dim)", fontSize: 12 }}>{symbol}</span>
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
@@ -92,7 +92,7 @@ export default function SignalDivergence({
         <SignalAttribution data={signalB} size="sm" />
       </div>
 
-      <div style={{ color: "var(--ink-dim)", fontSize: 11, lineHeight: 1.6 }}>
+      <div style={{ color: "var(--ink-dim)", fontSize: 12, lineHeight: 1.6 }}>
         {authorityNote(signalA, signalB)}
       </div>
     </div>

@@ -54,11 +54,11 @@ export default function CommandCenterWorkspace() {
           <button key={item.page} type="button" onClick={() => onNav(item.page)}
             style={{ minHeight: 68, textAlign: "left", cursor: "pointer", padding: "12px", border: "1px solid var(--line-dim)", borderRadius: 9, background: "var(--bg-3)", color: "var(--ink)" }}>
             <span style={{ fontFamily: "var(--sans)", fontSize: 13, fontWeight: 650, display: "block" }}>{item.label} →</span>
-            <span style={{ fontSize: 11, lineHeight: 1.5, display: "block", color: "var(--ink-dim)", marginTop: 5 }}>{item.detail}</span>
+            <span style={{ fontSize: 12, lineHeight: 1.5, display: "block", color: "var(--ink-dim)", marginTop: 5 }}>{item.detail}</span>
           </button>
         ))}
       </nav>
-      <p role="note" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--ink-dim)", margin: "12px 0 0" }}>
+      <p role="note" style={{ fontSize: 12, lineHeight: 1.5, color: "var(--ink-dim)", margin: "12px 0 0" }}>
         Display experience changes explanations only. Manual, Copilot, Autopilot, paper/live mode, and risk limits are controlled separately.
       </p>
     </section>

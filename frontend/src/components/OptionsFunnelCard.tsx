@@ -56,7 +56,7 @@ function StageRow({ stage, max }: { stage: FunnelStage; max: number }) {
       {stage.reasons.length > 0 && stage.count > 0 && (
         <ul style={{ listStyle: "none", margin: "2px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {stage.reasons.slice(0, 5).map(r => (
-            <li key={r.reason} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--ink-dim)" }}>
+            <li key={r.reason} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--ink-dim)" }}>
               <span>{pretty(r.reason)}</span>
               <span className="tnum">{r.count.toLocaleString()}</span>
             </li>
@@ -103,7 +103,7 @@ export default function OptionsFunnelCard() {
         <div role="group" aria-label="Window" style={{ display: "flex", gap: 6 }}>
           {WINDOWS.map(w => (
             <button key={w} onClick={() => setDays(w)} aria-pressed={days === w}
-              className={days === w ? "btn-primary" : "btn-ghost"} style={{ padding: "2px 10px", fontSize: 11 }}>
+              className={days === w ? "btn-primary" : "btn-ghost"} style={{ padding: "2px 10px", fontSize: 12 }}>
               {w}D
             </button>
           ))}
@@ -121,13 +121,13 @@ export default function OptionsFunnelCard() {
       {data && (
         <>
           <div data-testid="funnel-verdict" style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap" }}>
-            <span style={{ color: verdictTone(code), fontWeight: 700, fontSize: 11, letterSpacing: "0.06em", whiteSpace: "nowrap" }}>
+            <span style={{ color: verdictTone(code), fontWeight: 700, fontSize: 12, letterSpacing: "0.06em", whiteSpace: "nowrap" }}>
               {VERDICT_LABEL[code] ?? code.toUpperCase()}
             </span>
             <span style={{ color: "var(--ink)", fontSize: 13 }}>{data.verdict.text}</span>
           </div>
 
-          <div data-testid="funnel-context" style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 11, color: "var(--ink-dim)" }}>
+          <div data-testid="funnel-context" style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 12, color: "var(--ink-dim)" }}>
             <span>Execution mode: <strong style={{ color: "var(--ink)" }}>{data.execution_mode.toUpperCase()}</strong></span>
             <span>
               Regime:{" "}
@@ -151,12 +151,12 @@ export default function OptionsFunnelCard() {
           </div>
 
           {data.sizing && (
-            <div data-testid="funnel-sizing" style={{ fontSize: 11, color: "var(--ink-dim)", borderTop: "1px solid var(--line-dim)", paddingTop: 8 }}>
+            <div data-testid="funnel-sizing" style={{ fontSize: 12, color: "var(--ink-dim)", borderTop: "1px solid var(--line-dim)", paddingTop: 8 }}>
               <strong style={{ color: "var(--ink)" }}>Sized to zero: </strong>{sizingSentence(data.sizing)}
             </div>
           )}
 
-          <ul style={{ margin: 0, paddingLeft: 16, fontSize: 10, color: "var(--ink-faint)", display: "flex", flexDirection: "column", gap: 2 }}>
+          <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11, color: "var(--ink-faint)", display: "flex", flexDirection: "column", gap: 2 }}>
             {data.notes.map(n => <li key={n}>{n}</li>)}
           </ul>
         </>

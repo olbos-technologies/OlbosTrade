@@ -166,7 +166,7 @@ export default function PositionClaims() {
           {claims === null ? (loading ? "Loading…" : "—") : `${claims.length} blocked`}
         </span>
         {loadedAt !== null && (
-          <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>Read {ageOfMs(loadedAt, now)} ago</span>
+          <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>Read {ageOfMs(loadedAt, now)} ago</span>
         )}
         <Button size="sm" type="button" onClick={() => void load()} disabled={loading} style={{ marginLeft: "auto" }}>
           {loading ? "Refreshing…" : "Refresh"}

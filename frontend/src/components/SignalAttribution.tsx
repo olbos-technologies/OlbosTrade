@@ -53,8 +53,8 @@ function relativeAge(updatedAt: string | null | undefined, now: number): string 
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "3px 0" }}>
-      <span style={{ color: "var(--ink-faint)", fontSize: 11, flexShrink: 0 }}>{label}</span>
-      <span style={{ color: "var(--ink)", fontSize: 11, textAlign: "right", wordBreak: "break-word" }}>{value}</span>
+      <span style={{ color: "var(--ink-faint)", fontSize: 12, flexShrink: 0 }}>{label}</span>
+      <span style={{ color: "var(--ink)", fontSize: 12, textAlign: "right", wordBreak: "break-word" }}>{value}</span>
     </div>
   );
 }
@@ -77,14 +77,14 @@ function FactorList({
 }) {
   return (
     <div style={{ marginTop: 6 }}>
-      <div style={{ color: "var(--ink-faint)", fontSize: 11, marginBottom: 2 }}>{label}</div>
+      <div style={{ color: "var(--ink-faint)", fontSize: 12, marginBottom: 2 }}>{label}</div>
       {factors.map((f, i) => (
         <div
           key={`${f.feature}-${i}`}
           style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "2px 0" }}
         >
-          <span style={{ color: "var(--ink)", fontSize: 11 }}>{formatFeatureName(f.feature)}</span>
-          <span style={{ color: tone, fontSize: 11 }}>{f.impact >= 0 ? "+" : ""}{f.impact.toFixed(3)}</span>
+          <span style={{ color: "var(--ink)", fontSize: 12 }}>{formatFeatureName(f.feature)}</span>
+          <span style={{ color: tone, fontSize: 12 }}>{f.impact >= 0 ? "+" : ""}{f.impact.toFixed(3)}</span>
         </div>
       ))}
     </div>
@@ -104,7 +104,7 @@ export default function SignalAttribution({
 
   if (loading) {
     return (
-      <span className="mono" style={{ color: "var(--ink-faint)", fontSize: size === "sm" ? 10 : 11 }}>
+      <span className="mono" style={{ color: "var(--ink-faint)", fontSize: size === "sm" ? 11 : 12 }}>
         Loading signal…
       </span>
     );
@@ -114,7 +114,7 @@ export default function SignalAttribution({
     return (
       <span
         className="mono"
-        style={{ color: "var(--ink-faint)", fontSize: size === "sm" ? 10 : 11, fontStyle: "italic" }}
+        style={{ color: "var(--ink-faint)", fontSize: size === "sm" ? 11 : 12, fontStyle: "italic" }}
       >
         No signal available
       </span>
@@ -130,7 +130,7 @@ export default function SignalAttribution({
   if (typeof data.confidence === "number") compactParts.push(`score ${confidenceScore(data.confidence)}`);
   if (data.source && !data.timeframe && typeof data.confidence !== "number") compactParts.push(data.source);
 
-  const fontSize = size === "sm" ? 10.5 : 11.5;
+  const fontSize = size === "sm" ? 11 : 12;
 
   return (
     <details
@@ -166,7 +166,7 @@ export default function SignalAttribution({
               border: "1px solid var(--amber)",
               borderRadius: 2,
               padding: "0 4px",
-              fontSize: fontSize - 1.5,
+              fontSize: 11,
             }}
           >
             STALE

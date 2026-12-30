@@ -40,7 +40,7 @@ export default function BrokerStatus() {
       style={{
         padding: "12px 16px",
         fontFamily: "var(--mono)",
-        fontSize: 11,
+        fontSize: 12,
         display: "flex",
         alignItems: "center",
         gap: 12,
@@ -56,7 +56,7 @@ export default function BrokerStatus() {
         border: `1px solid ${info.paper_mode ? "var(--amber)" : "var(--green)"}`,
         borderRadius: 2,
         padding: "1px 6px",
-        fontSize: 9,
+        fontSize: 11,
         letterSpacing: "0.1em",
         textTransform: "uppercase",
       }}>

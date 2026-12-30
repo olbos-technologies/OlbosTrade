@@ -87,7 +87,7 @@ function Toast({ message, type }: { message: string; type: "info" | "success" | 
         borderRadius: 4,
         padding: "10px 14px",
         fontFamily: "var(--mono)",
-        fontSize: 11,
+        fontSize: 12,
         color: textColor,
         animation: "slideIn 0.3s ease",
         zIndex: 1000,
@@ -215,7 +215,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
           }}
         >
           <div className="instrument-card" style={{ padding: 12 }}>
-            <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 4, fontFamily: "var(--mono)", fontWeight: 600, letterSpacing: "0.08em" }}>
+            <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 4, fontFamily: "var(--mono)", fontWeight: 600, letterSpacing: "0.08em" }}>
               EXPECTED VALUE
             </div>
             <div style={{ fontSize: 16, fontWeight: 700, color: "var(--green)", fontFamily: "var(--mono)" }}>
@@ -223,7 +223,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
             </div>
           </div>
           <div className="instrument-card" style={{ padding: 12 }}>
-            <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 4, fontFamily: "var(--mono)", fontWeight: 600, letterSpacing: "0.08em" }}>
+            <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 4, fontFamily: "var(--mono)", fontWeight: 600, letterSpacing: "0.08em" }}>
               CONFIDENCE SCORE
             </div>
             <div style={{ fontSize: 16, fontWeight: 700, color: "var(--cyan)", fontFamily: "var(--mono)" }}>
@@ -231,7 +231,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
             </div>
           </div>
           <div className="instrument-card" style={{ padding: 12 }}>
-            <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 4, fontFamily: "var(--mono)", fontWeight: 600, letterSpacing: "0.08em" }}>
+            <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 4, fontFamily: "var(--mono)", fontWeight: 600, letterSpacing: "0.08em" }}>
               KELLY %
             </div>
             <div style={{ fontSize: 16, fontWeight: 700, color: "var(--amber)", fontFamily: "var(--mono)" }}>
@@ -253,24 +253,24 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
             }}
           >
             <div className="instrument-card" style={{ padding: 12 }}>
-              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 8 }}>
+              <div style={{ fontSize: 12, color: "var(--ink-dim)", marginBottom: 8 }}>
                 <span style={{ fontWeight: 600 }}>Max Loss (if assigned)</span>
                 <div style={{ color: "var(--red)", fontSize: 14, fontWeight: 700, marginTop: 4, fontFamily: "var(--mono)" }}>
                   −${maxLoss.toFixed(2)}
                 </div>
               </div>
-              <div style={{ fontSize: 10, color: "var(--ink-faint)" }}>
+              <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>
                 Risk if long strike is breached
               </div>
             </div>
             <div className="instrument-card" style={{ padding: 12 }}>
-              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 8 }}>
+              <div style={{ fontSize: 12, color: "var(--ink-dim)", marginBottom: 8 }}>
                 <span style={{ fontWeight: 600 }}>Max Profit (if expires OTM)</span>
                 <div style={{ color: "var(--green)", fontSize: 14, fontWeight: 700, marginTop: 4, fontFamily: "var(--mono)" }}>
                   +${maxProfit.toFixed(2)}
                 </div>
               </div>
-              <div style={{ fontSize: 10, color: "var(--ink-faint)" }}>
+              <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>
                 Full credit captured if profitable
               </div>
             </div>
@@ -286,7 +286,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
             }}
           >
             <div>
-              <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 4, fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 4, fontWeight: 600 }}>
                 PROBABILITY OF PROFIT
               </div>
               <div style={{ fontSize: 13, fontWeight: 700, color: "var(--cyan)" }}>
@@ -294,7 +294,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
               </div>
             </div>
             <div>
-              <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 4, fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 4, fontWeight: 600 }}>
                 RISK : REWARD
               </div>
               <div style={{ fontSize: 13, fontWeight: 700, color: "var(--amber)" }}>
@@ -302,7 +302,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
               </div>
             </div>
             <div>
-              <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 4, fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 4, fontWeight: 600 }}>
                 ROI (if max profit)
               </div>
               <div style={{ fontSize: 13, fontWeight: 700, color: "var(--green)" }}>
@@ -330,10 +330,10 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: "var(--ink)" }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)" }}>
                     Tranche {t.tranche} ({t.pct_position}%)
                   </div>
-                  <div style={{ fontSize: 10, color: "var(--ink-dim)", marginTop: 2 }}>
+                  <div style={{ fontSize: 11, color: "var(--ink-dim)", marginTop: 2 }}>
                     {t.description}
                   </div>
                 </div>
@@ -365,7 +365,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
             }}
           >
             <div className="instrument-card" style={{ padding: "8px 10px" }}>
-              <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
                 SHORT DELTA
               </div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)" }}>
@@ -373,7 +373,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
               </div>
             </div>
             <div className="instrument-card" style={{ padding: "8px 10px" }}>
-              <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
                 IV RANK
               </div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--cyan)" }}>
@@ -381,7 +381,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
               </div>
             </div>
             <div className="instrument-card" style={{ padding: "8px 10px" }}>
-              <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
                 EV / RISK
               </div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--green)" }}>
@@ -389,7 +389,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
               </div>
             </div>
             <div className="instrument-card" style={{ padding: "8px 10px" }}>
-              <div style={{ fontSize: 10, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 2, fontWeight: 600 }}>
                 SKEW ADJ
               </div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--amber)" }}>
@@ -400,7 +400,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
         </div>
 
         {/* Pricing source */}
-        <div style={{ fontSize: 10, color: "var(--ink-faint)", marginBottom: 20 }}>
+        <div style={{ fontSize: 11, color: "var(--ink-faint)", marginBottom: 20 }}>
           Pricing source: <span style={{ fontWeight: 600 }}>{candidate.pricing_source}</span>
         </div>
 
@@ -421,7 +421,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
                 borderRadius: 4,
                 padding: "6px 12px",
                 fontFamily: "var(--mono)",
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: 600,
                 cursor: evaluating ? "default" : "pointer",
                 color: "var(--ink)",
@@ -432,7 +432,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
             {evalResult && (
               <span
                 style={{
-                  fontFamily: "var(--mono)", fontSize: 11, fontWeight: 700,
+                  fontFamily: "var(--mono)", fontSize: 12, fontWeight: 700,
                   color: statusColor, letterSpacing: "0.04em",
                 }}
               >
@@ -440,7 +440,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
               </span>
             )}
             {evalError && (
-              <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)" }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
                 {evalError}
               </span>
             )}
@@ -448,18 +448,18 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
           {evalResult && (evalResult.block_reasons.length > 0 || evalResult.warnings.length > 0) && (
             <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
               {evalResult.block_reasons.map((r, i) => (
-                <div key={`b${i}`} style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)" }}>
+                <div key={`b${i}`} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
                   ⛔ {r}
                 </div>
               ))}
               {evalResult.warnings.map((w, i) => (
-                <div key={`w${i}`} style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--amber)" }}>
+                <div key={`w${i}`} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)" }}>
                   ⚠ {w}
                 </div>
               ))}
             </div>
           )}
-          <div style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)", marginTop: 8 }}>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 8 }}>
             Checked as {impliedStrategy.replace(/_/g, " ")} (best-effort label from this spread's shape). Read-only — does not place an order.
           </div>
         </div>
@@ -475,7 +475,7 @@ function CandidateModal({ candidate, onClose }: { candidate: Candidate; onClose:
               borderRadius: 4,
               padding: "8px 12px",
               fontFamily: "var(--mono)",
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 600,
               cursor: "pointer",
               color: "var(--ink)",
@@ -799,7 +799,7 @@ export default function OptionsScanPanel() {
 
         {/* Queue top N for approval (does not place broker orders) */}
         {result && result.candidates.length > 0 && (
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
             <label style={{ color: "var(--ink-dim)", fontFamily: "var(--mono)", whiteSpace: "nowrap" }}>
               Queue top for approval:
             </label>
@@ -816,7 +816,7 @@ export default function OptionsScanPanel() {
                 borderRadius: 4,
                 padding: "4px 6px",
                 fontFamily: "var(--mono)",
-                fontSize: 10,
+                fontSize: 12,
                 color: "var(--ink)",
               }}
             />
@@ -830,7 +830,7 @@ export default function OptionsScanPanel() {
                 borderRadius: 4,
                 padding: "4px 8px",
                 fontFamily: "var(--mono)",
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: 600,
                 cursor: autoExecuteTop > 0 ? "pointer" : "default",
               }}
@@ -854,7 +854,7 @@ export default function OptionsScanPanel() {
         </label>
 
         {lastRefresh && (
-          <span style={{ fontSize: 10, color: "var(--ink-faint)", fontFamily: "var(--mono)" }}>
+          <span style={{ fontSize: 11, color: "var(--ink-faint)", fontFamily: "var(--mono)" }}>
             Last refresh: {lastRefresh.toLocaleTimeString()}
           </span>
         )}
@@ -873,7 +873,7 @@ export default function OptionsScanPanel() {
                 display: "flex",
                 alignItems: "center",
                 gap: 6,
-                fontSize: 10,
+                fontSize: 11,
                 fontFamily: "var(--mono)",
                 color: liveConnected ? "var(--green)" : "var(--ink-faint)",
                 padding: "4px 8px",
@@ -904,7 +904,7 @@ export default function OptionsScanPanel() {
         <span style={{ flex: 1 }} />
 
         {result && (
-          <span style={{ fontSize: 11, color: "var(--ink-dim)", fontFamily: "var(--mono)" }}>
+          <span style={{ fontSize: 12, color: "var(--ink-dim)", fontFamily: "var(--mono)" }}>
             <b style={{ color: "var(--ink)" }}>{filtered.length}</b> of{" "}
             <b style={{ color: "var(--ink)" }}>{result.candidates.length}</b> candidates
           </span>
@@ -917,7 +917,7 @@ export default function OptionsScanPanel() {
           display: "flex",
           gap: 8,
           flexWrap: "wrap",
-          fontSize: 11,
+          fontSize: 12,
           fontFamily: "var(--mono)",
         }}
       >
@@ -930,7 +930,7 @@ export default function OptionsScanPanel() {
             borderRadius: 4,
             padding: "6px 8px",
             color: "var(--ink)",
-            fontSize: 11,
+            fontSize: 12,
             cursor: "pointer",
           }}
         >
@@ -950,7 +950,7 @@ export default function OptionsScanPanel() {
             borderRadius: 4,
             padding: "6px 8px",
             color: "var(--ink)",
-            fontSize: 11,
+            fontSize: 12,
             cursor: "pointer",
           }}
         >
@@ -971,7 +971,7 @@ export default function OptionsScanPanel() {
             borderRadius: 4,
             padding: "6px 8px",
             color: "var(--ink)",
-            fontSize: 11,
+            fontSize: 12,
             width: 100,
           }}
         />
@@ -990,7 +990,7 @@ export default function OptionsScanPanel() {
             borderRadius: 4,
             padding: "6px 8px",
             color: "var(--ink)",
-            fontSize: 11,
+            fontSize: 12,
             width: 80,
           }}
         />
@@ -1005,7 +1005,7 @@ export default function OptionsScanPanel() {
             borderRadius: 4,
             padding: "10px 14px",
             fontFamily: "var(--mono)",
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--red)",
           }}
         >
@@ -1022,7 +1022,7 @@ export default function OptionsScanPanel() {
             borderRadius: 4,
             padding: "10px 14px",
             fontFamily: "var(--mono)",
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--amber)",
           }}
         >
@@ -1119,7 +1119,7 @@ export default function OptionsScanPanel() {
                     display: "grid",
                     gridTemplateColumns: isMobile ? "1fr 1fr" : "1fr",
                     gap: 6,
-                    fontSize: isMobile ? 10 : 11,
+                    fontSize: isMobile ? 11 : 12,
                     fontFamily: "var(--mono)",
                   }}
                 >
@@ -1155,24 +1155,24 @@ export default function OptionsScanPanel() {
                       gridTemplateColumns: "repeat(3, 1fr)",
                       gap: 4,
                       padding: "6px 8px",
-                      fontSize: 9,
+                      fontSize: 11,
                     }}
                   >
                     <div>
                       <div style={{ color: "var(--ink-dim)", marginBottom: 2 }}>SHORT</div>
-                      <div style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontWeight: 600, fontSize: 10 }}>
+                      <div style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontWeight: 600, fontSize: 11 }}>
                         {cand.short_strike}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: "var(--ink-dim)", marginBottom: 2 }}>LONG</div>
-                      <div style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontWeight: 600, fontSize: 10 }}>
+                      <div style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontWeight: 600, fontSize: 11 }}>
                         {cand.long_strike}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: "var(--ink-dim)", marginBottom: 2 }}>DTE</div>
-                      <div style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontWeight: 600, fontSize: 10 }}>
+                      <div style={{ color: "var(--ink)", fontFamily: "var(--mono)", fontWeight: 600, fontSize: 11 }}>
                         {cand.dte}
                       </div>
                     </div>
@@ -1190,7 +1190,7 @@ export default function OptionsScanPanel() {
                     borderRadius: 4,
                     padding: "4px 8px",
                     fontFamily: "var(--mono)",
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: 600,
                     cursor: "pointer",
                     color: "var(--ink-dim)",

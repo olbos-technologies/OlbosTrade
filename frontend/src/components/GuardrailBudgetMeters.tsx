@@ -33,10 +33,10 @@ export default function GuardrailBudgetMeters({
         return (
           <div key={g.label} data-testid={`guardrail-meter-${g.label}`}>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                 {hintFor(g.label)}
               </span>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 10, color }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color }}>
                 {g.val.toFixed(1)}{g.unit} / {known ? `${g.max}${g.unit}` : "—"}
               </span>
             </div>

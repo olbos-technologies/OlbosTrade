@@ -84,7 +84,7 @@ export default function OptionsOrderComposer({
       <button type="button" className="btn-primary" disabled={busy} onClick={evaluate}>
         {busy ? "…" : "Evaluate"}
       </button>
-      <span style={{ fontFamily: "var(--sans)", fontSize: 11, color: blocked ? "var(--red)" : "var(--ink-faint)", flex: 1 }}>
+      <span style={{ fontFamily: "var(--sans)", fontSize: 12, color: blocked ? "var(--red)" : "var(--ink-faint)", flex: 1 }}>
         {msg || "Advisory only — use Spread Scanner / Copilot to queue trades. No naked shorts. No 0DTE Autopilot."}
       </span>
     </div>

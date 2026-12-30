@@ -39,13 +39,13 @@ export default function IncomeMatrix({ initialFilter = "all" }: { initialFilter?
     <div className="workspace-page-root" style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">Income Matrix</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           cash-secured puts &amp; covered calls · sorted by annualized yield · yfinance snapshot
         </span>
         <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
           {(["all","csp","cc"] as const).map(f => (
             <Button selector key={f} active={f === filter}
-              style={{ padding: "2px 10px", fontSize: 10 }} onClick={() => setFilter(f)}>
+              style={{ padding: "2px 10px", fontSize: 12 }} onClick={() => setFilter(f)}>
               {f === "all" ? "ALL" : f === "csp" ? "PUTS" : "CALLS"}
             </Button>
           ))}

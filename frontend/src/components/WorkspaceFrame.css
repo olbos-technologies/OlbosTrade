@@ -19,7 +19,7 @@
 /* Tabs use the shared boxed style (see refined-theme.css), so these only undo the older
    sans-serif look and set the row. The active tab is navigation, so it is brand-coloured. */
 .workspace-frame [role="tablist"] { background: var(--bg-2) !important; padding: 6px 16px; gap: 6px !important; }
-.workspace-frame [role="tab"] { font: 600 11px var(--mono) !important; text-transform: uppercase !important; letter-spacing: .1em !important; min-height: 28px; padding: 3px 10px !important; }
+.workspace-frame [role="tab"] { font: 600 12px var(--mono) !important; text-transform: uppercase !important; letter-spacing: .1em !important; min-height: 28px; padding: 3px 10px !important; }
 .workspace-frame [role="tab"][aria-selected="true"] { color: var(--brand) !important; border-color: var(--brand) !important; background: var(--bg-3) !important; }
 @media (max-width: 768px) {
   .workspace-frame [role="tablist"] { padding: 6px 0; } /* the page gutter already insets it, like the Find box */

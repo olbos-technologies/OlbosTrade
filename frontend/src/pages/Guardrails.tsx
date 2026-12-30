@@ -234,7 +234,7 @@ export default function Guardrails() {
                 background: "rgba(249,115,22,0.08)",
                 padding: "12px 16px",
                 fontFamily: "var(--mono)",
-                fontSize: 11,
+                fontSize: 12,
                 color: "var(--amber)",
                 lineHeight: 1.7,
               }}>
@@ -256,11 +256,11 @@ export default function Guardrails() {
                   }}>
                     <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
                       <span style={{ fontSize: 13, color: "var(--ink)" }}>{r.label}</span>
-                      <span className="tnum" style={{ fontSize: 11, color: "var(--ink-dim)" }}>{r.val}</span>
+                      <span className="tnum" style={{ fontSize: 12, color: "var(--ink-dim)" }}>{r.val}</span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }}>
                       <span className={`dot ${(r as { unverified?: boolean }).unverified ? "" : r.status ? "live" : "dead"}`} />
-                      <span style={{ fontSize: 11, color: (r as { unverified?: boolean }).unverified ? "var(--amber)" : r.status ? "var(--green)" : "var(--red)" }}>
+                      <span style={{ fontSize: 12, color: (r as { unverified?: boolean }).unverified ? "var(--amber)" : r.status ? "var(--green)" : "var(--red)" }}>
                         {(r as { unverified?: boolean }).unverified ? "Unverified" : r.status ? "OK" : "Breach"}
                       </span>
                     </div>
@@ -313,7 +313,7 @@ export default function Guardrails() {
                   <div style={{ fontFamily: "var(--mono)", fontSize: 18, color: reconColor, marginBottom: 10 }}>
                     {reconLabel}
                   </div>
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", lineHeight: 1.7 }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", lineHeight: 1.7 }}>
                     <div>BROKER {reconciliation?.broker_name?.toUpperCase() || "—"}</div>
                     <div>CHECKED {reconciliation?.checked_at ? new Date(reconciliation.checked_at).toLocaleString("en-US") : "—"}</div>
                     <div>SOURCE {reconciliation?.source?.replace(/_/g, " ").toUpperCase() || "—"}</div>
@@ -336,7 +336,7 @@ export default function Guardrails() {
                   </div>
 
                   {reconMessage && (
-                    <div style={{ fontSize: 11, color: "var(--ink-dim)" }}>
+                    <div style={{ fontSize: 12, color: "var(--ink-dim)" }}>
                       {reconMessage}
                     </div>
                   )}
@@ -382,19 +382,19 @@ export default function Guardrails() {
               <tbody>
                 {historyError ? (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--red)", fontFamily: "var(--mono)", fontSize: 11 }}>
+                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--red)", fontFamily: "var(--mono)", fontSize: 12 }}>
                       {historyError}
                     </td>
                   </tr>
                 ) : history === null ? (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 11 }}>
+                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 12 }}>
                       LOADING…
                     </td>
                   </tr>
                 ) : history.length === 0 ? (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 11 }}>
+                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 12 }}>
                       NO GUARDRAIL EVENTS RECORDED YET
                     </td>
                   </tr>

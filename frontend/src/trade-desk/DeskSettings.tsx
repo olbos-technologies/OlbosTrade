@@ -28,7 +28,7 @@ export default function DeskSettings() {
 
       <section className="instrument-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
         <div className="panel-title">Trading style</div>
-        <p className="kicker" style={{ lineHeight: 1.6 }}>
+        <p className="kicker" style={{ lineHeight: 1.6, fontSize: 12 }}>
           Sets Autopilot entry floors (min confidence, daily caps, sizing).
           Balanced requires ~90% confidence — that is why ~75% top signals were
           blocked. Aggressive floors at 70%. Same OMS for every style.
@@ -38,7 +38,7 @@ export default function DeskSettings() {
 
       <section className="instrument-card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
         <div className="panel-title">Trade Desk version</div>
-        <p className="kicker" style={{ lineHeight: 1.6 }}>
+        <p className="kicker" style={{ lineHeight: 1.6, fontSize: 12 }}>
           Trade Desk 2.0 is the default. Turn it off to roll back to the legacy
           Trade Desk nav/pages. Same OMS either way — no execution-path change.
         </p>

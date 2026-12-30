@@ -69,7 +69,7 @@ function StatPill({ label, value }: { label: string; value: string }) {
   return (
     <div style={{
       background: "var(--bg-3)", borderRadius: 3, padding: "3px 8px",
-      fontFamily: "var(--mono)", fontSize: 9, display: "flex", gap: 5, alignItems: "center",
+      fontFamily: "var(--mono)", fontSize: 11, display: "flex", gap: 5, alignItems: "center",
     }}>
       <span style={{ color: "var(--ink-dim)", letterSpacing: "0.08em" }}>{label}</span>
       <span style={{ color: "var(--ink)", fontWeight: 600 }}>{value}</span>
@@ -133,7 +133,7 @@ function OptionsSignalGroup({
         }}>
           {action.replace("_", " ")}
         </span>
-        <span style={{ color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 11 }}>
+        <span style={{ color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 12 }}>
           ({signals.length})
         </span>
         <div style={{ flex: 1, height: 1, background: "var(--line-dim)" }} />
@@ -247,18 +247,18 @@ function RejectionRow({ sig }: { sig: OptionsSignal }) {
       className="instrument-card"
       style={{
         display: "flex", alignItems: "center", gap: 10,
-        padding: "7px 12px", fontFamily: "var(--mono)", fontSize: 11,
+        padding: "7px 12px", fontFamily: "var(--mono)", fontSize: 12,
       }}
     >
       <span className="ticker-symbol" style={{ color: "var(--ink)", fontWeight: 700, minWidth: 52 }}>{sig.ticker}</span>
       <span style={{
-        color: "var(--cyan)", fontSize: 9, letterSpacing: "0.06em",
+        color: "var(--cyan)", fontSize: 11, letterSpacing: "0.06em",
         textTransform: "uppercase", minWidth: 130,
       }}>
         {sig.strategy ? sig.strategy.replace(/_/g, " ") : "—"}
       </span>
       <span style={{ color: "var(--ink-dim)", flex: 1 }}>{sig.reason || "no signal"}</span>
-      <span style={{ color: "var(--ink-faint)", fontSize: 9, flexShrink: 0 }}>
+      <span style={{ color: "var(--ink-faint)", fontSize: 11, flexShrink: 0 }}>
         {new Date(sig.generated_at).toLocaleTimeString()}
       </span>
     </div>
@@ -338,7 +338,7 @@ export default function OptionsSignals() {
         <div style={{
           background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)",
           borderRadius: "var(--radius-control)", padding: "10px 14px",
-          fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)",
+          fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)",
         }}>
           {error}
         </div>

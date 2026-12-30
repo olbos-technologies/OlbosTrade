@@ -112,7 +112,7 @@ export default function CopilotQueue() {
           <button
             type="button"
             className="btn-ghost"
-            style={{ padding: "4px 10px", fontSize: 10, color: "var(--red)", borderColor: "rgba(239,68,68,0.4)" }}
+            style={{ padding: "4px 10px", fontSize: 12, color: "var(--red)", borderColor: "rgba(239,68,68,0.4)" }}
             onClick={() => setConfirmClear(true)}
           >
             Reject All
@@ -120,14 +120,14 @@ export default function CopilotQueue() {
         )}
         {confirmClear && (
           <>
-            <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)" }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
               Reject all {pending.length} pending?
             </span>
             <button
               type="button"
               className="btn-ghost"
               disabled={rejectingAll}
-              style={{ padding: "4px 10px", fontSize: 10, color: "var(--red)", borderColor: "rgba(239,68,68,0.5)" }}
+              style={{ padding: "4px 10px", fontSize: 12, color: "var(--red)", borderColor: "rgba(239,68,68,0.5)" }}
               onClick={rejectAll}
             >
               {rejectingAll ? "Rejecting…" : "Confirm"}
@@ -135,7 +135,7 @@ export default function CopilotQueue() {
             <button
               type="button"
               className="btn-ghost"
-              style={{ padding: "4px 10px", fontSize: 10 }}
+              style={{ padding: "4px 10px", fontSize: 12 }}
               onClick={() => setConfirmClear(false)}
             >
               Cancel
@@ -147,7 +147,7 @@ export default function CopilotQueue() {
             leaves the rows alone. Passing `refresh` directly here would hand
             the MouseEvent in as `showSkeleton` — truthy by accident rather
             than by choice. */}
-        <button type="button" className="btn-ghost" style={{ padding: "4px 10px", fontSize: 10 }}
+        <button type="button" className="btn-ghost" style={{ padding: "4px 10px", fontSize: 12 }}
                 onClick={() => refresh(true)}>
           Refresh
         </button>
@@ -158,7 +158,7 @@ export default function CopilotQueue() {
           style={{
             padding: "8px 16px",
             fontFamily: "var(--mono)",
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--red)",
             borderBottom: "1px solid var(--line-dim)",
           }}
@@ -174,7 +174,7 @@ export default function CopilotQueue() {
             textAlign: "center",
             fontFamily: "var(--mono)",
             color: "var(--ink-faint)",
-            fontSize: 11,
+            fontSize: 12,
           }}
         >
           Loading…
@@ -186,11 +186,11 @@ export default function CopilotQueue() {
             textAlign: "center",
             fontFamily: "var(--mono)",
             color: "var(--ink-faint)",
-            fontSize: 11,
+            fontSize: 12,
           }}
         >
           No pending approvals — queue is clear
-          <div style={{ marginTop: 8, fontSize: 10 }}>
+          <div style={{ marginTop: 8, fontSize: 11 }}>
             Switch to Copilot mode to route new signals here for approval.
           </div>
         </div>
@@ -266,7 +266,7 @@ export default function CopilotQueue() {
                       className="btn-t"
                       disabled={acting === s.id}
                       onClick={() => act(s.id, "approve")}
-                      style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.5)", fontSize: 11 }}
+                      style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.5)", fontSize: 12 }}
                     >
                       APPROVE
                     </button>
@@ -275,7 +275,7 @@ export default function CopilotQueue() {
                       className="btn-t danger"
                       disabled={acting === s.id}
                       onClick={() => act(s.id, "reject")}
-                      style={{ fontSize: 11 }}
+                      style={{ fontSize: 12 }}
                     >
                       REJECT
                     </button>
@@ -305,7 +305,7 @@ export default function CopilotQueue() {
               textAlign: "center",
               fontFamily: "var(--mono)",
               color: "var(--ink-faint)",
-              fontSize: 11,
+              fontSize: 12,
             }}
           >
             NO AUDIT HISTORY
@@ -325,7 +325,7 @@ export default function CopilotQueue() {
                 const ts = e.executed_at || e.rejected_at;
                 return (
                   <tr key={e.signal_id || i}>
-                    <td className="mono" style={{ fontSize: 10, color: "var(--ink-dim)" }}>
+                    <td className="mono" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
                       {ts ? new Date(ts).toLocaleString() : "—"}
                     </td>
                     <td className="mono" style={{ color: "var(--ink)" }}>
@@ -334,16 +334,16 @@ export default function CopilotQueue() {
                     <td>
                       <Badge kind="tag" tone="var(--ink-dim)">{e.asset_type?.toUpperCase() || "EQ"}</Badge>
                     </td>
-                    <td className="mono" style={{ fontSize: 10 }}>
+                    <td className="mono" style={{ fontSize: 12 }}>
                       {e.action || e.strategy || "—"}
                     </td>
-                    <td className="mono" style={{ fontSize: 10, color: "var(--amber)" }}>
+                    <td className="mono" style={{ fontSize: 12, color: "var(--amber)" }}>
                       {e.executed_by || e.approved_by || e.rejected_by || "—"}
                     </td>
                     <td>
                       <Badge kind="tag" tone={lifecycleColor(life)}>{lifecycleLabel(life)}</Badge>
                     </td>
-                    <td className="mono" style={{ fontSize: 10, color: "var(--ink-dim)", maxWidth: 220 }}>
+                    <td className="mono" style={{ fontSize: 12, color: "var(--ink-dim)", maxWidth: 220 }}>
                       {e.reason || "—"}
                     </td>
                   </tr>

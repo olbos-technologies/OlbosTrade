@@ -77,7 +77,7 @@ export default function WelcomeBanner({ onDismiss }: { onDismiss: () => void }) 
                 <input type="radio" name="experience-level" value={option.id} checked={level === option.id} onChange={() => choose(option.id)} />
                 <span style={{ fontSize: 13, fontWeight: 650, color: "var(--ink)" }}>{option.label}</span>
               </div>
-              <div style={{ fontSize: 11, lineHeight: 1.5, color: "var(--ink-dim)", marginTop: 6 }}>{option.description}</div>
+              <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--ink-dim)", marginTop: 6 }}>{option.description}</div>
             </label>
           ))}
         </div>

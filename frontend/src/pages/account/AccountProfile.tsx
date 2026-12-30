@@ -39,7 +39,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       display: "flex", justifyContent: "space-between", gap: 16,
       padding: "9px 0", borderBottom: "1px solid var(--line-dim)",
     }}>
-      <span style={{ fontFamily: MONO, fontSize: 11, color: "var(--ink-dim)",
+      <span style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-dim)",
                      textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</span>
       <span style={{ fontFamily: MONO, fontSize: 12 }}>{children}</span>
     </div>
@@ -67,8 +67,8 @@ export default function AccountProfile() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div className="panel-title" style={{ marginBottom: 10 }}>Profile</div>
 
-      {loading && <div style={{ fontFamily: MONO, fontSize: 11, color: "var(--ink-faint)" }}>loading…</div>}
-      {error && <div role="alert" style={{ fontFamily: MONO, fontSize: 11, color: "var(--red)" }}>{error}</div>}
+      {loading && <div style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-faint)" }}>loading…</div>}
+      {error && <div role="alert" style={{ fontFamily: MONO, fontSize: 12, color: "var(--red)" }}>{error}</div>}
 
       {user && (
         <>
@@ -90,7 +90,7 @@ export default function AccountProfile() {
                   <Row key={row.feature} label={row.feature}>{row.limit}</Row>
                 ))}
               </div>
-              <div style={{ marginTop: 10, fontFamily: MONO, fontSize: 10.5,
+              <div style={{ marginTop: 10, fontFamily: MONO, fontSize: 11,
                             color: "var(--ink-faint)", lineHeight: 1.6 }}>
                 Plan changes are made by hand — there is no billing in the app.
                 Ask the operator to move you between plans.

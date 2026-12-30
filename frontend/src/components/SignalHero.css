@@ -26,7 +26,7 @@
 }
 .signal-hero__sub { margin: 0; font: 400 13px var(--sans); color: var(--ink-dim); }
 .signal-hero__headline { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.signal-hero__headline small { font: 600 11px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-dim); }
+.signal-hero__headline small { font: 600 12px var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-dim); }
 .signal-hero__headline strong { font: 700 clamp(28px, 8vw, 42px)/1.05 var(--sans); color: var(--ink); }
 .signal-hero__headline span { font: 400 12px var(--sans); color: var(--ink-dim); }
 .signal-hero__foot { margin: 4px 0 0; font: 400 12px var(--sans); color: var(--ink-faint); }

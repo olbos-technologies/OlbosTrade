@@ -102,19 +102,19 @@ export default function Backtest() {
             display: "flex", alignItems: "center", justifyContent: "center",
           }}>
             {error
-              ? <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+              ? <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
                   ⚠ {error}
                 </span>
               : loading || status === "queued" || status === "running"
-              ? <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)" }}>
+              ? <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--amber)" }}>
                   RUNNING BACKTEST… ({status || "starting"})
                 </span>
               : status === "failed"
-              ? <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+              ? <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
                   ⚠ BACKTEST FAILED — {results?.error || "see server logs"}
                 </span>
               : done
-              ? <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--cyan)" }}>
+              ? <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--cyan)" }}>
                   BACKTEST COMPLETE — {results.total_trades ?? 0} TRADES
                 </span>
               : <span style={{ fontSize: 12, color: "var(--ink-dim)" }}>

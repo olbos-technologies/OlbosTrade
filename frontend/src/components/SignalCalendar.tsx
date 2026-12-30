@@ -56,7 +56,7 @@ function outcomeLabel(o: string | null): string {
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="mono" style={{ fontSize: 9, color: "var(--ink-faint)", letterSpacing: "0.08em" }}>
+      <div className="mono" style={{ fontSize: 11, color: "var(--ink-faint)", letterSpacing: "0.08em" }}>
         {label}
       </div>
       <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: tone ?? "var(--ink)" }}>
@@ -75,18 +75,18 @@ function PickRow({ p }: { p: Pick }) {
         borderBottom: "1px solid var(--line-dim)", flexWrap: "wrap",
       }}
     >
-      <span className="mono" style={{ fontSize: 10, color: "var(--ink-faint)", width: 16 }}>
+      <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)", width: 16 }}>
         {p.rank}
       </span>
       <span className="mono" style={{ fontWeight: 700, minWidth: 56 }}>{p.ticker}</span>
-      <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
+      <span className="mono" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
         OPP {p.opportunity_score ?? "—"}
       </span>
       <div style={{ flex: 1 }} />
       <span
         className="mono"
         style={{
-          fontSize: 9, padding: "2px 7px", borderRadius: 3,
+          fontSize: 11, padding: "2px 7px", borderRadius: 3,
           color: tone, border: `1px solid ${tint(tone, 0.333)}`, whiteSpace: "nowrap",
         }}
       >
@@ -100,13 +100,13 @@ function PickRow({ p }: { p: Pick }) {
 function Side({ label, picks, tone }: { label: string; picks: Pick[]; tone: string }) {
   return (
     <div style={{ minWidth: 0, flex: "1 1 260px" }}>
-      <div className="mono" style={{ fontSize: 10, fontWeight: 700, color: tone, marginBottom: 4 }}>
+      <div className="mono" style={{ fontSize: 11, fontWeight: 700, color: tone, marginBottom: 4 }}>
         {label}
       </div>
       {picks.length === 0 ? (
         // A side with nothing is a real outcome — the desk ranked nothing that
         // way — and says so rather than showing an empty box.
-        <div style={{ fontSize: 11, color: "var(--ink-faint)", padding: "8px 0" }}>
+        <div style={{ fontSize: 12, color: "var(--ink-faint)", padding: "8px 0" }}>
           none ranked
         </div>
       ) : (
@@ -176,7 +176,7 @@ export default function SignalCalendar({ days = 30 }: { days?: number }) {
             tone={s?.hit_rate_pct != null && s.hit_rate_pct >= 50 ? "var(--green)" : "var(--amber)"}
           />
         </div>
-        <div style={{ marginTop: 10, fontSize: 11, color: "var(--ink-faint)", lineHeight: 1.6 }}>
+        <div style={{ marginTop: 10, fontSize: 12, color: "var(--ink-faint)", lineHeight: 1.6 }}>
           Frozen at 10:00 ET each trading day and never rewritten — these are the
           picks as they stood when you could have acted, not the best-scoring
           version of each found afterwards. Hit rate counts resolved signals

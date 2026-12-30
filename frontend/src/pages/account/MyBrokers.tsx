@@ -33,7 +33,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return (
     <label style={{ display: "block", marginBottom: 12 }}>
       <span style={{
-        display: "block", fontFamily: MONO, fontSize: 10.5, color: "var(--ink-dim)",
+        display: "block", fontFamily: MONO, fontSize: 11, color: "var(--ink-dim)",
         textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 5,
       }}>{label}</span>
       {children}
@@ -121,7 +121,7 @@ function ConnectionRow({ conn, onChanged, onError }: {
             </Badge>
           )}
         </div>
-        <div style={{ fontFamily: MONO, fontSize: 10.5, color: "var(--ink-faint)", marginTop: 3 }}>
+        <div style={{ fontFamily: MONO, fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>
           {conn.label ? `${conn.label} · ` : ""}
           key ••••{conn.key_last4 || "????"} · last checked {when(conn.last_verified_at)}
         </div>
@@ -227,7 +227,7 @@ export default function MyBrokers() {
         <div style={{
           maxWidth: 560, marginBottom: 16, padding: "10px 12px",
           borderLeft: "2px solid var(--amber)", background: "rgba(245,158,11,0.06)",
-          fontFamily: MONO, fontSize: 11, color: "var(--ink-dim)", lineHeight: 1.65,
+          fontFamily: MONO, fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.65,
         }}>
           Your keys are stored encrypted, but orders are still placed through the
           platform account. Connecting here does not route your trades to your own
@@ -239,7 +239,7 @@ export default function MyBrokers() {
       <summary style={{ marginBottom: 12, cursor: "pointer" }}>Advanced: connect with API keys</summary>
       <form onSubmit={submit} className="instrument-card"
             style={{ maxWidth: 560, padding: "14px 16px", marginBottom: 20 }}>
-        <div style={{ fontFamily: MONO, fontSize: 11, color: "var(--ink-dim)",
+        <div style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-dim)",
                       lineHeight: 1.65, marginBottom: 12 }}>
           Connect an Alpaca account with an API key pair from the Alpaca
           dashboard. Interactive Brokers needs a dedicated gateway session per
@@ -278,13 +278,13 @@ export default function MyBrokers() {
         </Button>
 
         {error && (
-          <div role="alert" style={{ marginTop: 10, fontFamily: MONO, fontSize: 11,
+          <div role="alert" style={{ marginTop: 10, fontFamily: MONO, fontSize: 12,
                                      color: "var(--red)", lineHeight: 1.6 }}>
             {error}
           </div>
         )}
         {notice && (
-          <div role="status" style={{ marginTop: 10, fontFamily: MONO, fontSize: 11,
+          <div role="status" style={{ marginTop: 10, fontFamily: MONO, fontSize: 12,
                                       color: "var(--green)", lineHeight: 1.6 }}>
             {notice}
           </div>
@@ -295,11 +295,11 @@ export default function MyBrokers() {
       <div className="panel-title" style={{ marginBottom: 8 }}>Connected accounts</div>
       <div className="instrument-card" style={{ maxWidth: 560, padding: "4px 16px" }}>
         {loading && (
-          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 11,
+          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 12,
                         color: "var(--ink-faint)" }}>loading…</div>
         )}
         {!loading && connections.length === 0 && (
-          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 11,
+          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 12,
                         color: "var(--ink-faint)" }}>
             No broker accounts connected yet.
           </div>

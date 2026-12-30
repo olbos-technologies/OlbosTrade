@@ -156,14 +156,14 @@ export default function ManualTradePanel() {
       </div>
 
       {overSized && (
-        <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)" }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
           {shares.toLocaleString()} shares exceeds the {MAX_SHARES.toLocaleString()}-share sanity limit for this panel.
         </div>
       )}
 
       {/* Review echo — built from the same state as the request body, so it
           cannot drift from what's actually submitted. */}
-      <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
+      <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)" }}>
         About to submit:{" "}
         <b style={{ color: "var(--ink)" }}>
           {action} {shares.toLocaleString()} {tickerClean || "—"} @{" "}
@@ -180,14 +180,14 @@ export default function ManualTradePanel() {
       />
 
       {error && (
-        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>{error}</div>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>{error}</div>
       )}
 
       {result && lifecycle && (
         <div className="instrument-card" style={{
           padding: "10px 12px",
           border: `1px solid ${tint(lifecycleColor(lifecycle), 0.251)}`, borderLeft: `2px solid ${lifecycleColor(lifecycle)}`,
-          fontFamily: "var(--mono)", fontSize: 11,
+          fontFamily: "var(--mono)", fontSize: 12,
         }}>
           <div style={{ color: lifecycleColor(lifecycle), fontWeight: 600, marginBottom: 4 }}>
             {lifecycleLabel(lifecycle)}

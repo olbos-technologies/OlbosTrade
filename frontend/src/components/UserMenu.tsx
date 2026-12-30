@@ -97,7 +97,7 @@ export default function UserMenu({ opens = "up" }: { opens?: "up" | "down" } = {
           background: open ? "var(--bg-4)" : "transparent",
           border: "1px solid var(--line-dim)",
           color: "var(--ink-dim)", cursor: "pointer",
-          fontFamily: "var(--mono)", fontSize: 10, letterSpacing: "0.06em",
+          fontFamily: "var(--mono)", fontSize: 12, letterSpacing: "0.06em",
           maxWidth: 180,
         }}
       >
@@ -125,12 +125,12 @@ export default function UserMenu({ opens = "up" }: { opens?: "up" | "down" } = {
           }}
         >
           <div style={{
-            fontSize: 11, color: "var(--ink)", wordBreak: "break-all", lineHeight: 1.4,
+            fontSize: 12, color: "var(--ink)", wordBreak: "break-all", lineHeight: 1.4,
           }}>
             {user.email}
           </div>
           <div style={{
-            fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.08em",
+            fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.08em",
             textTransform: "uppercase", color: "var(--ink-faint)",
           }}>
             {user.tier} tier
@@ -146,7 +146,7 @@ export default function UserMenu({ opens = "up" }: { opens?: "up" | "down" } = {
               that the operator has since signed back in over. */}
           {logoutWarning && (
             <div role="status" style={{
-              fontSize: 10, lineHeight: 1.4, color: AMBER,
+              fontSize: 11, lineHeight: 1.4, color: AMBER,
               border: `1px solid ${tint(AMBER, 0.333)}`, background: tint(AMBER, 0.08),
               borderRadius: 4, padding: "6px 8px",
             }}>
@@ -175,7 +175,7 @@ export default function UserMenu({ opens = "up" }: { opens?: "up" | "down" } = {
               height: 36, borderRadius: "var(--radius-control)",
               border: "1px solid var(--line-dim)", background: "var(--bg-3)",
               color: "var(--ink)", cursor: busy ? "progress" : "pointer",
-              fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.06em",
+              fontFamily: "var(--mono)", fontSize: 12, letterSpacing: "0.06em",
               textTransform: "uppercase",
             }}
           >

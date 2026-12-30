@@ -30,7 +30,7 @@ const usd = (n: number) =>
 function Cell({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
   return (
     <div style={{ minWidth: 0 }}>
-      <div style={{ fontFamily: "var(--sans)", fontSize: 9.5, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--ink-faint)", marginBottom: 2 }}>
+      <div style={{ fontFamily: "var(--sans)", fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--ink-faint)", marginBottom: 2 }}>
         {label}
       </div>
       <div className="mono" style={{ fontSize: 12.5, fontWeight: 600, color: tone || "var(--ink)" }}>
@@ -75,7 +75,7 @@ function FlowCard({ row, onPickTicker }: { row: FlowRow; onPickTicker: (t: strin
             {row.ticker}
           </button>
           <span style={{
-            fontFamily: "var(--sans)", fontSize: 10.5, fontWeight: 600, letterSpacing: "0.04em",
+            fontFamily: "var(--sans)", fontSize: 11, fontWeight: 600, letterSpacing: "0.04em",
             padding: "2px 7px", borderRadius: 3, color: tone,
             background: isCall ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)",
             border: `1px solid ${tint(tone, 0.333)}`,
@@ -83,22 +83,22 @@ function FlowCard({ row, onPickTicker }: { row: FlowRow; onPickTicker: (t: strin
             {row.type}
           </span>
           {row.dte != null && (
-            <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>{row.dte}d</span>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>{row.dte}d</span>
           )}
         </div>
         <div style={{ textAlign: "right", flexShrink: 0 }}>
           <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: tone }}>{usd(row.premium)}</div>
-          <div style={{ fontFamily: "var(--sans)", fontSize: 9, color: "var(--ink-faint)" }}>est. premium</div>
+          <div style={{ fontFamily: "var(--sans)", fontSize: 11, color: "var(--ink-faint)" }}>est. premium</div>
         </div>
       </div>
 
       {/* Signal row: sentiment + the unusual-activity basis */}
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontFamily: "var(--sans)", fontSize: 11, color: "var(--ink-dim)", textTransform: "capitalize" }}>
+        <span style={{ fontFamily: "var(--sans)", fontSize: 12, color: "var(--ink-dim)", textTransform: "capitalize" }}>
           {row.sentiment}
         </span>
         <Badge kind="tag" tone="var(--amber)" style={{
-          fontSize: 9.5, letterSpacing: "0.04em",
+          fontSize: 11, letterSpacing: "0.04em",
           border: "1px solid rgba(245,158,11,0.4)",
           borderRadius: 2, padding: "1px 6px", opacity: 1,
         }}>
@@ -193,7 +193,7 @@ export default function OptionsFlow() {
           <p className="page-header__sub">Free snapshot · volume ≫ open interest · not a real-time OPRA tape</p>
         </div>
         {totalCount > 0 && (
-          <div style={{ display: "flex", gap: 16, fontFamily: "var(--mono)", fontSize: 11 }}>
+          <div style={{ display: "flex", gap: 16, fontFamily: "var(--mono)", fontSize: 12 }}>
             <span style={{ color: "var(--green)" }}>CALLS {callCount} · {callPct}% · {usd(callPremium)}</span>
             <span style={{ color: "var(--red)" }}>PUTS {putCount} · {putPct}% · {usd(putPremium)}</span>
           </div>
@@ -241,7 +241,7 @@ export default function OptionsFlow() {
         <div style={{ display: "flex", gap: 6 }}>
           {(["all", "call", "put"] as const).map(f => (
             <Button selector key={f} active={f === typeFilter}
-              style={{ padding: "2px 10px", fontSize: 10 }} onClick={() => setTypeFilter(f)}>
+              style={{ padding: "2px 10px", fontSize: 12 }} onClick={() => setTypeFilter(f)}>
               {f === "all" ? "ALL" : f === "call" ? "CALLS" : "PUTS"}
             </Button>
           ))}
@@ -249,12 +249,12 @@ export default function OptionsFlow() {
       </div>
 
       {(topCalls.length > 0 || topPuts.length > 0) && (
-        <div style={{ display: "flex", gap: 28, marginBottom: 14, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 11 }}>
+        <div style={{ display: "flex", gap: 28, marginBottom: 14, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 12 }}>
           {topCalls.length > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ color: "var(--ink-faint)", fontSize: 9.5, letterSpacing: "0.08em" }}>TOP CALLS</span>
+              <span style={{ color: "var(--ink-faint)", fontSize: 11, letterSpacing: "0.08em" }}>TOP CALLS</span>
               {topCalls.map(([tk, premium], i) => (
-                <Button key={tk} style={{ padding: "2px 8px", fontSize: 10.5, color: "var(--green)" }}
+                <Button key={tk} style={{ padding: "2px 8px", fontSize: 12, color: "var(--green)" }}
                   onClick={() => pickTicker(tk)}>
                   {i + 1}. {tk} {usd(premium)}
                 </Button>
@@ -263,9 +263,9 @@ export default function OptionsFlow() {
           )}
           {topPuts.length > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ color: "var(--ink-faint)", fontSize: 9.5, letterSpacing: "0.08em" }}>TOP PUTS</span>
+              <span style={{ color: "var(--ink-faint)", fontSize: 11, letterSpacing: "0.08em" }}>TOP PUTS</span>
               {topPuts.map(([tk, premium], i) => (
-                <Button key={tk} style={{ padding: "2px 8px", fontSize: 10.5, color: "var(--red)" }}
+                <Button key={tk} style={{ padding: "2px 8px", fontSize: 12, color: "var(--red)" }}
                   onClick={() => pickTicker(tk)}>
                   {i + 1}. {tk} {usd(premium)}
                 </Button>

@@ -40,7 +40,7 @@ export function verdict(c: Scorecard): { title: string; why: string } {
 }
 
 const note: React.CSSProperties = { fontSize: 12, lineHeight: 1.5, color: "var(--ink-dim)", margin: "4px 0 0" };
-const tick = { fill: "var(--ink-dim)", fontSize: 11 };
+const tick = { fill: "var(--ink-dim)", fontSize: 12 };
 const swatch = (color: string, dashed = false) => (
   <span aria-hidden style={{ display: "inline-block", width: 16, borderTop: `2px ${dashed ? "dashed" : "solid"} ${color}`, verticalAlign: "middle", marginRight: 6 }} />
 );

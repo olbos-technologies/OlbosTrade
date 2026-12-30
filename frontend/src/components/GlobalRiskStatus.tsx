@@ -108,8 +108,8 @@ function Chip({
         order,
         display: "inline-flex",
         alignItems: "center",
-        gap: compact ? 4 : 6,
-        padding: compact ? "3px 7px" : "3px 9px",
+        gap: compact ? 3 : 6,
+        padding: compact ? "3px 4px" : "3px 9px",
         border: `1px solid ${tint(tone, 0.333)}`,
         borderRadius: 3,
         background: "var(--bg-3)",
@@ -117,10 +117,10 @@ function Chip({
         flexShrink: 0,
       }}
     >
-      <span className="mono" style={{ color: "var(--ink-faint)", fontSize: 9, letterSpacing: compact ? "0.04em" : "0.08em" }}>
+      <span className="mono" style={{ color: "var(--ink-faint)", fontSize: 11, letterSpacing: compact ? 0 : "0.08em" }}>
         {label}
       </span>
-      <span className="mono" style={{ color: tone, fontSize: compact ? 10 : 10.5, fontWeight: 700 }}>
+      <span className="mono" style={{ color: tone, fontSize: 11, fontWeight: 700 }}>
         {value}
       </span>
     </div>
@@ -345,14 +345,14 @@ export default function GlobalRiskStatus() {
             display: "inline-flex",
             alignItems: "center",
             gap: 6,
-            padding: "3px 9px",
+            padding: "3px 4px",
             border: "1px solid var(--line)",
             borderRadius: 3,
             background: "var(--bg-3)",
             color: "var(--ink-faint)",
             fontFamily: "var(--mono)",
-            fontSize: 9,
-            letterSpacing: "0.08em",
+            fontSize: 12,
+            letterSpacing: 0,
             whiteSpace: "nowrap",
             cursor: "pointer",
             touchAction: "manipulation",

@@ -35,7 +35,7 @@ export default function EquityDesk() {
           {symbol}
         </span>
         <div style={{ flex: 1 }} />
-        <button type="button" className="btn-ghost" style={{ padding: "4px 10px", fontSize: 10 }} onClick={reset}>
+        <button type="button" className="btn-ghost" style={{ padding: "4px 10px", fontSize: 12 }} onClick={reset}>
           Reset panels
         </button>
       </div>

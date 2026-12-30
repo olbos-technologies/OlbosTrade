@@ -102,7 +102,7 @@ export default function ProPortfolioInsights({
     <section aria-label="Pro portfolio analytics" style={{ margin: "0 12px 12px" }}>
       <div style={{ marginBottom: 8, display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
         <h2 style={{ margin: 0, fontSize: 14, color: "var(--ink)", fontFamily: "var(--sans)" }}>Portfolio Intelligence</h2>
-        <span style={{ ...muted, fontSize: 10 }}>READ-ONLY · POSITION DATA</span>
+        <span style={{ ...muted, fontSize: 11 }}>READ-ONLY · POSITION DATA</span>
       </div>
       <div role="status" style={{ ...muted, marginBottom: 10, padding: "8px 10px", border: "1px solid var(--line-dim)", borderRadius: 6, background: "var(--bg-3)" }}>
         {coverage === null ? "Position coverage unavailable — portfolio source could not be verified."
@@ -120,7 +120,7 @@ export default function ProPortfolioInsights({
               <p style={{ ...muted, marginTop: 0 }}>Largest absolute position-level unrealized P&L; not a realized P&L waterfall.</p>
               {top.map((p, index) => (
                 <div key={`${p.symbol}-${index}`} style={{ marginBottom: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 11, color: "var(--ink)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12, color: "var(--ink)" }}>
                     <span>{p.symbol}{!p.tracked ? " · Untracked" : ""}</span>
                     <span style={{ color: pnlColor(p.pnl), fontVariantNumeric: "tabular-nums" }}>{usd(p.pnl)}</span>
                   </div>
@@ -146,7 +146,7 @@ export default function ProPortfolioInsights({
                   <p style={{ ...muted, marginTop: 0 }}>Share of modeled risk dollars, not market value or capital allocation.</p>
                   {entries.sort((a, b) => b[1] - a[1]).map(([sector, risk]) => (
                     <div key={sector} style={{ marginBottom: 9 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, color: "var(--ink)", fontSize: 11 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, color: "var(--ink)", fontSize: 12 }}>
                         <span>{sector}</span>
                         <span style={{ fontVariantNumeric: "tabular-nums" }}>{(risk / total * 100).toFixed(1)}%</span>
                       </div>
@@ -155,7 +155,7 @@ export default function ProPortfolioInsights({
                       </div>
                     </div>
                   ))}
-                  <p style={{ ...muted, fontSize: 10, marginBottom: 0 }}>
+                  <p style={{ ...muted, fontSize: 12, marginBottom: 0 }}>
                     Classification coverage: {typeof heat?.sector_classified_pct === "number" ? `${heat.sector_classified_pct.toFixed(1)}%` : "unknown"}.
                     {heat?.heat_overstated ? " Some risk values use notional without a verified stop, so exposure may be overstated." : ""}
                     {" "}These DB-tracked exposures may not include every broker holding.
@@ -170,12 +170,12 @@ export default function ProPortfolioInsights({
             : <>
               <p style={{ ...muted, marginTop: 0 }}>Historical return correlations · {correlations.lookback_days ?? "—"}-day lookback</p>
               <div style={{ overflowX: "auto" }}>
-                <table aria-label="Portfolio correlation matrix" style={{ borderCollapse: "separate", borderSpacing: 3, fontSize: 10, fontVariantNumeric: "tabular-nums" }}>
+                <table aria-label="Portfolio correlation matrix" style={{ borderCollapse: "separate", borderSpacing: 3, fontSize: 11, fontVariantNumeric: "tabular-nums" }}>
                   <thead><tr><th scope="col"></th>{(symbols as string[]).map((s, i) => <th scope="col" key={i} style={{ padding: 5 }}>{s}</th>)}</tr></thead>
                   <tbody>{(matrix as number[][]).map((row, i) => <tr key={i}><th scope="row" style={{ padding: 5 }}>{(symbols as string[])[i]}</th>{row.map((v, j) => <td key={j} title={`${(symbols as string[])[i]} / ${(symbols as string[])[j]}: ${v.toFixed(2)}`} style={{ textAlign: "center", minWidth: 34, padding: 6, background: v > 0.5 ? "rgba(245,158,11,0.34)" : v < -0.5 ? "rgba(34,211,238,0.24)" : "var(--bg-3)", color: "var(--ink)", borderRadius: 3 }}>{v.toFixed(2)}</td>)}</tr>)}</tbody>
                 </table>
               </div>
-              <p style={{ ...muted, fontSize: 10 }}>{correlations.excluded_symbols?.length || 0} symbols excluded from analysis. Correlation is not a forecast.</p>
+              <p style={{ ...muted, fontSize: 12 }}>{correlations.excluded_symbols?.length || 0} symbols excluded from analysis. Correlation is not a forecast.</p>
             </>}
         </Panel>
       </div>
