@@ -5,7 +5,7 @@ Analytics API routes — performance breakdown by trading mode.
 import uuid
 from datetime import date
 from typing import Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from starlette.requests import HTTPConnection
 
 from app.api.scope_deps import scope_or_401
@@ -13,7 +13,9 @@ from app.core.database import AsyncSessionLocal
 from app.services.mode_analytics import ModeAnalyticsEngine, ModeTrade
 from app.services.trade_scope import owned_by
 from app.core.config import settings
+from app.utils.logger import get_logger
 
+logger = get_logger(__name__)
 router = APIRouter()
 engine = ModeAnalyticsEngine(starting_capital=settings.starting_capital)
 
@@ -211,6 +213,32 @@ async def get_performance(conn: HTTPConnection):
                 **compute_performance([], settings.starting_capital)}
 
     return compute_performance(rows, settings.starting_capital)
+
+
+@router.get("/spy-scorecard")
+async def get_spy_scorecard(conn: HTTPConnection):
+    """The desk's measured result beside the same money held in SPY — see services/spy_scorecard.py.
+
+    The account history has no owner column: it is the one broker account the desk trades. So it is shown only to the
+    operator that account belongs to, and refused to any other signed-in user. A side that cannot be read is an error,
+    never a flat line.
+    """
+    from app.services import spy_scorecard
+    from app.services.trade_scope import AmbiguousOwner, autonomous_scope
+
+    async with AsyncSessionLocal() as session:
+        org_id = await scope_or_401(session, conn)
+        try:
+            operator = await autonomous_scope(session)
+        except AmbiguousOwner:
+            raise HTTPException(403, "No operator is designated for this account")
+        if org_id != operator:
+            raise HTTPException(403, "This is the operator's account")
+        try:
+            return await spy_scorecard.load(session, org_id)
+        except Exception as exc:
+            logger.warning("SPY scorecard unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
+            raise HTTPException(503, "The account history or the SPY prices could not be read")
 
 
 def _bucket_by_score(trades: list) -> dict:

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { Panel, Sparkline } from "../components/ui";
+import SpyScorecard from "../components/SpyScorecard";
 import { tint } from "../utils/tint";
 
 interface ModeStats {
@@ -124,6 +125,15 @@ function ModeCard({ modeKey, s, isBest }: { modeKey: string; s: ModeStats; isBes
 }
 
 export default function ModeAnalytics() {
+  return (
+    <div style={{ overflowY: "auto", height: "100%", display: "flex", flexDirection: "column" }}>
+      <div style={{ padding: "16px 16px 0" }}><SpyScorecard /></div>
+      <ModeBreakdown />
+    </div>
+  );
+}
+
+function ModeBreakdown() {
   const [data, setData]     = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [scoreData, setScore] = useState<any>(null);
@@ -139,14 +149,14 @@ export default function ModeAnalytics() {
   }, []);
 
   if (loading) return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%",
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 160,
       fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
       LOADING ANALYTICS...
     </div>
   );
 
   if (error) return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%",
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 160,
       flexDirection: "column", gap: 12 }}>
       <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>FAILED TO LOAD ANALYTICS</span>
       <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
@@ -156,7 +166,7 @@ export default function ModeAnalytics() {
   );
 
   if (!data || data.total_trades === 0) return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%",
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 160,
       flexDirection: "column", gap: 12 }}>
       <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--cyan)" }}>NO TRADE DATA</span>
       <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
@@ -168,7 +178,7 @@ export default function ModeAnalytics() {
   const active = ORDER.filter(k => data.modes[k]);
 
   return (
-    <div style={{ overflowY: "auto", height: "100%", padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
+    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
 
       {/* Portfolio rec */}
       {data.recommendation && (

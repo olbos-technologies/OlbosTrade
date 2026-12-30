@@ -337,6 +337,8 @@ export const api = {
   rejectAllPending:    () => request("/api/trade-desk/reject-all", { method: "POST" }),
   getExecutionLog:     () => request("/api/trade-desk/execution-log"),
 
+  getSpyScorecard: () => request<import("../components/SpyScorecard").Scorecard>("/api/analytics/spy-scorecard"),
+
   // ── Mode Analytics ──────────────────────────────────────────────────────────
   getModeAnalytics: (params?: { date_from?: string; date_to?: string }) => {
     const q = params ? "?" + new URLSearchParams(params as any).toString() : "";

@@ -362,6 +362,7 @@ jobs:
             tests/test_trade_scope_entry_pg.py \
             tests/test_trades_route_isolation_pg.py \
             tests/test_worker_scope_pg.py \
+            tests/test_spy_scorecard_pg.py \
             tests/test_postgres_broker_execution_ledger.py \
             tests/test_postgres_broker_fill_concurrency.py \
             tests/test_postgres_execution_recovery.py \
