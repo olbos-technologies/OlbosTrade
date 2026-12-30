@@ -16,8 +16,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useIsMobile } from "../hooks/useIsMobile";
-import { useIsCustomer } from "../auth/useIsCustomer";
-import { CUSTOMER_PANELS, customerLayout } from "../utils/customerMode";
+import { useCustomerFeatures } from "../auth/useIsCustomer";
+import { customerLayout, customerPanels } from "../utils/customerMode";
 import ErrorBoundary from "../components/ErrorBoundary";
 import ChartPanel from "../workspace/ChartPanel";
 import Splitter from "../workspace/Splitter";
@@ -61,10 +61,10 @@ function Slot({ label, value, panels, onPick, children }: {
 
 export default function ProWorkspace() {
   const isMobile = useIsMobile(900);
-  const customer = useIsCustomer();
-  const panels: readonly PanelId[] = customer ? CUSTOMER_PANELS : PANEL_IDS;
+  const features = useCustomerFeatures();
+  const panels: readonly PanelId[] = features ? customerPanels(features) : PANEL_IDS;
   const [saved, setLayout] = useState<DockLayout>(() => loadLayout(browserStorage()));
-  const layout = customer ? customerLayout(saved) : saved;
+  const layout = features ? customerLayout(saved, features) : saved;
   const [symbol, setSymbol] = useState<string>(initialSymbol);
   const [draft, setDraft] = useState("");
   const [badSymbol, setBadSymbol] = useState(false);

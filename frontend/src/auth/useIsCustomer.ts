@@ -1,3 +1,4 @@
+import type { Features } from "../utils/customerMode";
 import { useAuthOptional } from "./AuthContext";
 
 /**
@@ -7,6 +8,13 @@ import { useAuthOptional } from "./AuthContext";
  * state on screen. Hiding those from the operator by mistake is worse than showing a customer controls the server refuses anyway.
  */
 export function useIsCustomer(): boolean {
+  return useCustomerFeatures() !== null;
+}
+
+const NONE: Features = {};
+
+/** What this customer's plan includes, or null for anybody who is not known to be a customer. */
+export function useCustomerFeatures(): Features | null {
   const auth = useAuthOptional();
-  return auth?.phase === "signed-in" && auth.user?.operator === false;
+  return auth?.phase === "signed-in" && auth.user?.operator === false ? auth.user.features ?? NONE : null;
 }

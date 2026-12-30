@@ -15,6 +15,8 @@ export interface AuthUser {
   tier: Tier;
   /** Whether this user owns the desk. null or absent: the server could not tell. */
   operator?: boolean | null;
+  /** Per feature: "open", the plan it needs, or "later" (not offered yet). From backend/app/services/features.py. */
+  features?: Record<string, string>;
 }
 
 export interface AuthStatus {

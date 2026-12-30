@@ -66,7 +66,7 @@ export const BOTTOM_NAV_ITEMS: BottomNavItem[] = [
 ];
 
 const byKey = (key: string) => BOTTOM_NAV_ITEMS.find((i) => i.key === key)!;
-/** A customer's tabs: the pages in CUSTOMER_PAGES, none of the desk. */
+/** A customer's tabs, before the ones their plan lacks are left out. None of the desk. */
 export const CUSTOMER_BOTTOM_NAV_ITEMS: BottomNavItem[] = [
   byKey("markets:chart"),
   { key: "journal", label: "Journal", icon: <Icon><path d="M6 3h12v18H6z" /><path d="M9 8h6M9 12h6" /></Icon> },
