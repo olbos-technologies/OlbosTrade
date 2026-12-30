@@ -31,6 +31,7 @@ from sqlalchemy.pool import NullPool
 import app.models.organization  # noqa: F401  (resolves the organizations FK target)
 import app.models.trade         # noqa: F401  (resolves the trades FK target)
 from app.models.journal_entry import JournalEntry
+from app.models.manual_trade import ManualTrade
 
 TEST_DB_URL = os.getenv("OLBOS_TEST_DATABASE_URL")
 
@@ -55,7 +56,7 @@ async def sessions():
         # A minimal organizations table so the model's foreign key resolves.
         # The full organization/user graph is covered by
         # test_organization_service; what is under test here is the SCOPING.
-        await conn.execute(text("DROP TABLE IF EXISTS journal_entries"))
+        await conn.execute(text("DROP TABLE IF EXISTS manual_trades, journal_entries"))
         await conn.execute(text("DROP TABLE IF EXISTS organizations CASCADE"))
         await conn.execute(text("DROP TABLE IF EXISTS trades CASCADE"))
         await conn.execute(text(
@@ -87,6 +88,7 @@ async def sessions():
                 updated_at timestamptz NOT NULL DEFAULT now()
             )
         """))
+        await conn.run_sync(ManualTrade.__table__.create)
     factory = async_sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     # journal.py does `from app.core.database import AsyncSessionLocal` at
     # import time, so its binding is captured once. Patching only the source
@@ -97,7 +99,7 @@ async def sessions():
          patch("app.core.database.AsyncSessionLocal", factory):
         yield factory
     async with engine.begin() as conn:
-        await conn.execute(text("DROP TABLE IF EXISTS journal_entries"))
+        await conn.execute(text("DROP TABLE IF EXISTS manual_trades, journal_entries"))
         await conn.execute(text("DROP TABLE IF EXISTS organizations CASCADE"))
         await conn.execute(text("DROP TABLE IF EXISTS trades CASCADE"))
     await engine.dispose()

@@ -360,6 +360,7 @@ jobs:
             tests/test_update_script_deploys_in_order.py \
             tests/test_approval_concurrency_pg.py \
             tests/test_journal_isolation_pg.py \
+            tests/test_manual_journal_pg.py \
             tests/test_trade_scope_entry_pg.py \
             tests/test_trades_route_isolation_pg.py \
             tests/test_worker_scope_pg.py \

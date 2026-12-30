@@ -4,6 +4,8 @@ import { adoptedLabel } from "../utils/positionLabels";
 import { api } from "../api/client";
 import { Panel, StatTile, Badge, Button } from "../components/ui";
 import JournalCalendar from "../components/JournalCalendar";
+import JournalTradeForm, { type ManualTrade } from "../components/JournalTradeForm";
+import { useIsCustomer } from "../auth/useIsCustomer";
 import type { DayPnl } from "../utils/journalCalendar";
 
 interface Entry {
@@ -26,6 +28,8 @@ interface Entry {
   signal_score: number | null;
   entry_date: string | null;
   exit_date: string | null;
+  /** What was typed, for a trade added by hand. */
+  manual?: ManualTrade | null;
 }
 
 interface EditState {
@@ -57,7 +61,7 @@ interface MonthlyReviewData {
 }
 
 const fmt = (n: number | null | undefined) =>
-  n == null ? "—" : (n < 0 ? "" : gainSign(n, 0)) + "$" + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
+  n == null ? "—" : (n < 0 ? "-" : gainSign(n, 0)) + "$" + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
 
 const pct = (n: number | null | undefined) => (n == null ? "—" : `${(n * 100).toFixed(0)}%`);
 
@@ -136,10 +140,16 @@ function EntryCard({ e, onClick }: { e: Entry; onClick: () => void }) {
           { label: "ENTRY", val: e.entry_date?.slice(0, 10) || "—" },
           { label: "EXIT",  val: e.exit_date?.slice(0, 10)  || "—" },
           { label: "HOLD",  val: days != null ? `${days}d` : "—" },
+          ...(e.manual ? [
+            { label: e.manual.kind === "option" ? "CONTRACTS" : "SHARES", val: e.manual.quantity },
+            { label: "IN AT", val: `$${e.manual.entry_price}` },
+            { label: "OUT AT", val: e.manual.exit_price == null ? "—" : `$${e.manual.exit_price}` },
+          ] : [
           { label: "SCORE", val: e.signal_score != null ? e.signal_score.toFixed(3) : "—" },
           { label: "CONF",  val: e.confidence_level != null ? `${e.confidence_level}/5` : "—" },
           { label: "MFE",   val: e.mfe != null ? fmt(e.mfe) : "—" },
           { label: "MAE",   val: e.mae != null ? fmt(e.mae) : "—" },
+          ]),
         ].map(item => (
           <div key={item.label} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", letterSpacing: "0.08em" }}>
@@ -202,6 +212,12 @@ export default function Journal() {
   const [tab, setTab]         = useState<"entries" | "performance" | "mistakes" | "review">("entries");
   const [editing, setEditing] = useState<EditState | null>(null);
   const [saving, setSaving]   = useState(false);
+  /** The trade form: adding one, or changing the entry with this id. */
+  const [form, setForm]       = useState<{ id?: string; trade?: ManualTrade } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteFailed, setDeleteFailed]   = useState(false);
+  const [total, setTotal]     = useState(0);
+  const customer = useIsCustomer();
   const [impact, setImpact]   = useState<any>(null);
   const [filter, setFilter]   = useState<"all" | "open" | "closed">("all");
 
@@ -224,7 +240,11 @@ export default function Journal() {
         api.getJournalEntries(),
         api.getRuleBreachImpact(),
       ]);
-      setEntries(entryRes.entries || []);
+      // The route answers 200 with an error for a journal it could not read. That is not an empty journal.
+      if (entryRes.error) throw new Error("journal unavailable");
+      // By trade date: one typed in today may be from last year.
+      setEntries([...(entryRes.entries || [])].sort((a: Entry, b: Entry) => (b.entry_date ?? "").localeCompare(a.entry_date ?? "")));
+      setTotal(entryRes.total ?? 0);
       setImpact(impactRes.impact || null);
     } catch { setLoadError(true); } finally { setLoading(false); }
   };
@@ -258,12 +278,27 @@ export default function Journal() {
       .finally(() => setReviewLoading(false));
   }, [tab, month]);
 
-  const openEdit = (e: Entry) => setEditing({
+  // Every view is worked out from the entries, so a change to one makes the others out of date.
+  const changed = async () => {
+    setForm(null); setEditing(null); setTagPerf(null); setMistakes(null);
+    await load();
+  };
+
+  const removeTrade = async (id: string) => {
+    setSaving(true);
+    setDeleteFailed(false);
+    try { await api.deleteJournalTrade(id); } catch { setDeleteFailed(true); setSaving(false); return; }
+    setSaving(false);
+    await changed();
+  };
+
+  const openEdit = (e: Entry) => { setConfirmDelete(false); setDeleteFailed(false); setEditing({
     entry_id: e.id,
     followed_rules: e.followed_rules,
     post_trade_notes: e.post_trade_notes || "",
     tags: (e.tags || []).join(", "),
-  });
+  }); };
+  const editingTrade = entries.find(e => e.id === editing?.entry_id)?.manual ?? null;
 
   const saveEdit = async () => {
     if (!editing) return;
@@ -326,6 +361,7 @@ export default function Journal() {
           </>
         )}
         <div style={{ flex: 1 }} />
+        {tab === "entries" && <Button onClick={() => setForm({})}>Add trade</Button>}
         {tab === "review" && (
           <input
             type="month"
@@ -363,8 +399,12 @@ export default function Journal() {
                 </div>
               )}
 
+              {total > entries.length && (
+                <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--amber)" }}>Showing the newest {entries.length} of {total} entries. The totals above count only these.</p>
+              )}
+
               {filtered.length === 0 ? (
-                <EmptyState title="NO JOURNAL ENTRIES YET" sub="Entries are created automatically when a trade fills." />
+                <EmptyState title="NO JOURNAL ENTRIES YET" sub={customer ? "Add your trades to see how you are really doing." : "Entries are created automatically when a trade fills. You can also add one by hand."} />
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
                   {filtered.map(e => (
@@ -526,6 +566,8 @@ export default function Journal() {
         )}
       </div>
 
+      {form && <JournalTradeForm entryId={form.id} trade={form.trade} onClose={() => setForm(null)} onSaved={changed} />}
+
       {/* Edit modal */}
       {editing && (
         <div style={{
@@ -537,6 +579,17 @@ export default function Journal() {
             maxWidth: 500, width: "100%", padding: 28,
           }}>
             <div className="panel-title" style={{ marginBottom: 20 }}>ADD TRADE NOTES</div>
+
+            {editingTrade && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                <Button onClick={() => { setForm({ id: editing.entry_id, trade: editingTrade }); setEditing(null); }}>Change trade</Button>
+                {confirmDelete
+                  ? <Button danger disabled={saving} onClick={() => removeTrade(editing.entry_id)}>Delete for good</Button>
+                  : <Button onClick={() => setConfirmDelete(true)}>Delete trade</Button>}
+                {confirmDelete && <span style={{ alignSelf: "center", fontSize: 12, color: "var(--ink-dim)" }}>This also deletes its notes and tags.</span>}
+                {deleteFailed && <span role="alert" style={{ alignSelf: "center", fontSize: 12, color: "var(--amber)" }}>It was not deleted. Try again.</span>}
+              </div>
+            )}
 
             <div style={{ marginBottom: 16 }}>
               <div className="kicker" style={{ marginBottom: 8 }}>Did you follow the rules?</div>

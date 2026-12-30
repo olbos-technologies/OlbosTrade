@@ -57,6 +57,8 @@ class JournalEntryOut:
     signal_score: Optional[float]
     entry_date: Optional[date]
     exit_date: Optional[date]
+    # What was typed, for an entry added by hand. None for one the desk recorded.
+    manual: Optional[dict] = None
 
 
 @dataclass
@@ -206,7 +208,7 @@ class JournalAnalytics:
         ]
 
     def generate_monthly_review(
-        self, entries: list[JournalEntryOut], month: str
+        self, entries: list[JournalEntryOut], month: str, *, for_customer: bool = False
     ) -> MonthlyReview:
         """
         Auto-generate a monthly review summary.
@@ -232,8 +234,11 @@ class JournalAnalytics:
 
         top_mistakes = list(mistakes.keys())[:3]
 
-        # Recommendation
-        if rules_pct < 70:
+        # The desk's own coaching is about running the desk. A customer gets their numbers in words and nothing on what to do next.
+        if for_customer:
+            closed = f"{len(pnls)} closed trade{'' if len(pnls) == 1 else 's'} opened this month"
+            rec = f"{closed}, {round(win_rate * 100)}% of them profitable." if pnls else "No trade opened this month has closed yet."
+        elif rules_pct < 70:
             rec = "Focus on rule adherence — you violated rules in over 30% of trades this month."
         elif win_rate < 0.50:
             rec = "Win rate below 50%. Review entry conditions and consider tightening signal threshold."
