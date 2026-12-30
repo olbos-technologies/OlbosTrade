@@ -82,7 +82,7 @@ def test_nothing_about_the_account_or_that_changes_anything_shared_is_on_the_lis
         assert method == "GET" or path.startswith(allowed_changes), route
         assert not path.startswith(("/api/risk", "/api/trade-desk", "/api/admin", "/api/guardrails", "/api/portfolio", "/api/mode", "/api/rotation",
                                     "/api/dashboard", "/api/notifications", "/api/alerts")), route
-    assert not {"GET /api/equity/signals", "GET /api/options/signals"} & CUSTOMER_ROUTES       # sized from the operator's account
+    assert not {"GET /api/equity/signals", "GET /api/options/signals", "GET /api/crypto/signals"} & CUSTOMER_ROUTES       # sized from the operator's account
 
 
 @pytest.mark.asyncio

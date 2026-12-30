@@ -45,7 +45,7 @@ CUSTOMER_ROUTES = frozenset({
     # worked out from the operator's account and they say why the desk skipped a trade. Customers need their own version of those.
     "GET /api/chart/alignment/{symbol}", "GET /api/chart/bias/{symbol}", "GET /api/chart/confirmation/{symbol}", "GET /api/chart/scanner",
     "GET /api/chart/structure/{symbol}", "GET /api/equity/chart/{ticker}",
-    "GET /api/crypto/signals", "GET /api/crypto/watchlist", "GET /api/forecasts/symbols/{symbol}", "GET /api/income-matrix",
+    "GET /api/crypto/watchlist", "GET /api/forecasts/symbols/{symbol}", "GET /api/income-matrix",
     "GET /api/intel/calendar", "GET /api/intel/classify/{symbol}", "GET /api/intel/data-quality/{symbol}", "GET /api/intel/filings/{symbol}",
     "GET /api/intel/insider/{symbol}", "GET /api/intel/news/{symbol}", "GET /api/intel/why-moving/{symbol}",
     "GET /api/market/iv-rank/{symbol}", "GET /api/market/regime", "GET /api/market/sector-rotation", "GET /api/market/snapshot/{symbol}",
