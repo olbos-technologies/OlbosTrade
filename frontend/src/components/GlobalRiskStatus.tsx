@@ -8,7 +8,7 @@
  * armed").
  *
  * Data sources (all pre-existing backend endpoints, read-only from here):
- *   - GET /api/trade-desk/execution-mode  → manual | copilot | autopilot
+ *   - GET /api/trade-desk/execution-mode  → manual | copilot | autopilot, and whether orders can reach the broker at all
  *   - GET /api/market/broker              → broker name, paper_mode, connection status
  *   - GET /api/trade-desk/kill-switch (falls back to /api/risk/kill-switch/status)
  *   - GET /api/risk/portfolio-state       → daily/weekly loss pct + limits
@@ -34,6 +34,7 @@ import { tint } from "../utils/tint";
 
 interface ExecMode {
   mode: "manual" | "copilot" | "autopilot" | string;
+  broker_writes_enabled?: boolean;
 }
 interface BrokerInfo {
   broker: string;
@@ -206,6 +207,14 @@ export default function GlobalRiskStatus() {
     else autoChip = makeChip({ label: "MODE", value: "AUTOPILOT UNKNOWN", tone: "var(--amber)", order: 2, title: `Unrecognized mode value: ${mode}` });
   }
 
+  // The mode is a preference; this is the host's switch. Quiet when on, like entries below.
+  let ordersChip: React.ReactElement | null = null;
+  if (execAvail.status === "available" && execAvail.value.broker_writes_enabled !== true) {
+    ordersChip = execAvail.value.broker_writes_enabled === false
+      ? makeChip({ label: "TRADING", value: "OFF", tone: "var(--amber)", order: 2, title: "No new orders are sent in any mode. Orders already at the broker stay there." })
+      : makeChip({ label: "TRADING", value: "UNKNOWN", tone: "var(--amber)", order: 2, title: "The server did not say whether orders can be sent" });
+  }
+
   // ── 3. Kill switch ───────────────────────────────────────────────────
   let killChip: React.ReactNode;
   if (killAvail.status === "loading") {
@@ -300,7 +309,7 @@ export default function GlobalRiskStatus() {
   // Keyed by label, not index: the collapsed and expanded lists differ in
   // length, and an index key would make React reuse the wrong chip's DOM
   // across a toggle.
-  const chips = [envChip, autoChip, killChip, drawdownChip, budgetChip, entriesChip, connChip]
+  const chips = [envChip, autoChip, ordersChip, killChip, drawdownChip, budgetChip, entriesChip, connChip]
     .filter((c): c is React.ReactElement => c != null)
     .map((c) => React.cloneElement(c, { key: (c.props as { label: string }).label }));
   const alerts = chips.filter(isAlertChip);

@@ -3,7 +3,7 @@
  * Tabs: DESK SIGNALS | POSITIONS | APPROVALS | P&L BREAKDOWN | TRADING STYLE
  * Execution modes: MANUAL (signals only) · COPILOT (you approve) · AUTOPILOT (auto-execute)
  */
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { pnlColor, gainSign } from "../utils/pnlTone";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { usePaperTrade } from "../hooks/usePaperTrade";
@@ -25,6 +25,7 @@ import { tint } from "../utils/tint";
 import { useTabRoute } from "../hooks/useTabRoute";
 import OrderCoveragePanel from "../components/OrderCoveragePanel";
 import { stopState, STOP_LABEL } from "../utils/orderCoverage";
+import { exitFor, resultIfAllStopped, sizeLabel } from "../utils/positionRisk";
 import { useResource, readCoverage } from "./MobileHome";
 
 function AuxiliaryDeskTools({embedded,children}:{embedded:boolean;children:React.ReactNode}) {
@@ -52,29 +53,51 @@ const Badge = ({ text, color }: { text: string; color: string }) => (
 );
 
 const fmtDollars = (value: number | null | undefined, digits = 0) =>
-  value == null ? "—" : `${value < 0 ? "-" : gainSign(value, digits)}$${Math.abs(value).toFixed(digits)}`;
+  value == null ? "—" : `${value < 0 ? "-" : gainSign(value, digits)}$${Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+
+const fmtPrice = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—";
 
 const fmtCapture = (value: number | null | undefined) =>
   value == null ? "—" : `${(value * 100).toFixed(0)}%`;
 
 // ── Execution Mode Selector ───────────────────────────────────────────────────
 function ExecModeBar({ hideOnMobile = false }: { hideOnMobile?: boolean }) {
-  const [mode, setMode]     = useState<ExecMode>("manual");
+  // null is "not known": before the first read, and after one that failed. Neither may look like Manual or like trading being on.
+  const [mode, setMode]     = useState<ExecMode | null>(null);
+  const [orders, setOrders] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const changes = useRef(0);
 
   useEffect(() => {
-    (api.getExecutionMode() as any)
-      .then((d: any) => setMode(d.mode || "manual"))
-      .catch(() => {});
+    let alive = true;
+    const load = () => {
+      const seen = changes.current;              // an answer from before a change must not undo it on screen
+      (api.getExecutionMode() as any)
+        .then((d: any) => {
+          if (!alive || seen !== changes.current) return;
+          setMode(d.mode || null);
+          setOrders(typeof d.broker_writes_enabled === "boolean" ? d.broker_writes_enabled : null);
+          setFailed(!d.mode);
+        })
+        .catch(() => { if (alive && seen === changes.current) { setMode(null); setOrders(null); setFailed(true); } });
+    };
+    load();
+    const id = setInterval(load, 15000);
+    return () => { alive = false; clearInterval(id); };
   }, []);
 
   const select = async (m: ExecMode) => {
     if (m === mode) return;
     setSaving(true);
+    changes.current += 1;
     try {
       await (api.setExecutionMode(m) as any);
       setMode(m);
+      setFailed(false);
     } finally {
+      changes.current += 1;
       setSaving(false);
     }
   };
@@ -111,7 +134,20 @@ function ExecModeBar({ hideOnMobile = false }: { hideOnMobile?: boolean }) {
           {mode === m.key && <span style={{ marginLeft: 4, opacity: 0.6 }}>●</span>}
         </Button>
       ))}
-      {mode === "autopilot" && (
+      {orders === false && (
+        <span role="status" style={{
+          fontSize: 12, color: "var(--amber)", padding: "2px 8px", borderRadius: 3, marginLeft: 8,
+          border: "1px solid var(--amber)",
+        }}>
+          Trading OFF: no new orders are sent in any mode
+        </span>
+      )}
+      {(failed || (mode !== null && orders === null)) && (
+        <span role="status" style={{ fontSize: 12, color: "var(--amber)", marginLeft: 8 }}>
+          {failed ? "Mode could not be read" : "Not known whether orders can be sent"}
+        </span>
+      )}
+      {orders === true && mode === "autopilot" && (
         <span style={{
           fontSize: 12, color: "var(--orange)",
           padding: "2px 8px", borderRadius: 3, border: "1px solid rgba(249,115,22,0.4)",
@@ -120,7 +156,7 @@ function ExecModeBar({ hideOnMobile = false }: { hideOnMobile?: boolean }) {
           Auto-executing within guardrails
         </span>
       )}
-      {mode === "copilot" && (
+      {orders === true && mode === "copilot" && (
         <span style={{
           fontSize: 12, color: "var(--accent)",
           padding: "2px 8px", borderRadius: 3, border: "1px solid rgba(59,130,246,0.4)",
@@ -129,7 +165,7 @@ function ExecModeBar({ hideOnMobile = false }: { hideOnMobile?: boolean }) {
           Approval required per trade
         </span>
       )}
-      {mode === "manual" && (
+      {orders === true && mode === "manual" && (
         <span style={{ fontSize: 12, color: "var(--ink-dim)", marginLeft: 8 }}>
           Signals only — no auto execution
         </span>
@@ -630,6 +666,8 @@ export default function TradeDesk({
   const allPositionPnlKnown = !positionsError && positionRows.length > 0 && positionRows.every((position: any) =>
     typeof position.unrealized_pnl === "number" && Number.isFinite(position.unrealized_pnl));
 
+  const allStopped = resultIfAllStopped(positionRows, orderBook.value);
+
   const confirmReviewedClose = () => {
     if (!closeReview) return;
     const position = closeReview.position;
@@ -767,6 +805,17 @@ export default function TradeDesk({
                   {allPositionPnlKnown ? fmtDollars(knownPositionPnl) : "—"}
                 </strong>
               </div>
+              <div>
+                <span className="positions-summary__label">If every stop is hit</span>
+                <strong
+                  style={{ color: pnlColor(allStopped) }}
+                  title={allStopped === null
+                    ? "Shown only when the broker's orders are confirmed and every position is fully covered by a stop"
+                    : "From your entry prices, if each stop fills at its own price. A price gap could make it worse."}
+                >
+                  {fmtDollars(allStopped)}
+                </strong>
+              </div>
             </div>
             {closeMsg && (
               // Sticky, not static: this sits above the table, so a result for
@@ -801,13 +850,13 @@ export default function TradeDesk({
           <div className="positions-table-scroll" role="region" aria-label="Position details table" tabIndex={0}>
           <table className="t-table t-table--cards">
             <thead><tr>
-              {["Symbol","Type","Strategy","Entry Credit","Unreal P&L","MFE","MAE","Hold Days","Status","Mode","Action"].map(h => (
+              {["Symbol","Type","Strategy","Entry","Latest","Stop / target","Unreal P&L","MFE","MAE","Hold Days","Status","Mode","Action"].map(h => (
                 <HintedTh key={h} label={h} />
               ))}
             </tr></thead>
             <tbody>
-              {positionsError ? <tr><td colSpan={11}><p role="status">Positions unavailable. Refresh to retry; holdings have not been confirmed.</p></td></tr> : loading && positionRows.length === 0 ? <tr><td colSpan={11}>Loading positions…</td></tr> : visiblePositions.length === 0 ? (
-                <tr><td colSpan={11} style={{ textAlign: "center", padding: 40, color: "var(--ink-dim)", fontSize: 12 }}>
+              {positionsError ? <tr><td colSpan={13}><p role="status">Positions unavailable. Refresh to retry; holdings have not been confirmed.</p></td></tr> : loading && positionRows.length === 0 ? <tr><td colSpan={13}>Loading positions…</td></tr> : visiblePositions.length === 0 ? (
+                <tr><td colSpan={13} style={{ textAlign: "center", padding: 40, color: "var(--ink-dim)", fontSize: 12 }}>
                   {positionQuery ? "No positions match your search" : "No open positions"}
                 </td></tr>
               ) : visiblePositions.map((p: any, i: number) => {
@@ -835,6 +884,7 @@ export default function TradeDesk({
                 const symbol = p.symbol || p.underlying || "?";
                 const positionKey = String(p.id || `${symbol}-${p.asset_type || "unknown"}-${i}`);
                 const expanded = expandedPositionKey === positionKey;
+                const exit = exitFor(p, orderBook.value);
                 const entryValue = p.credit_received ?? p.entry_credit ?? p.avg_cost;
                 return (
                   <tr key={positionKey} className={expanded ? "position-card--expanded" : undefined}>
@@ -848,10 +898,10 @@ export default function TradeDesk({
                         onClick={() => setExpandedPositionKey(expanded ? null : positionKey)}
                       >
                         <span className="position-mobile-symbol">{symbol}</span>
-                        <span className="position-mobile-quantity">{p.quantity == null ? "Qty unavailable" : `Qty ${p.quantity}`}</span>
+                        <span className="position-mobile-quantity">{sizeLabel(p)}</span>
                         <span className="position-mobile-chevron" aria-hidden="true">⌄</span>
                       </button>
-                      <small className="position-quantity">Qty {p.quantity ?? "—"}</small>
+                      <small className="position-quantity">{sizeLabel(p)}</small>
                     </td>
                     <td data-col="type"><Badge text={p.asset_type?.toUpperCase() || "OPTIONS"} color="var(--ink-dim)" /></td>
                     <td data-col="strategy" className="mono" style={{ fontSize: 12 }}>
@@ -866,7 +916,18 @@ export default function TradeDesk({
                     </td>
                     <td data-col="credit" data-label="Entry" className="mono">
                       {typeof entryValue === "number" && Number.isFinite(entryValue)
-                        ? `$${entryValue.toFixed(2)}` : "—"}
+                        ? `$${fmtPrice(entryValue)}` : "—"}
+                    </td>
+                    <td data-col="latest" data-label="Latest" className="mono" title="Latest price; may be about 15 minutes old">
+                      {typeof p.current_price === "number" && Number.isFinite(p.current_price) ? `$${fmtPrice(p.current_price)}` : "—"}
+                    </td>
+                    <td data-col="exit" data-label="Stop / target" className="mono">
+                      <span>{fmtPrice(exit.stop)} / {fmtPrice(exit.target)}</span>
+                      {exit.stopDistance !== null && (
+                        <small className={`position-exit${exit.stopDistance < 0 ? " position-exit--past" : ""}`}>
+                          {exit.stopDistance < 0 ? "⚠ price is past the stop" : `stop ${(exit.stopDistance * 100).toFixed(1)}% away`}
+                        </small>
+                      )}
                     </td>
                     <td data-col="pnl" className="mono" style={{ color: pnl == null ? "var(--ink-faint)" : pnlColor(pnl) }}>
                       {fmtDollars(pnl)}
@@ -956,7 +1017,7 @@ export default function TradeDesk({
                     <div><dt>Quantity</dt><dd>{p.quantity ?? "Entire open position"}</dd></div>
                     <div><dt>Order</dt><dd>Market close request</dd></div>
                     <div><dt>Scope</dt><dd>Entire open position</dd></div>
-                    <div><dt>Entry / avg cost</dt><dd>{typeof entryValue === "number" && Number.isFinite(entryValue) ? `$${entryValue.toFixed(2)}` : "—"}</dd></div>
+                    <div><dt>Entry / avg cost</dt><dd>{typeof entryValue === "number" && Number.isFinite(entryValue) ? `$${fmtPrice(entryValue)}` : "—"}</dd></div>
                     <div><dt>Open P&amp;L</dt><dd>{fmtDollars(p.unrealized_pnl)}</dd></div>
                     <div><dt>Best / worst</dt><dd>{fmtDollars(p.mfe_pnl)} / {fmtDollars(p.mae_pnl)}</dd></div>
                   </dl>
