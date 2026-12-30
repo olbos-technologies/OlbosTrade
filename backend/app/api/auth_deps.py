@@ -213,6 +213,14 @@ async def require_session(conn: HTTPConnection) -> dict:
 
     # Downstream handlers read this instead of re-querying.
     conn.state.user = user
+
+    # Signed in is not enough: a route is the operator's unless app/api/access.py says otherwise.
+    from app.api.access import refusal
+    why = await refusal(conn, user)
+    if why is not None:
+        if conn.scope.get("type") == "websocket":
+            raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason=why)
+        raise HTTPException(status_code=403, detail=why)
     return user
 
 

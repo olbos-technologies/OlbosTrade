@@ -1,0 +1,109 @@
+"""
+Which signed-in user may call which route. Operator-only unless listed here.
+
+One broker account, one emergency stop, one set of limits and one approval queue sit behind this API, and they are the operator's.
+Being signed in says who somebody is, not that any of that is theirs. So a route answers a customer only when it is in CUSTOMER_ROUTES,
+and everything else, including a route nobody has thought about yet, answers only the operator.
+
+A route belongs in the list when BOTH hold: it cannot return or change anything about the operator's account, orders, limits, queue or
+saved work, and what it does return is either the same for everybody or filtered to the caller by the server. Unsure means leave it out.
+
+Who the operator is comes from trade_scope.autonomous_scope, the same answer the order path uses: the owner of OPERATOR_ORGANIZATION_ID, or
+the only user there is. When that cannot be established nobody is the operator. The operator key is not an identity: it does not open these
+routes, so a customer who learned it still could not trade the operator's account. The one exception is stopping: a valid key is enough for
+the emergency stop, so that a broken operator setting cannot take the stop away.
+
+Nothing here applies while sign-in is switched off; then there is one user.
+"""
+from __future__ import annotations
+
+import hmac
+import re
+from typing import Optional
+
+from starlette.requests import HTTPConnection
+
+from app.core.config import settings
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+CUSTOMER_ROUTES = frozenset({
+    # The caller's own account, sessions, broker connections, journal and trades. Each handler filters by the caller.
+    "GET /api/auth/me", "POST /api/auth/password", "GET /api/auth/sessions", "POST /api/auth/sessions/{session_id}/revoke",
+    "GET /api/brokers/connections", "POST /api/brokers/connections", "DELETE /api/brokers/connections/{connection_id}",
+    "POST /api/brokers/connections/{connection_id}/verify", "GET /api/brokers/oauth/providers", "GET /api/brokers/oauth/connections",
+    "GET /api/brokers/oauth/alpaca/callback", "POST /api/brokers/oauth/{provider}/start", "DELETE /api/brokers/oauth/connections/{grant_id}",
+    "POST /api/brokers/oauth/connections/{grant_id}/snapshot", "POST /api/brokers/oauth/connections/{grant_id}/verify",
+    "GET /api/journal/entries", "POST /api/journal/entry", "GET /api/journal/{entry_id}", "PUT /api/journal/{entry_id}",
+    "GET /api/journal/review/monthly/{month}", "GET /api/journal/analytics/mistakes", "GET /api/journal/analytics/rule-breach-impact",
+    "GET /api/journal/analytics/tags",
+    "GET /api/analytics/by-mode", "GET /api/analytics/mode/{mode_name}", "GET /api/analytics/performance", "GET /api/analytics/signal-score-impact",
+    "GET /api/paper-trade/history",
+    # The same for everybody: public market information and the published signals.
+    "GET /api/chart/alignment/{symbol}", "GET /api/chart/bias/{symbol}", "GET /api/chart/confirmation/{symbol}", "GET /api/chart/scanner",
+    "GET /api/chart/structure/{symbol}", "GET /api/equity/chart/{ticker}", "GET /api/equity/signals", "GET /api/options/signals",
+    "GET /api/crypto/signals", "GET /api/crypto/watchlist", "GET /api/forecasts/symbols/{symbol}", "GET /api/income-matrix",
+    "GET /api/intel/calendar", "GET /api/intel/classify/{symbol}", "GET /api/intel/data-quality/{symbol}", "GET /api/intel/filings/{symbol}",
+    "GET /api/intel/insider/{symbol}", "GET /api/intel/news/{symbol}", "GET /api/intel/why-moving/{symbol}",
+    "GET /api/market/iv-rank/{symbol}", "GET /api/market/regime", "GET /api/market/sector-rotation", "GET /api/market/snapshot/{symbol}",
+    "GET /api/market/status", "GET /api/options-flow", "GET /api/options-flow/recommendations", "GET /api/options-flow/summary",
+    "GET /api/signals/calendar", "GET /api/symphony/examples",
+})
+
+STOP_ROUTES = frozenset({"POST /api/risk/kill-switch/engage", "POST /api/risk/kill-switch/trigger", "POST /api/trade-desk/kill-switch"})
+
+
+def _pattern(route: str) -> re.Pattern:
+    """`{name}` is one path segment, as Starlette matches it."""
+    return re.compile("".join("[^/]+" if part.startswith("{") else re.escape(part) for part in re.split(r"(\{[^}]+\})", route)))
+
+
+_CUSTOMER = tuple(_pattern(r) for r in sorted(CUSTOMER_ROUTES))
+
+
+def customer_may_call(method: str, path: str) -> bool:
+    line = f"{method} {path}"
+    return any(p.fullmatch(line) for p in _CUSTOMER)
+
+
+async def is_operator(user_id: object) -> bool:
+    """Whether this user owns the desk. Anything that cannot be established is no."""
+    import uuid
+
+    from sqlalchemy import select
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.organization import Organization
+    from app.services.trade_scope import AmbiguousOwner, autonomous_scope
+
+    try:
+        async with AsyncSessionLocal() as db:
+            operator = await autonomous_scope(db)
+            if operator is None:
+                return False
+            owned = (await db.execute(
+                select(Organization.id).where(Organization.personal_for_user_id == uuid.UUID(str(user_id)))
+            )).scalars().all()
+            return operator in owned
+    except AmbiguousOwner as exc:
+        logger.error("No operator can be established, so operator routes are closed: %s", exc)
+    except Exception as exc:                                    # noqa: BLE001 - an unreadable answer is not a yes
+        logger.error("Operator check failed, so the route is closed: %s", type(exc).__name__)
+    return False
+
+
+def _has_operator_key(conn: HTTPConnection) -> bool:
+    given = conn.headers.get("x-api-key", "")
+    return bool(settings.secret_key) and hmac.compare_digest(given.encode(), settings.secret_key.encode())
+
+
+async def refusal(conn: HTTPConnection, user: dict) -> Optional[str]:
+    """Why this signed-in user may not make this call, or None when they may."""
+    method = "WS" if conn.scope.get("type") == "websocket" else conn.scope.get("method", "")
+    path = conn.scope.get("path", "")                          # what the router matched, not a re-encoded URL
+    if customer_may_call(method, path) or await is_operator(user.get("id")):
+        return None
+    if f"{method} {path}" in STOP_ROUTES and _has_operator_key(conn):
+        return None
+    return "This is only available to the operator of this account."

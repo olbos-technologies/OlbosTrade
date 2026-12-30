@@ -114,6 +114,10 @@ def store(monkeypatch):
     rate_limit_mod._request_log.clear()
     monkeypatch.setattr(settings, "auth_enabled", True)
     monkeypatch.setattr(settings, "auth_cookie_secure", False)   # test client is http
+
+    async def operator(_user_id):                                # who that is: test_access_pg.py
+        return True
+    monkeypatch.setattr("app.api.access.is_operator", operator)
     return s
 
 

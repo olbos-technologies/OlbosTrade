@@ -91,6 +91,10 @@ def test_actual_ibkr_route_refuses_synthetic_quotes_even_with_session(monkeypatc
 
     monkeypatch.setattr(settings, "auth_enabled", True)
     monkeypatch.setattr(auth_deps, "load_session_user", authenticated_user)
+
+    async def operator(_user_id):                                # who that is: test_access_pg.py
+        return True
+    monkeypatch.setattr("app.api.access.is_operator", operator)
     app = FastAPI(dependencies=[Depends(require_session)])
     app.include_router(ibkr_live.router, prefix="/api/ibkr")
     with pytest.raises(WebSocketDisconnect) as exc:
@@ -122,6 +126,10 @@ def actual_live_api(monkeypatch):
 
     monkeypatch.setattr(settings, "auth_enabled", True)
     monkeypatch.setattr(auth_deps, "load_session_user", authenticated_user)
+
+    async def operator(_user_id):                                # who that is: test_access_pg.py
+        return True
+    monkeypatch.setattr("app.api.access.is_operator", operator)
     app = FastAPI(dependencies=[Depends(require_session)])
     app.include_router(ibkr_live.router, prefix="/api/ibkr")
     return TestClient(app)
