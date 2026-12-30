@@ -127,6 +127,73 @@ async def test_stp_lmt_counts_as_protective():
     assert out["positions_without_stop"] == []
 
 
+def _row(ticker="MRVL", qty=599, spread_type="equity_long"):
+    return SimpleNamespace(underlying=ticker, quantity=qty, spread_type=spread_type, strategy="equity")
+
+
+async def _reasons(orders, trades):
+    out = await _call({"source": "refreshed", "orders": orders}, trades)
+    return {(p["ticker"], p["asset_type"]): p["reason"] for p in out["positions_without_stop"]}, out["protected_tickers"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label, order", [
+    ("an option stop on the same ticker", {"sec_type": "OPT"}),
+    ("a spread stop on the same ticker", {"sec_type": "BAG"}),
+    ("a stop on the side that adds to the position", {"action": "BUY"}),
+    ("an unknown instrument type", {"sec_type": None}),
+    ("an unknown side", {"action": None}),
+    ("nothing left to fill", {"remaining": 0.0}),
+    ("a stop being cancelled", {"status": "PendingCancel"}),
+    ("a stop the broker has parked", {"status": "Inactive"}),
+    ("no status", {"status": None}),
+])
+async def test_an_order_that_would_not_close_the_stock_is_not_its_stop(label, order):
+    assert await _reasons([_order(**order)], [_row()]) == ({("MRVL", "equity"): "none"}, []), label
+
+
+@pytest.mark.asyncio
+async def test_a_short_is_protected_by_a_buy_stop_and_not_by_a_sell_stop():
+    short = _row(spread_type="equity_short")
+    assert await _reasons([_order(action="BUY")], [short]) == ({}, ["MRVL"])
+    assert await _reasons([_order(action="SELL")], [short]) == ({("MRVL", "equity"): "none"}, [])
+
+
+@pytest.mark.asyncio
+async def test_a_stop_for_part_of_the_shares_is_called_partial():
+    assert await _reasons([_order(remaining=500.0, quantity=599.0)], [_row()]) == ({("MRVL", "equity"): "partial"}, [])
+    assert await _reasons([_order(remaining=300.0), _order(remaining=299.0)], [_row()]) == ({}, ["MRVL"])
+
+
+@pytest.mark.asyncio
+async def test_two_stops_that_cancel_each_other_cover_the_shares_once():
+    pair = [_order(remaining=300.0, oca_group="g"), _order(remaining=300.0, oca_group="g")]
+    assert await _reasons(pair, [_row(qty=600)]) == ({("MRVL", "equity"): "partial"}, [])
+
+
+@pytest.mark.asyncio
+async def test_rows_that_make_up_one_holding_are_covered_together():
+    rows = [_row(qty=200), _row(qty=100)]
+    assert await _reasons([_order(remaining=300.0)], rows) == ({}, ["MRVL"])
+    out = await _call({"source": "refreshed", "orders": [_order(remaining=200.0)]}, rows)
+    assert [p["reason"] for p in out["positions_without_stop"]] == ["partial", "partial"]
+
+
+@pytest.mark.asyncio
+async def test_what_cannot_be_matched_is_unconfirmed_never_protected():
+    """An option row carries no contract id, and a row may not record its direction or size."""
+    option = _row(qty=2, spread_type="call")
+    assert await _reasons([_order(sec_type="OPT", remaining=2.0)], [option]) == ({("MRVL", "options"): "unconfirmed"}, [])
+    assert await _reasons([_order()], [option]) == ({("MRVL", "options"): "none"}, [])
+    assert await _reasons([_order()], [_row(spread_type="equity")]) == ({("MRVL", "equity"): "unconfirmed"}, [])
+    assert await _reasons([_order()], [_row(qty=None)]) == ({("MRVL", "equity"): "unconfirmed"}, [])
+
+
+@pytest.mark.asyncio
+async def test_a_covered_stock_does_not_hide_an_uncovered_option_on_the_same_ticker():
+    assert await _reasons([_order()], [_row(), _row(qty=1, spread_type="put")]) == ({("MRVL", "options"): "none"}, [])
+
+
 # ── the real production shape ────────────────────────────────────────────────
 
 @pytest.mark.asyncio

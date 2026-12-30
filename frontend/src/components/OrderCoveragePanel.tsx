@@ -1,4 +1,4 @@
-import { coverageIsReliable, senderLabel, STOP_LABEL, type OrderBook } from "../utils/orderCoverage";
+import { coverageIsReliable, gapState, senderLabel, STOP_LABEL, type OrderBook } from "../utils/orderCoverage";
 
 type Props = {
   /** The broker's order book if the last read is fresh and succeeded; otherwise null. */
@@ -7,6 +7,12 @@ type Props = {
   /** When the displayed read was taken, to say how old it is. */
   at: number | null;
   now: number;
+};
+
+const GAP_WORDS = {
+  unprotected: STOP_LABEL.unprotected.toLowerCase(),
+  partial: "a stop for only part of the position",
+  unverified: "a stop order we cannot match to the position",
 };
 
 const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 4 }) : "—");
@@ -29,6 +35,12 @@ export default function OrderCoveragePanel({ book, loading, at, now }: Props) {
   }
   const reliable = coverageIsReliable(book);
   const bare = reliable ? book.positions_without_stop! : [];
+  const gapText = (["unprotected", "partial", "unverified"] as const).flatMap((state) => {
+    const hit = bare.filter((g) => gapState(g) === state);
+    return hit.length
+      ? [`${hit.length} position${hit.length === 1 ? "" : "s"} with ${GAP_WORDS[state]}: ${hit.map((g) => g.ticker).join(", ")}`]
+      : [];
+  }).join(". ");
   const orders = book.orders ?? [];
   const age = at ? Math.max(0, Math.round((now - at) / 1000)) : null;
   return (
@@ -38,7 +50,7 @@ export default function OrderCoveragePanel({ book, loading, at, now }: Props) {
         {!reliable
           ? `${STOP_LABEL.unverified}: the broker's position list could not be confirmed just now.`
           : bare.length
-            ? `⚠ ${bare.length} position${bare.length === 1 ? "" : "s"} with ${STOP_LABEL.unprotected.toLowerCase()}: ${bare.map(p => p.ticker).join(", ")}`
+            ? `⚠ ${gapText}`
             : "Every open position has a stop at the broker."}
         {age !== null && <small className="order-coverage__age"> · read {age}s ago</small>}
       </p>

@@ -28,6 +28,15 @@ describe("OrderCoveragePanel", () => {
     expect(screen.getByRole("status").textContent).toContain("1 position with no stop at broker: FER");
   });
 
+  it("tells a missing stop from a partial one and from one it cannot match", () => {
+    show(book({ positions_without_stop: [
+      { ticker: "FER", reason: "none" }, { ticker: "MU", reason: "partial" }, { ticker: "SPY", asset_type: "options", reason: "unconfirmed" },
+    ] }));
+    const text = screen.getByRole("status").textContent!;
+    expect(text).toContain("1 position with no stop at broker: FER. 1 position with a stop for only part of the position: MU. 1 position with a stop order we cannot match to the position: SPY");
+    expect(text).not.toContain("Every open position has a stop");
+  });
+
   it("does not claim protection when the read cannot be trusted", () => {
     show(book({ source: "cache_after_refresh_failed" }));
     const text = screen.getByRole("status").textContent!;

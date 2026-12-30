@@ -227,7 +227,7 @@ export default function MobileHome() {
         <div className="mh-section-title">Protection</div>
         <p className={uncovered === null || uncovered.length ? "mh-warning" : ""}>
           {uncovered === null ? "Stop coverage unverified"
-            : uncovered.length ? `${uncovered.length} position${uncovered.length === 1 ? "" : "s"} without a protective stop`
+            : uncovered.length ? `${uncovered.length} position${uncovered.length === 1 ? "" : "s"} without a confirmed full stop`
             : "No missing stops reported"}
         </p>
         <p className="mh-muted">{uncovered === null ? "A refreshed broker order book is required."

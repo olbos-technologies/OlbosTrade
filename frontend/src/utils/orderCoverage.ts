@@ -27,18 +27,21 @@ export type RestingOrder = {
   placed_by?: string;
 };
 
+/** A position whose stop is missing, covers only some of its shares, or cannot be proven to belong to it. */
+export type StopGap = { ticker: string; asset_type?: string; reason?: "none" | "partial" | "unconfirmed" | string };
+
 export type OrderBook = {
   available?: boolean;
   source?: string;
   unprotected_is_reliable?: boolean;
   positions_error?: string;
-  positions_without_stop?: { ticker: string }[];
+  positions_without_stop?: StopGap[];
   protected_tickers?: string[];
   orders?: RestingOrder[];
   app_client_id?: number | null;
 };
 
-export type StopState = "protected" | "unprotected" | "unverified";
+export type StopState = "protected" | "partial" | "unprotected" | "unverified";
 
 /** True only when the read was fresh from the broker and says it can be trusted. */
 export function coverageIsReliable(book: OrderBook | null | undefined): boolean {
@@ -53,14 +56,20 @@ export function coverageIsReliable(book: OrderBook | null | undefined): boolean 
 export function stopState(book: OrderBook | null | undefined, symbol: string): StopState {
   if (!coverageIsReliable(book)) return "unverified";
   const want = String(symbol ?? "").trim().toUpperCase();
-  const bare = (book!.positions_without_stop ?? []).some(
-    p => String(p.ticker ?? "").trim().toUpperCase() === want,
+  // The Positions rows that show this are stocks, so a gap on an option with the same ticker is not theirs.
+  const gap = (book!.positions_without_stop ?? []).find(
+    p => String(p.ticker ?? "").trim().toUpperCase() === want && p.asset_type !== "options",
   );
-  return bare ? "unprotected" : "protected";
+  return gap ? gapState(gap) : "protected";
+}
+
+export function gapState(gap: StopGap): StopState {
+  return gap.reason === "partial" ? "partial" : gap.reason === "unconfirmed" ? "unverified" : "unprotected";
 }
 
 export const STOP_LABEL: Record<StopState, string> = {
   protected: "Stop in place",
+  partial: "Stop covers only part",
   unprotected: "No stop at broker",
   unverified: "Stop unverified",
 };
