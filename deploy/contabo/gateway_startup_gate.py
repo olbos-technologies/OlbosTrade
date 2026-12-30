@@ -732,6 +732,9 @@ def config_digest(host_config, config, mounts) -> str | None:
         return None
     if host_config.get("OomKillDisable") is False:      # on cgroup v2 Docker rewrites the default false to null when a container starts
         host_config = {**host_config, "OomKillDisable": None}
+    for key in ("Dns", "DnsOptions", "DnsSearch"):     # a restarted Docker daemon reads an absent list back as an empty one
+        if key in host_config and host_config[key] is None:
+            host_config = {**host_config, key: []}
     keep = {k: config.get(k) for k in ("Image", "Env", "Entrypoint", "Cmd", "User", "ExposedPorts", "Volumes", "WorkingDir", "Healthcheck")}
     blob = json.dumps({"host": host_config, "config": keep, "mounts": mounts}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()

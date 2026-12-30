@@ -67,9 +67,12 @@ def test_the_restart_script_is_attended_and_only_ever_creates():
     assert code.count("docker compose") == 1 and code.count("docker rm") == 1 and code.count("docker volume rm") == 1
     users = [p for p in (ROOT / "deploy").rglob("*") if p.is_file() and p.suffix in (".sh", ".py", ".service", ".timer", ".yml")
              and "gateway_restart.sh" in p.read_text(errors="ignore") and p != path]
-    # No unit, cron job or other script may call it. The replacement script only prints the command for the owner.
-    assert users == [ROOT / "deploy/contabo/backend_replace_begin.sh"]
-    assert all(l.startswith(("#", "echo ")) for l in users[0].read_text().splitlines() if "gateway_restart.sh" in l)
+    # No unit or cron job may call it. The replacement script only prints the command; the reboot script hands over to it, attended.
+    recovery = ROOT / "deploy/contabo/after_reboot_start.sh"
+    assert sorted(users) == [recovery, ROOT / "deploy/contabo/backend_replace_begin.sh"]
+    assert all(l.startswith(("#", "echo ")) for l in users[0 if users[0] != recovery else 1].read_text().splitlines() if "gateway_restart.sh" in l)
+    assert not [p for p in (ROOT / "deploy").rglob("*") if p.is_file() and p != recovery and p.suffix in (".sh", ".py", ".service", ".timer", ".yml")
+                and "after_reboot_start.sh" in "\n".join(l.split("#")[0] for l in p.read_text(errors="ignore").splitlines())]
     done = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 

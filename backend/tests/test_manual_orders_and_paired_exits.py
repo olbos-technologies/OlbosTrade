@@ -235,7 +235,8 @@ def _pipeline_broker():
 
 async def _through_the_pipeline(signal, broker):
     base = _equity_signal()                              # _run enters as autopilot, whose filter wants a reward ratio
-    await _run({**base, **signal, "trade_plan": {**base["trade_plan"], **signal["trade_plan"]}}, broker)
+    with patch("app.utils.market_hours.is_market_open", return_value=True):      # or it passes only while the US market is open
+        await _run({**base, **signal, "trade_plan": {**base["trade_plan"], **signal["trade_plan"]}}, broker)
     return broker.place_equity_order.call_args.kwargs
 
 

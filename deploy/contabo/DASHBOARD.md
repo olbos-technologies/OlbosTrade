@@ -32,7 +32,7 @@ Then record the old DNS records and point the hostname at Contabo (owner's step)
 this server, so the first minutes may show a certificate error. Check that `https://` works before signing in.
 
 - If the backend container is ever recreated, restart this app: nginx resolves the backend's address when it starts.
-- After a server reboot this app starts by itself; the backend and Gateway do not.
+- After a server reboot this app starts by itself; the backend and Gateway do not (see `REBOOT_AND_ALERT.md`).
 - It is a view and control surface only. Trading stays off: it is decided by the backend's own settings, not here.
 - Deploying or removing this app changes Docker's own firewall rules, because Coolify gives each app a network. The running Gateway is
   unaffected; its next start must use `gateway_restart.sh`, which shows those rules for review.
