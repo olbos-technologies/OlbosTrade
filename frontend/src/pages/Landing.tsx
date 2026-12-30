@@ -232,11 +232,10 @@ export default function Landing() {
         <section className="landing-section" id="pricing">
           <div className="landing-container">
             <div className="landing-eyebrow">Pricing</div>
-            <h2 className="landing-h2">Free now. One paid plan when it is ready.</h2>
+            <h2 className="landing-h2">Free now. Pro when it is ready.</h2>
             <p className="landing-lede">
-              There is no billing yet: no card to enter, and nothing charges you. Pro will be a
-              single plan with every paid tool in it. Its price is what we plan to charge, and
-              each card says what works today and what does not.
+              There is no billing yet: no card to enter, and nothing charges you. The Pro price
+              is what we plan to charge, and each card says what works today and what does not.
             </p>
             <div className="pricing-grid">
               {PLANS.map((plan) => (
