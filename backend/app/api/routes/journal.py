@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from starlette.requests import HTTPConnection
 
 from app.core.database import AsyncSessionLocal
@@ -192,6 +193,8 @@ class ManualTradeIn(BaseModel):
 
 
 class NewManualTrade(ManualTradeIn):
+    # Made once per form. The answer to a save can be lost after the trade was stored, and the person then presses Save again.
+    key: uuid.UUID
     notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)] = ""
 
 
@@ -213,17 +216,39 @@ async def _own_manual_entry(session, org_id, entry_id: str) -> tuple[JournalEntr
 async def add_manual_trade(body: NewManualTrade, conn: HTTPConnection):
     async with AsyncSessionLocal() as session:
         org_id = await _scope(session, conn)
+        # Worked out from the owner as well, so one person's key can neither meet nor reveal another's entry.
+        entry_id = uuid.uuid5(body.key, str(org_id))
+        if await session.get(ManualTrade, entry_id):
+            return await _write_manual_trade(session, org_id, entry_id, body)
         held = (await session.execute(select(func.count()).select_from(ManualTrade).where(_owned_by(org_id, ManualTrade)))).scalar() or 0
         if held >= MAX_MANUAL_TRADES:
             raise HTTPException(409, f"Your journal holds {MAX_MANUAL_TRADES:,} trades, which is the most it can keep.")
-        entry = JournalEntry(id=uuid.uuid4(), organization_id=org_id, post_trade_notes=body.notes or None)
-        session.add(entry)
-        await session.flush()
-        trade = ManualTrade(journal_entry_id=entry.id, organization_id=org_id, **body.model_dump(exclude={"notes"}))
-        session.add(trade)
-        await session.commit()
+        entry = JournalEntry(id=entry_id, organization_id=org_id, post_trade_notes=body.notes or None)
+        try:
+            session.add(entry)
+            await session.flush()
+            trade = ManualTrade(journal_entry_id=entry.id, organization_id=org_id, **body.model_dump(exclude={"notes", "key"}))
+            session.add(trade)
+            await session.commit()
+        except IntegrityError:                                  # the same form, saved twice at the same moment
+            await session.rollback()
+            return await _write_manual_trade(session, org_id, entry_id, body)
         await session.refresh(entry)
         await session.refresh(trade)
+    return {"entry": _to_out(entry, None, trade).__dict__}
+
+
+async def _write_manual_trade(session, org_id, entry_id: uuid.UUID, body: ManualTradeIn) -> dict:
+    """What the form says now replaces what is stored, for a change and for a repeated first save alike."""
+    entry, trade = await _own_manual_entry(session, org_id, str(entry_id))
+    values = body.model_dump(exclude={"key"})
+    if "notes" in values:
+        entry.post_trade_notes = values.pop("notes") or None
+    for name, value in values.items():
+        setattr(trade, name, value)
+    await session.commit()
+    await session.refresh(entry)
+    await session.refresh(trade)
     return {"entry": _to_out(entry, None, trade).__dict__}
 
 
@@ -231,13 +256,8 @@ async def add_manual_trade(body: NewManualTrade, conn: HTTPConnection):
 async def change_manual_trade(entry_id: str, body: ManualTradeIn, conn: HTTPConnection):
     async with AsyncSessionLocal() as session:
         org_id = await _scope(session, conn)
-        entry, trade = await _own_manual_entry(session, org_id, entry_id)
-        for name, value in body.model_dump().items():
-            setattr(trade, name, value)
-        await session.commit()
-        await session.refresh(entry)
-        await session.refresh(trade)
-    return {"entry": _to_out(entry, None, trade).__dict__}
+        entry, _trade = await _own_manual_entry(session, org_id, entry_id)
+        return await _write_manual_trade(session, org_id, entry.id, body)
 
 
 @router.delete("/trades/{entry_id}")

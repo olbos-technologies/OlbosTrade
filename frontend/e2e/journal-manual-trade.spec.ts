@@ -7,7 +7,7 @@ type Row = Record<string, unknown> & { id: string; manual: Record<string, string
 async function open(page: Page, width: number, opts: { refuse?: boolean } = {}) {
   const rows: Row[] = [], sent: { method: string; path: string; body: Record<string, string | null> | null }[] = [];
   const entry = (id: string, body: Record<string, string | null>, notes: unknown): Row => {
-    const { notes: _n, ...manual } = body;
+    const { notes: _n, key: _k, ...manual } = body;
     const closed = manual.exit_price != null;
     return { id, trade_id: null, strategy: `${manual.side}_${manual.kind}`, underlying: manual.symbol, pre_trade_thesis: "", confidence_level: 3, market_context: "", post_trade_notes: notes,
       followed_rules: null, exit_felt_right: null, tags: [], loss_category: null, mistake_tags: [], mfe: null, mae: null, signal_score: null,
@@ -56,7 +56,7 @@ for (const width of [390, 1440]) test(`add, close and delete a trade by hand ${w
   await form.getByRole("button", { name: "Save trade" }).click();
   await expect(form).toHaveCount(0);
   expect(sent[0]).toEqual({ method: "POST", path: "/api/journal/trades", body: { symbol: "MSFT", kind: "stock", contract: null, side: "long", quantity: "10", entry_price: "400.50", exit_price: null,
-    fees: "0", opened_on: "2026-01-05", closed_on: null, notes: "Breakout" } });
+    fees: "0", opened_on: "2026-01-05", closed_on: null, notes: "Breakout", key: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) } });
 
   const card = page.getByRole("button", { name: "Review journal entry MSFT" });
   await expect(card).toContainText("Breakout");
@@ -79,14 +79,17 @@ for (const width of [390, 1440]) test(`add, close and delete a trade by hand ${w
   expect(sent.map((s) => s.method)).toEqual(["POST", "PUT", "DELETE"]);
 });
 
-test("a trade that could not be saved stays in the form and says so", async ({ page }) => {
-  await open(page, 1440, { refuse: true });
+test("a save that cannot be confirmed keeps the form, and saving again is the same trade", async ({ page }) => {
+  const sent = await open(page, 1440, { refuse: true });
   await page.getByRole("button", { name: "Add trade" }).click();
   const form = page.getByRole("dialog", { name: "Add a trade" });
   await form.getByLabel("Symbol").fill("SPY");
   await form.getByLabel("Shares").fill("2");
   await form.getByLabel("Entry price").fill("600");
   await form.getByRole("button", { name: "Save trade" }).click();
-  await expect(form.getByRole("alert")).toContainText("This was not saved");
+  await expect(form.getByRole("alert")).toContainText("it will not be added twice");
   await expect(form.getByLabel("Symbol")).toHaveValue("SPY");
+  await form.getByRole("button", { name: "Save trade" }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].body!.key).toBe(sent[0].body!.key);
 });

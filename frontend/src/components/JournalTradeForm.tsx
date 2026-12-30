@@ -40,6 +40,14 @@ export function problemWith(f: Fields, day = today()): string | null {
   return null;
 }
 
+/** A random UUID. crypto.randomUUID is missing on a page served without HTTPS. */
+function newKey(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  return Array.from(b, (n, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + n.toString(16).padStart(2, "0")).join("");
+}
+
 /** Profit or loss after fees, or null while it is open or incomplete. */
 export function resultOf(f: Fields): number | null {
   const [entry, exit, qty, fees] = [f.entry, f.exit, f.quantity, f.fees.trim() || "0"].map((v) => (NUMBER.test(clean(v)) ? Number(clean(v)) : NaN));
@@ -59,6 +67,8 @@ export default function JournalTradeForm({ entryId, trade, onClose, onSaved }: {
   const [f, setF] = useState<Fields>(() => start(trade));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // One per form: pressing Save again after a lost answer writes the same trade, not a second one.
+  const [key] = useState(newKey);
   const set = (key: keyof Fields) => (ev: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     setF({ ...f, [key]: ev.target.value });
     setError(null);
@@ -78,10 +88,10 @@ export default function JournalTradeForm({ entryId, trade, onClose, onSaved }: {
     setSaving(true);
     try {
       if (entryId) await api.changeJournalTrade(entryId, body);
-      else await api.addJournalTrade({ ...body, notes: f.notes });
+      else await api.addJournalTrade({ ...body, notes: f.notes, key });
     } catch (e) {
       setSaving(false);
-      setError((e as { status?: number }).status === 409 ? "This was not saved. Your journal is full." : "This was not saved. Check the numbers and try again.");
+      setError((e as { status?: number }).status === 409 ? "This was not saved. Your journal is full." : "We could not confirm that this was saved. Save it again; it will not be added twice.");
       return;
     }
     onSaved();

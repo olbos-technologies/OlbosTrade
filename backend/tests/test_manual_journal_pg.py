@@ -86,6 +86,11 @@ def caller(monkeypatch):
     return who
 
 
+def _new(body=STOCK, **more):
+    """What a freshly opened form sends."""
+    return {"key": str(uuid.uuid4()), **body, **more}
+
+
 def _client():
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test")
 
@@ -97,7 +102,7 @@ async def _count(engine, table):
 
 async def test_a_free_customer_adds_closes_and_deletes_a_trade_and_the_desk_never_sees_it(db, caller):
     async with _client() as c:
-        made = await c.post("/api/journal/trades", json={**STOCK, "notes": "Breakout"})
+        made = await c.post("/api/journal/trades", json={**_new(STOCK), "notes": "Breakout"})
         assert made.status_code == 201, made.text
         entry = made.json()["entry"]
         assert (entry["underlying"], entry["pnl"], entry["entry_date"], entry["post_trade_notes"]) == ("MSFT", None, "2026-12-01", "Breakout")
@@ -118,23 +123,23 @@ async def test_a_free_customer_adds_closes_and_deletes_a_trade_and_the_desk_neve
     ({"quantity": "0.5", "fees": "0"}, 5.13), ({"exit_price": "400.50", "fees": "0"}, 0.0)])
 async def test_the_result(db, caller, change, pnl):
     async with _client() as c:
-        assert (await c.post("/api/journal/trades", json={**CLOSED, **change})).json()["entry"]["pnl"] == pnl
+        assert (await c.post("/api/journal/trades", json={**_new(CLOSED), **change})).json()["entry"]["pnl"] == pnl
 
 
 @pytest.mark.parametrize("change", [
     {"symbol": ""}, {"symbol": "MS FT"}, {"symbol": "<b>"}, {"quantity": "0"}, {"quantity": "-1"}, {"quantity": "NaN"}, {"quantity": "Infinity"},
     {"entry_price": "0"}, {"entry_price": "99999999"}, {"exit_price": "-1"}, {"fees": "-1"}, {"side": "buy"}, {"kind": "crypto"},
     {"closed_on": None}, {"exit_price": None}, {"closed_on": "2026-11-30"}, {"opened_on": (date.today() + timedelta(days=5)).isoformat()},
-    {"opened_on": "0001-01-01"}, {"organization_id": str(uuid.UUID(int=12))}, {"notes": "x" * 5001}])
+    {"opened_on": "0001-01-01"}, {"organization_id": str(uuid.UUID(int=12))}, {"notes": "x" * 5001}, {"key": None}, {"key": "1"}])
 async def test_a_trade_that_makes_no_sense_is_refused_and_nothing_is_stored(db, caller, change):
     async with _client() as c:
-        assert (await c.post("/api/journal/trades", json={**CLOSED, **change})).status_code == 422
+        assert (await c.post("/api/journal/trades", json={**_new(CLOSED), **change})).status_code == 422
     assert await _count(db, "journal_entries") == 0
 
 
 async def test_another_customer_can_neither_see_change_nor_delete_it(db, caller):
     async with _client() as c:
-        mine = (await c.post("/api/journal/trades", json=CLOSED)).json()["entry"]["id"]
+        mine = (await c.post("/api/journal/trades", json=_new(CLOSED))).json()["entry"]["id"]
         caller["id"] = str(OTHER)
         assert (await c.get("/api/journal/entries")).json()["total"] == 0
         for call in (c.get(f"/api/journal/{mine}"), c.put(f"/api/journal/trades/{mine}", json=STOCK), c.delete(f"/api/journal/trades/{mine}")):
@@ -157,8 +162,8 @@ async def test_an_entry_the_desk_recorded_cannot_be_changed_or_deleted_as_a_type
 
 async def test_the_monthly_review_states_facts_to_a_customer(db, caller):
     async with _client() as c:
-        await c.post("/api/journal/trades", json=CLOSED)
-        await c.post("/api/journal/trades", json={**CLOSED, "side": "short"})
+        await c.post("/api/journal/trades", json=_new(CLOSED))
+        await c.post("/api/journal/trades", json={**_new(CLOSED), "side": "short"})
         review = (await c.get("/api/journal/review/monthly/2026-12")).json()["review"]
     assert (review["total_trades"], review["total_pnl"], review["win_rate"]) == (2, -5.0, 0.5)
     assert review["daily_pnl"] == [{"date": "2026-12-10", "pnl": -5.0, "trades": 2}]
@@ -168,14 +173,14 @@ async def test_the_monthly_review_states_facts_to_a_customer(db, caller):
 async def test_one_account_cannot_store_without_end(db, caller):
     with patch("app.api.routes.journal.MAX_MANUAL_TRADES", 1):
         async with _client() as c:
-            assert [(await c.post("/api/journal/trades", json=STOCK)).status_code for _ in range(2)] == [201, 409]
+            assert [(await c.post("/api/journal/trades", json=_new(STOCK))).status_code for _ in range(2)] == [201, 409]
             caller["id"] = str(OTHER)
-            assert (await c.post("/api/journal/trades", json=STOCK)).status_code == 201
+            assert (await c.post("/api/journal/trades", json=_new(STOCK))).status_code == 201
 
 
 async def test_the_migration_refuses_to_drop_what_people_typed(db, caller):
     async with _client() as c:
-        entry = (await c.post("/api/journal/trades", json=STOCK)).json()["entry"]["id"]
+        entry = (await c.post("/api/journal/trades", json=_new(STOCK))).json()["entry"]["id"]
         with pytest.raises(Exception, match="refuse to drop manual_trades"):
             async with db.begin() as conn:
                 await conn.run_sync(_migrate, "downgrade")
@@ -196,3 +201,21 @@ async def test_the_model_and_the_migration_agree(db):
         return compare_metadata(context, ManualTrade.metadata)
     async with db.connect() as c:
         assert await c.run_sync(diff) == []
+
+
+async def test_saving_the_same_form_again_changes_the_trade_and_never_adds_a_second(db, caller):
+    import asyncio
+    form = _new(STOCK, notes="first")
+    async with _client() as c:
+        replies = await asyncio.gather(*[c.post("/api/journal/trades", json=form) for _ in range(5)])
+        assert {r.status_code for r in replies} == {201} and len({r.json()["entry"]["id"] for r in replies}) == 1
+        again = (await c.post("/api/journal/trades", json={**form, **CLOSED, "notes": "corrected"})).json()["entry"]
+        assert (again["pnl"], again["post_trade_notes"]) == (100.0, "corrected")
+        with patch("app.api.routes.journal.MAX_MANUAL_TRADES", 1):
+            assert (await c.post("/api/journal/trades", json=form)).status_code == 201                # a full journal still accepts the retry
+        caller["id"] = str(OTHER)
+        theirs = (await c.post("/api/journal/trades", json=form)).json()["entry"]                    # somebody else's key is just their own
+        assert theirs["id"] != again["id"]
+        assert (await c.get("/api/journal/entries")).json()["total"] == 1
+        caller["id"] = str(ME)
+        assert (await c.get("/api/journal/entries")).json()["total"] == 1
