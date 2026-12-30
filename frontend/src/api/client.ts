@@ -267,7 +267,11 @@ export const api = {
 
   // ── Journal ───────────────────────────────────────────────────────────────
   createJournalEntry: (body: object) => request("/api/journal/entry", { method: "POST", body: JSON.stringify(body) }),
-  getJournalEntries: () => request("/api/journal/entries"),
+  /** The newest 500. The answer's `total` says when there are more. */
+  getJournalEntries: () => request("/api/journal/entries?limit=500"),
+  addJournalTrade: (body: object) => request("/api/journal/trades", { method: "POST", body: JSON.stringify(body) }),
+  changeJournalTrade: (id: string, body: object) => request(`/api/journal/trades/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteJournalTrade: (id: string) => request(`/api/journal/trades/${id}`, { method: "DELETE" }),
   getJournalEntry: (tradeId: string) => request(`/api/journal/${tradeId}`),
   updateJournalEntry: (id: string, body: object) => request(`/api/journal/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   getTagPerformance: () => request("/api/journal/analytics/tags"),

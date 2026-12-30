@@ -21,6 +21,7 @@ from app.models import (  # noqa: F401
     brokerage_financial_ledger,
     brokerage_order_evidence,
     journal_entry,
+    manual_trade,
     messaging,
     oms_order,
     organization,

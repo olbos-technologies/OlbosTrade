@@ -1,0 +1,17 @@
+.jt-backdrop { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(0, 0, 0, 0.75); }
+.jt-form { width: 100%; max-width: 560px; max-height: 100%; overflow-y: auto; box-sizing: border-box; padding: 24px; }
+.jt-form h2 { margin: 0; font-size: 18px; }
+.jt-form p { margin: 6px 0 16px; font-size: 13px; color: var(--ink-dim); }
+.jt-form .jt-error { margin: 14px 0 0; color: var(--amber); }
+.jt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.jt-wide { grid-column: 1 / -1; }
+.app-shell .jt-field { display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; min-width: 0; font-size: 12px; color: var(--ink-dim); text-transform: none; letter-spacing: 0; }
+.app-shell .jt-field :is(input, select, textarea) { width: 100%; min-height: 40px; box-sizing: border-box; padding: 8px 10px; font-size: 14px; color: var(--ink); background: var(--bg-3); border: 1px solid var(--line-dim); border-radius: 3px; color-scheme: dark; }
+.jt-field strong { display: flex; align-items: center; min-height: 40px; font-size: 16px; }
+.jt-actions { display: flex; gap: 10px; margin-top: 20px; }
+.jt-actions button { flex: 1; min-height: 44px; }
+@media (max-width: 768px) {
+  .jt-form { padding: 16px; }
+  /* 16px stops iOS from zooming into a field. */
+  .app-shell .jt-field :is(input, select, textarea) { min-height: 44px; font-size: 16px; }
+}

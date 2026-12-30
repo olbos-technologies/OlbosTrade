@@ -52,7 +52,8 @@ FEATURES: tuple[Feature, ...] = (
     _feature("journal", TIER_FREE,
              "GET /api/journal/entries", "POST /api/journal/entry", "GET /api/journal/{entry_id}", "PUT /api/journal/{entry_id}",
              "GET /api/journal/review/monthly/{month}", "GET /api/journal/analytics/mistakes", "GET /api/journal/analytics/rule-breach-impact",
-             "GET /api/journal/analytics/tags"),
+             "GET /api/journal/analytics/tags",
+             "POST /api/journal/trades", "PUT /api/journal/trades/{entry_id}", "DELETE /api/journal/trades/{entry_id}"),
     _feature("daily_signals", TIER_FREE, "GET /api/signals/calendar", needs_approval=True),
     # ── Pro ──
     _feature("performance", TIER_PRO,
