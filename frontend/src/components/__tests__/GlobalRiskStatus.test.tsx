@@ -84,6 +84,22 @@ describe("GlobalRiskStatus", () => {
     expect(screen.getByText("AUTOPILOT ON")).toBeInTheDocument();
   });
 
+  it.each([
+    [{ mode: "autopilot", broker_writes_enabled: false }, "OFF"],
+    [{ mode: "autopilot" }, "UNKNOWN"],
+    [{ mode: "autopilot", broker_writes_enabled: true }, null],
+  ])("says when no order can be sent, whatever the mode: %j", async (exec, shown) => {
+    mockBroker({ broker: "ibkr", paper_mode: true, status: "connected" });
+    mockedApi.getExecutionMode.mockResolvedValue(exec);
+    mockedApi.getTradeDeskKillSwitch.mockResolvedValue({ engaged: false });
+    mockedApi.getPortfolioState.mockResolvedValue({ state: { daily_loss_pct: 0, max_daily_loss_pct: 0.05 } });
+
+    render(<GlobalRiskStatus />);
+    expect(await screen.findByText("AUTOPILOT ON")).toBeInTheDocument();
+    if (shown) expect(screen.getByText("TRADING").parentElement).toHaveTextContent(`TRADING${shown}`);
+    else expect(screen.queryByText("TRADING")).not.toBeInTheDocument();
+  });
+
   it("shows AUTOPILOT OFF for manual/copilot mode", async () => {
     mockBroker({ broker: "ibkr", paper_mode: true, status: "connected" });
     mockedApi.getExecutionMode.mockResolvedValue({ mode: "copilot" });
@@ -112,7 +128,7 @@ describe("GlobalRiskStatus", () => {
     mockedApi.getPortfolioState.mockResolvedValue({ state: {} });
 
     render(<GlobalRiskStatus />);
-    await waitFor(() => expect(screen.getByText("UNKNOWN")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("KILL").parentElement).toHaveTextContent("KILLUNKNOWN"));
     // Must never render "CLEAR" (a safe-looking default) when the read failed.
     expect(screen.queryByText("CLEAR")).not.toBeInTheDocument();
   });

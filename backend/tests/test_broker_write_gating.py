@@ -468,3 +468,12 @@ def test_the_hetzner_style_enabled_configuration_still_reaches_cancel_orders(mon
          patch("app.api.routes.portfolio.get_broker", return_value=broker, create=True):
         res = _client(broker).post("/api/portfolio/cancel-orders", json={"order_ids": [1]})
     assert res.status_code != 409, res.text[:200]
+
+
+@pytest.mark.parametrize("enabled", ["true", "false"])
+def test_the_execution_mode_read_says_whether_orders_can_be_sent(monkeypatch, enabled):
+    """The mode alone let the screen say "Auto-executing" while the host had trading off."""
+    from app.api.routes.trade_desk import get_execution_mode
+    monkeypatch.setenv("BROKER_WRITES_ENABLED", enabled)
+    body = asyncio.run(get_execution_mode())
+    assert body["broker_writes_enabled"] is (enabled == "true") and body["mode"]

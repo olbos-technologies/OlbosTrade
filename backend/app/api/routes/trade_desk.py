@@ -625,7 +625,9 @@ async def set_kill_switch(body: KillSwitchRequest, conn: HTTPConnection = None):
 
 @router.get("/execution-mode")
 async def get_execution_mode():
-    return execution_mode_manager.summary()
+    # The mode is a preference. Whether anything can reach the broker is a separate switch on the host, and a screen that shows only the
+    # mode says "Autopilot" while no order can be sent.
+    return {**execution_mode_manager.summary(), "broker_writes_enabled": writes_enabled()}
 
 
 @router.post("/execution-mode", dependencies=[Depends(require_api_key), Depends(rate_limit), Depends(require_broker_access)])

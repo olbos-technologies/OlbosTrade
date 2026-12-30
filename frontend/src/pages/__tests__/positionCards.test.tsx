@@ -1,8 +1,8 @@
 /**
  * The positions list reflows into cards on a phone.
  *
- * It was an eleven-column table — Symbol, Type, Strategy, Entry Credit,
- * Unreal P&L, MFE, MAE, Hold Days, Status, Mode, Action — rendered at 390px.
+ * It was an eleven-column table (thirteen now) — Symbol, Type, Strategy,
+ * Entry, Unreal P&L, MFE, MAE, Hold Days, Status, Mode, Action — rendered at 390px.
  * About 35px a column, and an existing rule (`.t-table { min-width: 680px }`)
  * made it scroll sideways instead, so the list genuinely could not be read on
  * a phone. That was the original complaint.
@@ -62,7 +62,7 @@ describe("positions render as cards on a phone", () => {
   it("tags every cell the card grid places", () => {
     // Placement is by data-col, not nth-child: an nth-child map silently
     // relabels every cell the moment a column is inserted.
-    for (const col of ["symbol", "type", "strategy", "credit", "pnl",
+    for (const col of ["symbol", "type", "strategy", "credit", "latest", "exit", "pnl",
                        "mfe", "mae", "hold", "status", "mode", "action"]) {
       expect(TSX, `no cell tagged data-col="${col}"`).toContain(`data-col="${col}"`);
       expect(phone, `the grid never places ${col}`).toContain(`grid-area: ${col}`);

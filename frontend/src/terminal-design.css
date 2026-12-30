@@ -105,7 +105,7 @@
 .positions-workspace .t-table--cards { display: block; width: 100%; min-width: 0; }
 .positions-workspace .t-table--cards thead { display: none; }
 .positions-workspace .t-table--cards tbody { display: grid; width: 100%; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 16px; }
-.positions-workspace .t-table--cards tbody tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.7fr) minmax(0,1fr); grid-template-areas: "symbol type pnl" "strategy strategy strategy" "credit hold mode" "mfe mae status" "action action action"; gap: 12px 8px; padding: 20px; margin: 0; background: var(--bg-2); border: 1px solid var(--line); border-radius: 16px; min-width: 0; }
+.positions-workspace .t-table--cards tbody tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.7fr) minmax(0,1fr); grid-template-areas: "symbol type pnl" "strategy strategy strategy" "credit latest exit" "hold mfe mae" "status status mode" "action action action"; gap: 12px 8px; padding: 20px; margin: 0; background: var(--bg-2); border: 1px solid var(--line); border-radius: 16px; min-width: 0; }
 .positions-workspace .t-table--cards tbody tr:has(td[colspan]) { display: block; grid-column: 1/-1; }
 .positions-workspace .t-table--cards td { display: flex; min-width: 0; border: 0; padding: 0; white-space: normal; overflow-wrap: anywhere; align-items: center; gap: 5px; font: 12px var(--sans); }
 .positions-workspace [data-col="symbol"] { grid-area: symbol; font-size: 20px !important; font-weight: 650; flex-direction: column; align-items: start !important; gap: 4px; }
@@ -115,15 +115,17 @@
 .positions-workspace [data-col="pnl"] { grid-area: pnl; justify-content: end; font-size: 17px !important; font-weight: 650; }
 .positions-workspace [data-col="strategy"] { grid-area: strategy; color: var(--ink-dim); line-height: 1.6; padding-bottom: 12px; border-bottom: 1px solid var(--line-dim); }
 .positions-workspace [data-col="credit"] { grid-area: credit; }
+.positions-workspace [data-col="latest"] { grid-area: latest; }
+.positions-workspace [data-col="exit"] { grid-area: exit; }
 .positions-workspace [data-col="hold"] { grid-area: hold; }
 .positions-workspace [data-col="mode"] { grid-area: mode; }
 .positions-workspace [data-col="mfe"] { grid-area: mfe; }
 .positions-workspace [data-col="mae"] { grid-area: mae; }
-.positions-workspace [data-col="status"] { grid-area: status; justify-content: end; }
+.positions-workspace [data-col="status"] { grid-area: status; }
 .positions-workspace [data-col="action"] { grid-area: action; padding-top: 12px !important; border-top: 1px solid var(--line-dim) !important; }
 .positions-workspace [data-col="action"] button { width: 100%; min-height: 44px; background: transparent; border: 1px solid var(--red); border-radius: 9px; }
-.positions-workspace td[data-label] { flex-direction: column; align-items: start; gap: 4px; }
-.positions-workspace td[data-label]::before { content: attr(data-label); font: 11px var(--sans); text-transform: none; color: var(--ink-dim); letter-spacing: 0; }
+.positions-workspace .t-table--cards td[data-label] { flex-direction: column; align-items: start; gap: 4px; }
+.positions-workspace .t-table--cards td[data-label]::before { content: attr(data-label); font: 11px var(--sans); text-transform: none; color: var(--ink-dim); letter-spacing: 0; }
 @media (max-width: 1100px) {
   .chart-workspace .workstation-grid { grid-template-columns: 200px minmax(0,1fr); }
   .chart-workspace .workstation-grid > .workstation-col:last-child { grid-column: 1/-1; }
@@ -151,11 +153,13 @@
   .positions-workspace .t-table--cards tbody { grid-template-columns: minmax(0,1fr); }
   .positions-workspace .t-table--cards tbody tr { padding: 12px 16px; grid-template-areas: "symbol type pnl"; align-items: center; }
   .positions-workspace .t-table--cards tbody tr.position-card--expanded {
-    grid-template-areas: "symbol type pnl" "strategy strategy strategy" "credit hold mode" "mfe mae status" "action action action";
+    grid-template-areas: "symbol type pnl" "strategy strategy strategy" "credit latest exit" "hold mfe mae" "status status mode" "action action action";
     padding: 16px;
   }
   .positions-workspace .t-table--cards tbody tr:not(.position-card--expanded) td[data-col="strategy"],
   .positions-workspace .t-table--cards tbody tr:not(.position-card--expanded) td[data-col="credit"],
+  .positions-workspace .t-table--cards tbody tr:not(.position-card--expanded) td[data-col="latest"],
+  .positions-workspace .t-table--cards tbody tr:not(.position-card--expanded) td[data-col="exit"],
   .positions-workspace .t-table--cards tbody tr:not(.position-card--expanded) td[data-col="hold"],
   .positions-workspace .t-table--cards tbody tr:not(.position-card--expanded) td[data-col="mode"],
   .positions-workspace .t-table--cards tbody tr:not(.position-card--expanded) td[data-col="mfe"],
