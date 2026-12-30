@@ -82,6 +82,7 @@ def test_nothing_about_the_account_or_that_changes_anything_shared_is_on_the_lis
         assert method == "GET" or path.startswith(allowed_changes), route
         assert not path.startswith(("/api/risk", "/api/trade-desk", "/api/admin", "/api/guardrails", "/api/portfolio", "/api/mode", "/api/rotation",
                                     "/api/dashboard", "/api/notifications", "/api/alerts")), route
+    assert not {"GET /api/equity/signals", "GET /api/options/signals"} & CUSTOMER_ROUTES       # sized from the operator's account
 
 
 @pytest.mark.asyncio
@@ -121,6 +122,39 @@ async def test_the_emergency_stop_takes_the_operator_or_the_key(signed_in, monke
     async with _client() as client:
         reply = await client.post("/api/risk/kill-switch/engage", headers={"X-Api-Key": key} if key else {})
     assert (bool(calls), reply.status_code != 403) == (halted, halted)
+
+
+@pytest.mark.asyncio
+async def test_a_valid_key_stops_without_any_ownership_lookup(signed_in, monkeypatch):
+    from app.services.kill_switch import kill_switch_service
+
+    async def lookup(_user_id):
+        raise AssertionError("a stop must not wait for this")
+
+    async def engage(reason="", **_kw):
+        return {"errors": []}
+    monkeypatch.setattr(access, "is_operator", lookup)
+    monkeypatch.setattr(kill_switch_service, "engage", engage)
+    monkeypatch.setattr(kill_switch_service, "_engaged", False)
+    async with _client() as client:
+        assert (await client.post("/api/risk/kill-switch/engage", headers={"X-Api-Key": KEY})).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path,body", [("/api/trade-desk/kill-switch", {"engaged": False, "authorization_code": "code"}),
+                                       ("/api/risk/kill-switch/reset", {"authorization_code": "code"})])
+async def test_starting_again_needs_the_operator_even_with_the_key_and_the_code(signed_in, monkeypatch, path, body):
+    from app.services.kill_switch import kill_switch_service
+    calls = []
+
+    async def reset(code=""):
+        calls.append(code)
+        return {"reset": True}
+    monkeypatch.setattr(kill_switch_service, "reset", reset)
+    async with _client() as client:
+        assert (await client.post(path, json=body, headers={"X-Api-Key": KEY})).status_code == 403 and calls == []
+        signed_in["operator"] = True
+        assert (await client.post(path, json=body)).status_code == 200 and calls == ["code"]
 
 
 @pytest.mark.asyncio

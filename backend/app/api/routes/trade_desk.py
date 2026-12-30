@@ -564,7 +564,7 @@ def _sanitize_kill_switch_errors(errors: list) -> list[str]:
     return out
 
 @router.post("/kill-switch")
-async def set_kill_switch(body: KillSwitchRequest):
+async def set_kill_switch(body: KillSwitchRequest, conn: HTTPConnection = None):
     """
     Engage or reset the kill switch — syncs both the service and the local event.
 
@@ -610,6 +610,9 @@ async def set_kill_switch(body: KillSwitchRequest):
             "errors": _sanitize_kill_switch_errors(result.get("errors", [])),
         }
     else:
+        if conn is not None:                       # None only when called in-process; a request always carries it
+            from app.api.access import require_operator
+            await require_operator(conn)           # this route also accepts the operator key, but only to stop
         result = await kill_switch_service.reset(body.authorization_code or "")
         if not result.get("reset"):
             raise HTTPException(status_code=403, detail=result)

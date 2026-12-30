@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import date, datetime, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -292,3 +293,49 @@ async def test_a_missing_identity_with_auth_on_is_401_not_a_default_scope(sessio
         with pytest.raises(HTTPException) as caught:
             await list_entries(_conn(), limit=50, offset=0)
     assert caught.value.status_code == 401
+
+
+# ── the linked trade ───────────────────────────────────────────────────────
+
+@pytest_asyncio.fixture
+async def real_trades(sessions):
+    """The full trades table: the one above has only the column its foreign key needs."""
+    from app.models.trade import Trade
+    async with sessions() as s, s.begin():
+        await s.execute(text("DROP TABLE trades CASCADE"))
+        await (await s.connection()).run_sync(Trade.__table__.create)
+    ids = {ORG_A: uuid.uuid4(), ORG_B: uuid.uuid4()}
+    async with sessions() as s, s.begin():
+        for org, trade_id in ids.items():
+            s.add(Trade(id=trade_id, organization_id=org, strategy="equity", underlying="SECRET" if org == ORG_B else "MINE", spread_type="equity_long",
+                        short_strike=1, long_strike=1, expiration=date(2026, 1, 1), entry_date=datetime(2026, 1, 1, tzinfo=timezone.utc), pnl=4321))
+    return ids
+
+
+async def test_an_entry_cannot_be_linked_to_somebody_elses_trade(sessions, real_trades):
+    from fastapi import HTTPException
+    from app.api.routes.journal import JournalEntryIn, create_entry
+    answers = []
+    with _as_org(ORG_A):
+        for trade_id in (real_trades[ORG_B], uuid.uuid4()):
+            with pytest.raises(HTTPException) as refused:
+                await create_entry(JournalEntryIn(trade_id=str(trade_id), pre_trade_thesis="t", confidence_level=3, market_context="c"), _conn(ORG_A))
+            answers.append((refused.value.status_code, refused.value.detail))
+        own = await create_entry(JournalEntryIn(trade_id=str(real_trades[ORG_A]), pre_trade_thesis="t", confidence_level=3, market_context="c"), _conn(ORG_A))
+    assert answers[0] == answers[1] and answers[0][0] == 404 and own["created"]
+
+
+async def test_an_entry_already_linked_to_somebody_elses_trade_shows_nothing_of_it(sessions, real_trades):
+    from app.api.routes.journal import JournalEntryPatch, get_entry, list_entries, update_entry
+    entry = await _seed(sessions, ORG_A, "mine")
+    seen = {}
+    for org in (ORG_B, ORG_A):
+        async with sessions() as s, s.begin():
+            await s.execute(text("UPDATE journal_entries SET trade_id = :t WHERE id = :e"), {"t": real_trades[org], "e": entry})
+        with _as_org(ORG_A):
+            listed = await list_entries(_conn(ORG_A), limit=50, offset=0)
+            assert "error" not in listed
+            seen[org] = [listed["entries"][0], (await get_entry(str(entry), _conn(ORG_A)))["entry"],
+                         (await update_entry(str(entry), JournalEntryPatch(post_trade_notes="n"), _conn(ORG_A)))["entry"]]
+    assert all((e["underlying"], e["pnl"], e["strategy"]) == (None, None, None) for e in seen[ORG_B])
+    assert all((e["underlying"], e["pnl"]) == ("MINE", 4321.0) for e in seen[ORG_A])

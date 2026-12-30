@@ -11,7 +11,8 @@ saved work, and what it does return is either the same for everybody or filtered
 Who the operator is comes from trade_scope.autonomous_scope, the same answer the order path uses: the owner of OPERATOR_ORGANIZATION_ID, or
 the only user there is. When that cannot be established nobody is the operator. The operator key is not an identity: it does not open these
 routes, so a customer who learned it still could not trade the operator's account. The one exception is stopping: a valid key is enough for
-the emergency stop, so that a broken operator setting cannot take the stop away.
+the emergency stop, and is looked at first, so that neither a broken operator setting nor a slow database takes the stop away. Starting
+again after a stop always needs the operator (`require_operator`).
 
 Nothing here applies while sign-in is switched off; then there is one user.
 """
@@ -40,9 +41,10 @@ CUSTOMER_ROUTES = frozenset({
     "GET /api/journal/analytics/tags",
     "GET /api/analytics/by-mode", "GET /api/analytics/mode/{mode_name}", "GET /api/analytics/performance", "GET /api/analytics/signal-score-impact",
     "GET /api/paper-trade/history",
-    # The same for everybody: public market information and the published signals.
+    # The same for everybody: public market information and the daily signal calendar. Not the live signal lists: their position sizes are
+    # worked out from the operator's account and they say why the desk skipped a trade. Customers need their own version of those.
     "GET /api/chart/alignment/{symbol}", "GET /api/chart/bias/{symbol}", "GET /api/chart/confirmation/{symbol}", "GET /api/chart/scanner",
-    "GET /api/chart/structure/{symbol}", "GET /api/equity/chart/{ticker}", "GET /api/equity/signals", "GET /api/options/signals",
+    "GET /api/chart/structure/{symbol}", "GET /api/equity/chart/{ticker}",
     "GET /api/crypto/signals", "GET /api/crypto/watchlist", "GET /api/forecasts/symbols/{symbol}", "GET /api/income-matrix",
     "GET /api/intel/calendar", "GET /api/intel/classify/{symbol}", "GET /api/intel/data-quality/{symbol}", "GET /api/intel/filings/{symbol}",
     "GET /api/intel/insider/{symbol}", "GET /api/intel/news/{symbol}", "GET /api/intel/why-moving/{symbol}",
@@ -51,6 +53,7 @@ CUSTOMER_ROUTES = frozenset({
     "GET /api/signals/calendar", "GET /api/symphony/examples",
 })
 
+REFUSED = "This is only available to the operator of this account."
 STOP_ROUTES = frozenset({"POST /api/risk/kill-switch/engage", "POST /api/risk/kill-switch/trigger", "POST /api/trade-desk/kill-switch"})
 
 
@@ -102,8 +105,17 @@ async def refusal(conn: HTTPConnection, user: dict) -> Optional[str]:
     """Why this signed-in user may not make this call, or None when they may."""
     method = "WS" if conn.scope.get("type") == "websocket" else conn.scope.get("method", "")
     path = conn.scope.get("path", "")                          # what the router matched, not a re-encoded URL
+    if f"{method} {path}" in STOP_ROUTES and _has_operator_key(conn):
+        return None                                             # before any lookup: nothing may hold up a stop
     if customer_may_call(method, path) or await is_operator(user.get("id")):
         return None
-    if f"{method} {path}" in STOP_ROUTES and _has_operator_key(conn):
-        return None
-    return "This is only available to the operator of this account."
+    return REFUSED
+
+
+async def require_operator(conn: HTTPConnection) -> None:
+    """For the half of a stop route that is not a stop. A key is not enough here."""
+    from fastapi import HTTPException
+
+    from app.api.auth_deps import current_user
+    if settings.auth_enabled and not await is_operator(current_user(conn).get("id")):
+        raise HTTPException(status_code=403, detail=REFUSED)
