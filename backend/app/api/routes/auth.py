@@ -58,6 +58,16 @@ class UserOut(BaseModel):
     tier: str
 
 
+async def _for_the_page(user: dict) -> dict:
+    """Who is signed in, as the page needs it. Login and /status must agree, because the page keeps whichever it saw last.
+
+    `operator` is for the menu only; every route checks for itself. None means "could not be established", and the page must then keep
+    showing the emergency stop and the desk state: hiding them from the operator because a lookup failed is the worse mistake.
+    """
+    from app.api import access
+    return {**{k: user[k] for k in ("id", "email", "tier") if k in user}, "operator": await access.operator_status(user.get("id"))}
+
+
 @router.post("/login")
 async def login(
     body: LoginRequest,
@@ -123,7 +133,7 @@ async def login(
         path="/",
     )
     logger.info("Login: %s", out.email)
-    return {"user": out.model_dump()}
+    return {"user": await _for_the_page(out.model_dump())}
 
 
 @router.post("/logout")
@@ -206,11 +216,9 @@ async def status(request: Request) -> dict:
             detail="Cannot determine session state right now",
         ) from exc
 
-    return {
-        "auth_enabled": True,
-        "authenticated": user is not None,
-        "user": {k: user[k] for k in ("id", "email", "tier") if k in user} if user else None,
-    }
+    if user is None:
+        return {"auth_enabled": True, "authenticated": False, "user": None}
+    return {"auth_enabled": True, "authenticated": True, "user": await _for_the_page(user)}
 
 
 @router.get("/me")

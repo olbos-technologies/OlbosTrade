@@ -311,6 +311,18 @@ async def test_status_identifies_the_caller_once_signed_in(client, user):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [True, False, None])
+async def test_login_and_status_both_say_whether_the_caller_is_the_operator_or_that_it_is_unknown(client, user, monkeypatch, answer):
+    async def status(_user_id):
+        return answer
+    monkeypatch.setattr("app.api.access.operator_status", status)
+    async with client:
+        signed_in = (await _login(client)).json()["user"]
+        assert signed_in["operator"] is answer
+        assert (await client.get("/api/auth/status")).json()["user"] == signed_in
+
+
+@pytest.mark.asyncio
 async def test_status_tells_an_anonymous_caller_nothing_about_anyone(client, user):
     """
     Public endpoint, so it must not become a directory. It reports only the

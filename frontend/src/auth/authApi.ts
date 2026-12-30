@@ -13,6 +13,8 @@ export interface AuthUser {
   id: string;
   email: string;
   tier: Tier;
+  /** Whether this user owns the desk. null or absent: the server could not tell. */
+  operator?: boolean | null;
 }
 
 export interface AuthStatus {

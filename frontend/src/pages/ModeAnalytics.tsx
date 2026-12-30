@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { Panel, Sparkline } from "../components/ui";
+import { useIsCustomer } from "../auth/useIsCustomer";
 import SpyScorecard from "../components/SpyScorecard";
 import { tint } from "../utils/tint";
 
@@ -125,9 +126,10 @@ function ModeCard({ modeKey, s, isBest }: { modeKey: string; s: ModeStats; isBes
 }
 
 export default function ModeAnalytics() {
+  const customer = useIsCustomer();
   return (
     <div style={{ overflowY: "auto", height: "100%", display: "flex", flexDirection: "column" }}>
-      <div style={{ padding: "16px 16px 0" }}><SpyScorecard /></div>
+      {!customer && <div style={{ padding: "16px 16px 0" }}><SpyScorecard /></div>}
       <ModeBreakdown />
     </div>
   );

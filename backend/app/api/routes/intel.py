@@ -134,9 +134,12 @@ async def filings(symbol: str, limit: int = 20):
 
 # ── News-to-Risk classification ──────────────────────────────────────────────
 @router.get("/classify/{symbol}")
-async def classify_symbol(symbol: str, limit: int = 15):
+async def classify_symbol(symbol: str, request: Request, limit: int = 15):
     """Fetch news + filings and attach a deterministic risk classification to
-    each. Classification is advisory only — it changes no gate."""
+    each. Classification is advisory only — it changes no gate.
+
+    What to do about an item (`risk_action`, `strategy_impact`) is for the operator only; customers get what the item is."""
+    from app.api.access import is_customer
     from app.services.intel.news_classifier import classify
 
     sym = symbol.upper()
@@ -152,6 +155,10 @@ async def classify_symbol(symbol: str, limit: int = 15):
         c = classify(title=p.get("title", ""), form_type=p.get("form_type"), is_filing=True)
         items.append({"type": "filing", **f, "classification": c.to_dict()})
 
+    if await is_customer(request):
+        for item in items:
+            for field in ("risk_action", "strategy_impact"):
+                item["classification"].pop(field, None)
     items.sort(key=lambda d: d["as_of"], reverse=True)
     return {"symbol": sym, "items": items[:limit], "count": len(items)}
 

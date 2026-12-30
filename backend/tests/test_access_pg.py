@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.api.access import is_operator
+from app.api.access import is_operator, operator_status
 from app.core.config import settings
 
 TEST_DB_URL = os.getenv("OLBOS_TEST_DATABASE_URL")
@@ -73,3 +73,14 @@ async def test_an_unusable_identity_or_database_is_not_the_operator(people):
         assert not await is_operator(None) and not await is_operator("rehearsal")
         with patch("app.core.database.AsyncSessionLocal", side_effect=OSError("down")):
             assert not await is_operator(ME)
+
+
+async def test_a_customer_is_a_definite_no_and_a_failed_lookup_is_unknown(people):
+    """The page hides the emergency stop on a definite no only, so a failed lookup must not read as one."""
+    await people(ME, CUSTOMER)
+    with patch.object(settings, "operator_organization_id", str(ORG[ME])):
+        assert (await operator_status(ME), await operator_status(CUSTOMER)) == (True, False)
+        with patch("app.core.database.AsyncSessionLocal", side_effect=OSError("down")):
+            assert await operator_status(ME) is None
+    with patch.object(settings, "operator_organization_id", ""):
+        assert await operator_status(ME) is None
