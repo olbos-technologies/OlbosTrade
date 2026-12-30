@@ -12,7 +12,7 @@ for(const width of [820,1280,1440,1920]) for(const surface of ['dashboard','mark
     await page.goto('/terminal/'+surface);
     const header=page.locator('.desktop-terminal-header');
     const brand=header.getByRole('img',{name:'Olbos Trade'});
-    await expect(brand).toHaveAttribute('src','/olbos-trade-lockup.webp');
+    await expect(brand).toHaveAttribute('src','/olbos-trade-wordmark.webp');
     const nav=page.getByRole('navigation',{name:'Workspace navigation'});
     await expect(nav).toHaveClass(/desktop-workspace-nav/);
     await expect(nav.getByRole('button',{name:'Command Center',exact:true})).toBeVisible();

@@ -159,7 +159,7 @@ for(const width of [320,390,768,1440]) for(const surface of ['sign-in','request-
     await page.setViewportSize({width,height:1000});
     await page.goto(surface==='sign-in'?'/terminal/dashboard':'/'+surface);
     await expect(page.locator('.auth-page')).toBeVisible();
-    await expect(page.locator('.auth-nav img[alt="Olbos Trade"]')).toHaveAttribute('src','/olbos-trade-lockup.webp');
+    await expect(page.locator('.auth-nav img[alt="Olbos Trade"]')).toHaveAttribute('src','/olbos-trade-wordmark.webp');
     await expectNoHorizontalOverflow(page,width);expect(writes).toEqual([]);
     await page.screenshot({path:`ui-audit-artifacts/workspace-auth-${surface}-${width}.png`,fullPage:true});
   });
