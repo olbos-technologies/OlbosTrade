@@ -61,6 +61,24 @@ test("a customer who saved the operator's panels still gets only their own", asy
   expect([...(await open(page, "markets/chart", false))]).toEqual([]);
 });
 
+for (const operator of [false, true]) {
+  test(`signing in through the form shows the right app at once, without a reload (operator ${operator})`, async ({ page }) => {
+    await page.route("**/api/**", (r) => {
+      const path = new URL(r.request().url()).pathname;
+      if (path === "/api/auth/status") return r.fulfill({ json: { auth_enabled: true, authenticated: false, user: null } });
+      if (path === "/api/auth/login") return r.fulfill({ json: { user: { ...SIGNED_IN.user, operator } } });
+      return r.fulfill({ status: 503, json: {} });
+    });
+    await page.goto("/terminal/dashboard");
+    await page.locator('input[type="email"]').fill("someone@example.test");
+    await page.locator('input[type="password"]').fill("a long password");
+    await page.locator('input[type="password"]').press("Enter");
+    await expect(page.locator(".app-shell")).toBeVisible();
+    await expect(page).toHaveURL(operator ? /\/terminal\/dashboard$/ : /\/terminal\/markets\/chart$/);
+    await expect(page.getByRole("button", { name: /kill switch/i })).toHaveCount(operator ? 1 : 0);
+  });
+}
+
 test("a phone shows a customer only their tabs", async ({ page }) => {
   await open(page, "journal", false, 390);
   const tabs = page.getByRole("navigation", { name: "Primary" }).getByRole("button");

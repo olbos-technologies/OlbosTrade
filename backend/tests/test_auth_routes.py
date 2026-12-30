@@ -312,13 +312,14 @@ async def test_status_identifies_the_caller_once_signed_in(client, user):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answer", [True, False, None])
-async def test_status_says_whether_the_caller_is_the_operator_or_that_it_does_not_know(client, user, monkeypatch, answer):
+async def test_login_and_status_both_say_whether_the_caller_is_the_operator_or_that_it_is_unknown(client, user, monkeypatch, answer):
     async def status(_user_id):
         return answer
     monkeypatch.setattr("app.api.access.operator_status", status)
     async with client:
-        await _login(client)
-        assert (await client.get("/api/auth/status")).json()["user"]["operator"] is answer
+        signed_in = (await _login(client)).json()["user"]
+        assert signed_in["operator"] is answer
+        assert (await client.get("/api/auth/status")).json()["user"] == signed_in
 
 
 @pytest.mark.asyncio
