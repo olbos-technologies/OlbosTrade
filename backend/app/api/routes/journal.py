@@ -47,6 +47,16 @@ def _owned_by_trade(org_id):
     return owned_by(org_id)
 
 
+async def _own_trades(session, org_id, trade_ids) -> dict:
+    """{id: Trade} for those of `trade_ids` that belong to this owner. An entry may name any id, so this is where another owner's
+    trade stops."""
+    ids = [t for t in trade_ids if t]
+    if not ids:
+        return {}
+    rows = (await session.execute(select(Trade).where(_owned_by_trade(org_id), Trade.id.in_(ids)))).scalars().all()
+    return {t.id: t for t in rows}
+
+
 async def _scope(session, conn: HTTPConnection):
     """Resolve the caller's scope, turning a missing identity into a 401."""
     try:
@@ -128,6 +138,8 @@ async def create_entry(entry: JournalEntryIn, conn: HTTPConnection):
             raise HTTPException(400, "Invalid trade_id UUID")
     async with AsyncSessionLocal() as session:
         org_id = await _scope(session, conn)
+        if trade_uuid and not await _own_trades(session, org_id, [trade_uuid]):
+            raise HTTPException(404, "Trade not found")       # the same answer whether it is somebody else's or does not exist
         row = JournalEntry(
             id=uuid.uuid4(), trade_id=trade_uuid,
             organization_id=org_id,
@@ -153,11 +165,7 @@ async def list_entries(conn: HTTPConnection, limit: int = Query(50, le=500), off
             total = (await session.execute(
                 select(func.count(JournalEntry.id)).where(_owned_by(org_id))
             )).scalar() or 0
-            trade_ids = [r.trade_id for r in rows if r.trade_id]
-            trade_map: dict = {}
-            if trade_ids:
-                trades = (await session.execute(select(Trade).where(Trade.id.in_(trade_ids)))).scalars().all()
-                trade_map = {t.id: t for t in trades}
+            trade_map = await _own_trades(session, org_id, [r.trade_id for r in rows])
         return {"entries": [_to_out(r, trade_map.get(r.trade_id)).__dict__ for r in rows], "total": total}
     except HTTPException:
         # An auth or scope failure is not an empty journal. Swallowing it into
@@ -219,7 +227,7 @@ async def get_entry(entry_id: str, conn: HTTPConnection):
             )).scalar_one_or_none()
         if not row:
             raise HTTPException(404, "Journal entry not found")
-        trade = await session.get(Trade, row.trade_id) if row.trade_id else None
+        trade = (await _own_trades(session, org_id, [row.trade_id])).get(row.trade_id)
     return {"entry": _to_out(row, trade).__dict__}
 
 
@@ -244,5 +252,5 @@ async def update_entry(entry_id: str, patch: JournalEntryPatch, conn: HTTPConnec
         if patch.mistake_tags     is not None: row.mistake_tags     = patch.mistake_tags
         await session.commit()
         await session.refresh(row)
-        trade = await session.get(Trade, row.trade_id) if row.trade_id else None
+        trade = (await _own_trades(session, org_id, [row.trade_id])).get(row.trade_id)
     return {"updated": True, "entry": _to_out(row, trade).__dict__}

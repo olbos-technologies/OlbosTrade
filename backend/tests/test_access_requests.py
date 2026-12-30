@@ -259,10 +259,15 @@ def client():
     return httpx.AsyncClient(transport=transport, base_url="http://test")
 
 
+async def _is_operator(_user_id):
+    return True
+
+
 @pytest.fixture
-def operator(store):
+def operator(store, monkeypatch):
     """An operator with a live session, since the admin routes sit behind BOTH
     the session dependency and the API key."""
+    monkeypatch.setattr("app.api.access.is_operator", _is_operator)      # who that is: test_access_pg.py
     user = User(id=uuid.uuid4(), email="ops@example.com",
                 password_hash=hash_password("x" * 20), tier="elite",
                 is_active=True)

@@ -349,6 +349,7 @@ jobs:
         run: |
           set +e
           pytest --no-header -rs --junitxml=pg-tests.xml \
+            tests/test_access_pg.py \
             tests/test_broker_oauth_pg.py \
             tests/test_position_claim_pg.py \
             tests/test_trade_desk_claim_route.py \
