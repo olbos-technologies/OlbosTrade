@@ -65,12 +65,22 @@ export const BOTTOM_NAV_ITEMS: BottomNavItem[] = [
   },
 ];
 
+const byKey = (key: string) => BOTTOM_NAV_ITEMS.find((i) => i.key === key)!;
+/** A customer's tabs: the pages in CUSTOMER_PAGES, none of the desk. */
+export const CUSTOMER_BOTTOM_NAV_ITEMS: BottomNavItem[] = [
+  byKey("markets:chart"),
+  { key: "journal", label: "Journal", icon: <Icon><path d="M6 3h12v18H6z" /><path d="M9 8h6M9 12h6" /></Icon> },
+  { key: "analytics", label: "Performance", icon: <Icon><path d="M4 19 10 12l4 4 6-9" /></Icon> },
+];
+
 export default function MobileBottomNav({
+  items = BOTTOM_NAV_ITEMS,
   active,
   onNav,
   onOpenMore,
   moreOpen = false,
 }: {
+  items?: BottomNavItem[];
   active: string;
   onNav: (key: string) => void;
   onOpenMore: () => void;
@@ -82,7 +92,7 @@ export default function MobileBottomNav({
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Primary">
-      {BOTTOM_NAV_ITEMS.map((item) => {
+      {items.map((item) => {
         const on = isActive(item);
         return (
           <button
@@ -100,9 +110,9 @@ export default function MobileBottomNav({
       })}
       <button
         type="button"
-        className={`mobile-bottom-nav__tab${moreOpen || !BOTTOM_NAV_ITEMS.some(isActive) ? " is-active" : ""}`}
+        className={`mobile-bottom-nav__tab${moreOpen || !items.some(isActive) ? " is-active" : ""}`}
         aria-label={tr("More")}
-        aria-current={!BOTTOM_NAV_ITEMS.some(isActive) ? "page" : undefined}
+        aria-current={!items.some(isActive) ? "page" : undefined}
         aria-expanded={moreOpen}
         onClick={onOpenMore}
       >

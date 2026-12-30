@@ -206,10 +206,18 @@ async def status(request: Request) -> dict:
             detail="Cannot determine session state right now",
         ) from exc
 
+    if user is None:
+        return {"auth_enabled": True, "authenticated": False, "user": None}
+
+    from app.api import access
+
+    # For the menu only; every route checks for itself. None means "could not be established", and the page must then keep showing the
+    # emergency stop and the desk state: hiding them from the operator because a lookup failed is the worse mistake.
+    operator = await access.operator_status(user.get("id"))
     return {
         "auth_enabled": True,
-        "authenticated": user is not None,
-        "user": {k: user[k] for k in ("id", "email", "tier") if k in user} if user else None,
+        "authenticated": True,
+        "user": {**{k: user[k] for k in ("id", "email", "tier") if k in user}, "operator": operator},
     }
 
 

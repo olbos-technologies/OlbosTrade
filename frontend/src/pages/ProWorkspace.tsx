@@ -16,6 +16,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useIsCustomer } from "../auth/useIsCustomer";
+import { CUSTOMER_PANELS, customerLayout } from "../utils/customerMode";
 import ErrorBoundary from "../components/ErrorBoundary";
 import ChartPanel from "../workspace/ChartPanel";
 import Splitter from "../workspace/Splitter";
@@ -37,8 +39,8 @@ function browserStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
 
-function Slot({ label, value, onPick, children }: {
-  label: string; value: PanelId; onPick: (id: PanelId) => void; children: React.ReactNode;
+function Slot({ label, value, panels, onPick, children }: {
+  label: string; value: PanelId; panels: readonly PanelId[]; onPick: (id: PanelId) => void; children: React.ReactNode;
 }) {
   return (
     <section className="ws-slot" aria-label={PANEL_TITLES[value]}>
@@ -49,7 +51,7 @@ function Slot({ label, value, onPick, children }: {
           value={value}
           onChange={(e) => onPick(e.target.value as PanelId)}
         >
-          {PANEL_IDS.map((id) => <option key={id} value={id}>{PANEL_TITLES[id]}</option>)}
+          {panels.map((id) => <option key={id} value={id}>{PANEL_TITLES[id]}</option>)}
         </select>
       </header>
       <div className="ws-slot__body">{children}</div>
@@ -59,13 +61,16 @@ function Slot({ label, value, onPick, children }: {
 
 export default function ProWorkspace() {
   const isMobile = useIsMobile(900);
-  const [layout, setLayout] = useState<DockLayout>(() => loadLayout(browserStorage()));
+  const customer = useIsCustomer();
+  const panels: readonly PanelId[] = customer ? CUSTOMER_PANELS : PANEL_IDS;
+  const [saved, setLayout] = useState<DockLayout>(() => loadLayout(browserStorage()));
+  const layout = customer ? customerLayout(saved) : saved;
   const [symbol, setSymbol] = useState<string>(initialSymbol);
   const [draft, setDraft] = useState("");
   const [badSymbol, setBadSymbol] = useState(false);
   const [mobilePane, setMobilePane] = useState<"chart" | PanelId>("chart");
 
-  useEffect(() => { saveLayout(browserStorage(), layout); }, [layout]);
+  useEffect(() => { saveLayout(browserStorage(), saved); }, [saved]);
 
   const set = (patch: Partial<DockLayout>) => setLayout((cur) => ({ ...cur, ...patch }));
   const setFrac = (which: Frac) => (next: number) => set({ [which]: next } as Partial<DockLayout>);
@@ -125,7 +130,7 @@ export default function ProWorkspace() {
         {toolbar}
         <div className="ws-mobilestrip" role="group" aria-label="Workspace panels">
           <button type="button" aria-pressed={mobilePane === "chart"} onClick={() => setMobilePane("chart")}>Chart</button>
-          {PANEL_IDS.map((id) => (
+          {panels.map((id) => (
             <button key={id} type="button" aria-pressed={mobilePane === id} onClick={() => setMobilePane(id)}>{PANEL_TITLES[id]}</button>
           ))}
         </div>
@@ -160,12 +165,12 @@ export default function ProWorkspace() {
               <Splitter orientation="vertical" label="Resize chart and side panels" which="chartFrac" value={chartFrac}
                 getTotalPx={() => topRef.current?.clientWidth ?? 0} onChange={setFrac("chartFrac")} onReset={resetFrac("chartFrac")} />
               <div className="ws-side" ref={sideRef} style={{ gridTemplateRows: sideRows }}>
-                <Slot label="top side slot" value={layout.sideTop} onPick={(id) => set({ sideTop: id })}>
+                <Slot panels={panels} label="top side slot" value={layout.sideTop} onPick={(id) => set({ sideTop: id })}>
                   {renderPanel(layout.sideTop, ctx)}
                 </Slot>
                 <Splitter orientation="horizontal" label="Resize the two side panels" which="sideSplit" value={sideSplit}
                   getTotalPx={() => sideRef.current?.clientHeight ?? 0} onChange={setFrac("sideSplit")} onReset={resetFrac("sideSplit")} />
-                <Slot label="bottom side slot" value={layout.sideBottom} onPick={(id) => set({ sideBottom: id })}>
+                <Slot panels={panels} label="bottom side slot" value={layout.sideBottom} onPick={(id) => set({ sideBottom: id })}>
                   {renderPanel(layout.sideBottom, ctx)}
                 </Slot>
               </div>
@@ -176,7 +181,7 @@ export default function ProWorkspace() {
           <>
             <Splitter orientation="horizontal" label="Resize chart area and bottom dock" which="topFrac" value={topFrac}
               getTotalPx={() => mainRef.current?.clientHeight ?? 0} onChange={setFrac("topFrac")} onReset={resetFrac("topFrac")} />
-            <Slot label="bottom dock" value={layout.bottom} onPick={(id) => set({ bottom: id })}>
+            <Slot panels={panels} label="bottom dock" value={layout.bottom} onPick={(id) => set({ bottom: id })}>
               {renderPanel(layout.bottom, ctx)}
             </Slot>
           </>

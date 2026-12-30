@@ -14,7 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 import app.api.access as access
 import app.api.auth_deps as auth_deps
 import app.main as main
-from app.api.access import CUSTOMER_ROUTES, STOP_ROUTES, customer_may_call
+from app.api.access import TRADE_IDEA_ROUTES, CUSTOMER_ROUTES, STOP_ROUTES, customer_may_call
 from app.api.auth_deps import is_public_path
 from app.core.config import settings
 from test_auth_route_coverage import _walk
@@ -76,13 +76,32 @@ def test_no_customer_pattern_also_covers_a_closed_route():
 
 
 def test_nothing_about_the_account_or_that_changes_anything_shared_is_on_the_list():
-    allowed_changes = ("/api/auth/", "/api/brokers/", "/api/journal/")
+    allowed_changes = ("/api/auth/", "/api/journal/")
     for route in CUSTOMER_ROUTES:
         method, path = route.split(" ")
         assert method == "GET" or path.startswith(allowed_changes), route
         assert not path.startswith(("/api/risk", "/api/trade-desk", "/api/admin", "/api/guardrails", "/api/portfolio", "/api/mode", "/api/rotation",
                                     "/api/dashboard", "/api/notifications", "/api/alerts")), route
-    assert not {"GET /api/equity/signals", "GET /api/options/signals", "GET /api/crypto/signals"} & CUSTOMER_ROUTES       # sized from the operator's account
+
+
+def test_customers_get_research_and_not_trade_ideas_or_a_broker():
+    """The owner's decision of 30 Dec 2026. A route leaves TRADE_IDEA_ROUTES, or a broker route opens, only on a new decision by the owner."""
+    registered = {f"{m} {p}" for m, p in _routes()}
+    assert TRADE_IDEA_ROUTES <= registered, TRADE_IDEA_ROUTES - registered
+    assert {"GET /api/signals/calendar", "GET /api/options-flow/recommendations", "GET /api/income-matrix", "GET /api/chart/scanner"} <= TRADE_IDEA_ROUTES
+    assert not TRADE_IDEA_ROUTES & CUSTOMER_ROUTES
+    words = ("signal", "recommend", "scan", "setup", "forecast", "bias", "confirm", "/brokers", "/options/", "order", "execut", "copilot", "strategy", "alpha-edge")
+    own_results = {"GET /api/analytics/signal-score-impact"}                    # how the caller's own closed trades did, by score
+    assert [r for r in sorted(CUSTOMER_ROUTES - own_results) if any(w in r.lower() for w in words)] == []
+
+
+@pytest.mark.asyncio
+async def test_the_operator_still_reaches_what_customers_lost(signed_in, monkeypatch):
+    """Reaches the handler; what it answers with no database or market data is not this test's business."""
+    signed_in["operator"] = True
+    async with _client() as client:
+        for path in ("/api/crypto/watchlist", "/api/symphony/examples"):
+            assert (await client.get(path)).status_code == 200
 
 
 @pytest.mark.asyncio
@@ -184,3 +203,23 @@ async def test_nothing_changes_while_sign_in_is_off(signed_in, monkeypatch):
 def test_only_the_exact_path_is_open(path):
     assert not customer_may_call("GET", path)
     assert not customer_may_call("POST", "/api/market/status")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operator", [False, True])
+async def test_shared_answers_keep_the_facts_and_drop_the_desk_fields_for_customers(signed_in, monkeypatch, operator):
+    import app.api.routes.intel as intel
+    import app.api.routes.market_data as market_data
+    signed_in["operator"] = operator
+
+    async def gather(_providers, kind, _symbol, _limit):
+        return [{"as_of": "2026-12-30T00:00:00Z", "payload": {"title": "Company halts trading after fraud probe"}}] if kind == "fetch_news" else []
+    monkeypatch.setattr(intel, "_gather", gather)
+    monkeypatch.setattr(market_data, "_regime", lambda: {"regime": "crisis", "vix": 40.0, "description": "no new positions", "equity_allowed": False,
+                                                         "options_strategies": ["bull_put_spread"], "options_size_multiplier": 0.5})
+    async with _client() as client:
+        regime = (await client.get("/api/market/regime")).json()
+        item = (await client.get("/api/intel/classify/ABC")).json()["items"][0]["classification"]
+    assert regime["regime"] == "crisis" and regime["vix"] == 40.0 and item["category"]
+    desk_only = {"description", "equity_allowed", "options_strategies", "options_size_multiplier"} & set(regime) | {"risk_action", "strategy_impact"} & set(item)
+    assert len(desk_only) == (6 if operator else 0), desk_only

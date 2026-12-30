@@ -12,7 +12,7 @@
 
 import { useT } from "../i18n/i18n";
 import { getBrand } from "../brand/brands";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useIsMobile } from "../hooks/useIsMobile";
 import GlobalRiskStatus from "./GlobalRiskStatus";
@@ -23,9 +23,11 @@ import KillSwitchButton from "./KillSwitchButton";
 import { api } from "../api/client";
 import { statusLabelForPage, filterNavForDisplay, type NavGroup } from "../utils/navLabels";
 import { useAuthOptional } from "../auth/AuthContext";
+import { useIsCustomer } from "../auth/useIsCustomer";
+import { customerNav } from "../utils/customerMode";
 import { NAV_MODEL_LEGACY, NAV_MODEL_V2, groupIdForKey } from "../utils/navModels";
 import BottomSheet from "./BottomSheet";
-import MobileBottomNav from "./MobileBottomNav";
+import MobileBottomNav, { BOTTOM_NAV_ITEMS, CUSTOMER_BOTTOM_NAV_ITEMS } from "./MobileBottomNav";
 import { isTradeDeskV2Enabled } from "../trade-desk/featureFlags";
 import { TerminalNavProvider } from "./TerminalNavContext";
 import { Badge, Button } from "./ui";
@@ -399,6 +401,8 @@ const RAIL_EXPANDED = 232;
 function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
   onToggle: () => void; sidebarExpanded: boolean; isMobile: boolean;
 }) {
+  // A customer has no desk: no execution mode to read, show or change.
+  const customer = useIsCustomer();
   // Keep the full brand visible even when desktop navigation is collapsed.
   const headerLeftWidth = isMobile ? undefined : RAIL_EXPANDED;
 
@@ -599,7 +603,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
         .then(r => r.json())
         .then(d => setMode(d.mode || "balanced"))
         .catch(() => {});
-    fetchMode();
+    if (!customer) fetchMode();
 
     // A failed read marks the mode stale rather than leaving the last value on
     // screen indistinguishable from a fresh one. `.catch(() => {})` here was
@@ -627,7 +631,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
         })
         .catch(() => { if (!superseded()) setExecStale(true); });
     };
-    fetchExec();
+    if (!customer) fetchExec();
 
     // Refresh every 5 minutes
     const si = setInterval(() => {
@@ -650,11 +654,11 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
     }, 60000);
 
     // Poll mode every 15 seconds so it updates immediately after user changes it
-    const mi = setInterval(fetchMode, 15000);
-    const ei = setInterval(fetchExec, 15000);
+    const mi = customer ? undefined : setInterval(fetchMode, 15000);
+    const ei = customer ? undefined : setInterval(fetchExec, 15000);
 
     return () => { clearInterval(si); clearInterval(ri); clearInterval(mi); clearInterval(ei); };
-  }, []);
+  }, [customer]);
 
   useEffect(() => {
     const t = setInterval(() => setTime(new Date()), 1000);
@@ -712,8 +716,10 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
         </span>
         {sep}
       </>}
-      <span style={{ color: "var(--ink-dim)", marginRight: 6 }}>MODE</span>
-      <Badge kind="mode" tone={mode as "conservative" | "balanced" | "aggressive" | "scalper"} style={{ marginRight: 20 }}>{mode}</Badge>
+      {!customer && <>
+        <span style={{ color: "var(--ink-dim)", marginRight: 6 }}>MODE</span>
+        <Badge kind="mode" tone={mode as "conservative" | "balanced" | "aggressive" | "scalper"} style={{ marginRight: 20 }}>{mode}</Badge>
+      </>}
       {/* Guard on regime.regime specifically, not just the object: a partial
           or error payload (e.g. `{}`) is still a truthy object but has no
           `.regime` string, and `.includes()`/`.replace()` on `undefined`
@@ -733,7 +739,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
         </span>
       </>}
       {(() => {
-        const cue = regimeEntriesTickerLabel(regimeEntryAllowance(regime));
+        const cue = customer ? null : regimeEntriesTickerLabel(regimeEntryAllowance(regime));
         if (!cue) return null;
         return <>
           {sep}
@@ -821,7 +827,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
           {/* Current mode, tappable. Shows state at a glance and is the only
               way into the control on phone — so it carries the live tone
               rather than a neutral chip that would hide AUTOPILOT being on. */}
-          <button
+          {!customer && <button
             type="button"
             onClick={() => setMobileSheetOpen(true)}
             aria-haspopup="dialog"
@@ -858,7 +864,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
               style={{ background: execStale ? "var(--amber)" : modeTone }}
             />
             {execStale ? `${execMode.toUpperCase()}?` : execMode.toUpperCase()}
-          </button>
+          </button>}
         </div>
 
         <div className="mobile-market-ticker" style={{
@@ -965,12 +971,12 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
       <WorkspaceSearch />
 
       {/* Execution mode (trading style lives in Desk Settings) */}
-      <div className="desktop-execution-control" style={{
+      {!customer && <div className="desktop-execution-control" style={{
         display: "flex", alignItems: "center", gap: 8, flexShrink: 0,
         padding: "0 12px", borderLeft: "1px solid var(--line-dim)",
       }}>
         <ExecutionModeControl mode={execMode} onChange={setExec} busy={execBusy} error={execError} pending={execPending} confirmedAt={execConfirmedAt} stale={execStale} ack={execAck} />
-      </div>
+      </div>}
 
       {/* Market status + clock — pinned right */}
       <div className="desktop-market-clock" style={{
@@ -1023,7 +1029,8 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
   const accountBtnRef = useRef<HTMLButtonElement>(null);
   // Accordion state: which group section is expanded. Auto-opens the group that
   // owns the active page.
-  const navModel = activeNavModel();
+  const customer = useIsCustomer();
+  const navModel = useMemo(() => (customer ? customerNav(activeNavModel()) : activeNavModel()), [customer]);
   const [openGroup, setOpenGroup] = useState<string | null>(() => groupIdForKey(active, navModel));
 
   const showIconTip = (label: string, el: HTMLElement) => {
@@ -1200,7 +1207,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
       <div style={{ flex: 1 }} />
 
       {/* No account/auth controls are shown until a real identity backend exists. */}
-      <div
+      {!customer && <div
         onMouseEnter={(e) => {
           setHovered("account");
           if (!showLabels && !accountMenuOpen) showIconTip("System", e.currentTarget);
@@ -1301,10 +1308,11 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
             )}
           </>
         )}
-      </div>
+      </div>}
 
-      {/* Kill switch at bottom — engages confirm modal; does not navigate away */}
-      <div
+      {/* Kill switch at bottom — engages confirm modal; does not navigate away.
+          Hidden only when the server said this user is not the operator (useIsCustomer). */}
+      {!customer && <div
         style={{
           position: "relative", width: "100%",
           borderTop: "1px solid var(--line-dim)",
@@ -1312,7 +1320,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
         }}
       >
         <KillSwitchButton variant="sidebar" expanded={showLabels} />
-      </div>
+      </div>}
 
       {/* Portaled outside the rail — overflow-x:hidden clips in-tree tips. */}
       {!showLabels && iconTip && createPortal(
@@ -1385,6 +1393,19 @@ function StatusLamp({
       />
       {unknown ? `${label} ?` : label}
     </span>
+  );
+}
+
+/** A customer's bottom strip: where they are and which build. None of the desk's state. */
+function CustomerStatusBar({ page }: { page: string }) {
+  return (
+    <div className="instrument-status" style={{
+      height: 28, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px",
+      fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.08em", flexShrink: 0, color: "var(--brand)",
+    }}>
+      <span>{statusLabelForPage(page, activeNavModel())}</span>
+      <span style={{ fontWeight: 700 }}>{getBrand().shortName} Beta</span>
+    </div>
   );
 }
 
@@ -1520,7 +1541,8 @@ export default function TerminalLayout({ children, activePage, onNav, isDeskV2Sh
   // Desktop keeps the full labeled workspace nav (no compact More rail).
   // Phones keep a closed overlay drawer opened from bottom-nav More.
   const [sidebarExpanded, setSidebarExpanded] = useState(!isMobile);
-  const showContext = !useIsMobile(1599);
+  const customer = useIsCustomer();
+  const showContext = !useIsMobile(1599) && !customer;
 
   // Crossing the breakpoint must not leave a desktop rail covering a phone,
   // and returning to desktop restores the labeled sidebar.
@@ -1584,9 +1606,9 @@ export default function TerminalLayout({ children, activePage, onNav, isDeskV2Sh
         <div className="workspace-body-column" style={{
           flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden",
         }}>
-          <ErrorBoundary label="Capital-at-risk status">
+          {!customer && <ErrorBoundary label="Capital-at-risk status">
             <GlobalRiskStatus />
-          </ErrorBoundary>
+          </ErrorBoundary>}
           <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
             <main style={{
               flex: 1,
@@ -1607,12 +1629,13 @@ export default function TerminalLayout({ children, activePage, onNav, isDeskV2Sh
           </div>
         </div>
       </div>
-      <StatusBar page={activePage} isMobile={isMobile} />
+      {customer ? <CustomerStatusBar page={activePage} /> : <StatusBar page={activePage} isMobile={isMobile} />}
       {/* Phones navigate from the bottom. The sidebar stays as the overflow,
           reached through "More", rather than becoming a second nav surface. */}
       {isMobile && (
         <ErrorBoundary label="Bottom navigation">
           <MobileBottomNav
+            items={customer ? CUSTOMER_BOTTOM_NAV_ITEMS : BOTTOM_NAV_ITEMS}
             active={activePage}
             onNav={handleNav}
             onOpenMore={() => setSidebarExpanded(p => !p)}

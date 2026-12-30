@@ -23,6 +23,7 @@ import AccountProfile from "./account/AccountProfile";
 import AccountPassword from "./account/AccountPassword";
 import AccountSessions from "./account/AccountSessions";
 import MyBrokers from "./account/MyBrokers";
+import { useIsCustomer } from "../auth/useIsCustomer";
 import { useTabRoute } from "../hooks/useTabRoute";
 
 export const TABS = [
@@ -45,10 +46,11 @@ export const TAB_PAGE_KEYS = {
 } as const;
 
 export default function AccountCenter({ initialTab = DEFAULT_TAB }: { initialTab?: string }) {
+  const customer = useIsCustomer();
   const [tab, setTab] = useTabRoute(initialTab, TAB_PAGE_KEYS);
   return (
     <div>
-      <TabBar tabs={TABS} active={tab} onChange={setTab} label="Account views" />
+      <TabBar tabs={customer ? TABS.filter((t) => t.key !== "brokers") : TABS} active={tab} onChange={setTab} label="Account views" />
       <div id={`workspace-panel-${tab}`} role="tabpanel">
         {tab === "profile"  && <AccountProfile />}
         {tab === "password" && <AccountPassword />}

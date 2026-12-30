@@ -2,7 +2,7 @@
 import asyncio
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from app.broker.broker_factory import get_broker
 from app.broker.ibkr_coordinator import Priority, ibkr_coordinator
@@ -246,9 +246,19 @@ async def get_market_status():
     return status
 
 
+# What the market is doing. The rest of the answer is what the desk would do about it: strategies, sizes and whether to enter at all.
+_REGIME_FACTS = ("regime", "confidence", "classified_at", "vix", "iv_rank")
+
+
 @router.get("/regime")
-async def get_regime():
-    """Return current regime classification and active strategies."""
+async def get_regime(request: Request):
+    """The current regime. Only the operator also gets the desk's strategies, sizes and entry permission."""
+    from app.api.access import is_customer
+    answer = _regime()
+    return {k: answer[k] for k in _REGIME_FACTS if k in answer} if await is_customer(request) else answer
+
+
+def _regime() -> dict:
     from app.main import _current_regime
     if _current_regime is None:
         return {
