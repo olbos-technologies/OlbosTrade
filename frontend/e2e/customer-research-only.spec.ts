@@ -16,10 +16,10 @@ const FEATURES: Feature[] = source.split("_feature(").slice(1).map((text: string
   const routes = [...text.matchAll(/"([A-Z]+) (\/api[^"]*)"/g)].map((m) => ({ method: m[1], path: new RegExp(`^${m[2].replace(/\{[^}]+\}/g, "[^/]+")}$`) }));
   return { key: text.match(/"([a-z_]+)"/)![1], plan: text.match(/TIER_([A-Z]+)/)![1].toLowerCase(), routes, offered: routes.length > 0 && !text.includes("needs_approval=True") };
 });
-const RANK: Record<string, number> = { free: 0, pro: 1, elite: 2 };
+const RANK: Record<string, number> = { free: 0, pro: 1 };
 const states = (tier: string) => Object.fromEntries(FEATURES.map((f) => [f.key, !f.offered ? "later" : RANK[tier] >= RANK[f.plan] ? "open" : f.plan]));
 
-async function open(page: Page, route: string, operator: boolean | null, width = 1440, tier = "elite") {
+async function open(page: Page, route: string, operator: boolean | null, width = 1440, tier = "pro") {
   const refused = new Set<string>();
   await page.route("**/api/**", (r) => {
     const method = r.request().method(), path = new URL(r.request().url()).pathname;
@@ -42,7 +42,7 @@ test("the server's catalogue was read", () => {
   expect(states("free")).toMatchObject({ charts: "open", performance: "pro", unusual_options: "pro", daily_signals: "later", broker: "later", copilot: "later" });
 });
 
-for (const [tier, width] of [["free", 390], ["free", 1440], ["elite", 390], ["elite", 1440]] as const) for (const key of Object.keys(PAGE_FEATURE)) {
+for (const [tier, width] of [["free", 390], ["free", 1440], ["pro", 390], ["pro", 1440]] as const) for (const key of Object.keys(PAGE_FEATURE)) {
   if (pageState(key, states(tier)) !== "open") continue;
   test(`${tier} page ${key} asks for nothing the server refuses ${width}`, async ({ page }) => {
     const refused = await open(page, url(key), false, width, tier);

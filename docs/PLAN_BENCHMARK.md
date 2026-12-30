@@ -12,6 +12,9 @@ against the landing page by a test, so any change is a deliberate, owner-approve
   to come from TradingView's pricing page. I have not checked them against the page and
   prices change. Treat them as indicative; re-check before relying on them.
 
+> **Superseded 2026-12-30.** There are now two plans, Free and Pro ($29.99 planned, not on sale). The comparison below
+> describes the three plans of November 2026. What each plan includes is in `backend/app/services/features.py`.
+
 ## Side by side
 
 | | **Free** | **Pro** | **Elite** |

@@ -75,10 +75,10 @@ function UnknownPage() {
 /** A customer who follows a link to a page of the operator's desk. The server refuses its data as well. */
 function NotForCustomersPage({ plan }: { plan: string }) {
   const navigate = useNavigate();
-  const upgrade = plan === "pro" || plan === "elite";
+  const upgrade = plan === "pro";
   return (
     <div style={{ padding: 32, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, maxWidth: 520 }}>
-      <h1 style={{ margin: 0, fontSize: 20 }}>{upgrade ? `Included in the ${plan === "pro" ? "Pro" : "Elite"} plan` : "Not available for your account"}</h1>
+      <h1 style={{ margin: 0, fontSize: 20 }}>{upgrade ? "Included in the Pro plan" : "Not available for your account"}</h1>
       <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: "var(--ink-dim)" }}>
         {upgrade ? "Your current plan does not include this page." : "This page is not offered to customer accounts."}
       </p>

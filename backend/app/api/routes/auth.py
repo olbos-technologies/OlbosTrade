@@ -88,7 +88,7 @@ async def login(
     from sqlalchemy import select
 
     from app.core.database import AsyncSessionLocal
-    from app.models.user import User, UserSession
+    from app.models.user import User, UserSession, current_plan
 
     if not settings.auth_enabled:
         raise HTTPException(status_code=404, detail="Authentication is not enabled")
@@ -123,7 +123,7 @@ async def login(
         ))
         user.last_login_at = datetime.now(timezone.utc)
         await db.commit()
-        out = UserOut(id=str(user.id), email=user.email, tier=user.tier)
+        out = UserOut(id=str(user.id), email=user.email, tier=current_plan(user.tier))
 
     response.set_cookie(
         SESSION_COOKIE_NAME,

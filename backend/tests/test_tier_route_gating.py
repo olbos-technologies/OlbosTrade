@@ -1,5 +1,5 @@
 """
-Which routes Elite gates, stated as a list rather than left to grep.
+Which routes the paid plan gates, stated as a list rather than left to grep.
 
 The gate itself is tested in test_tier_limits.py. What this file pins is
 WHERE it is applied, because that is the part that rots: a new order-placing
@@ -53,14 +53,14 @@ def _routes_with(dependency):
     return found
 
 
-#: Every route that can reach a broker. Elite alone.
+#: Every route that can reach a broker. Pro alone.
 #:
 #: The /api/brokers/* entries are where a user stores their OWN Alpaca keys.
 #: They place no orders, but the gate belongs on them all the same: the plan
 #: boundary is "can this account trade through a broker at all", and a Free
 #: user filing credentials for a connection they may not use would be an
 #: invitation to a support ticket, not a feature.
-EXPECTED_ELITE_ONLY = {
+EXPECTED_PRO_ONLY = {
     "/api/brokers/oauth/providers",
     "/api/brokers/oauth/connections",
     "/api/brokers/oauth/connections/{grant_id}",
@@ -83,12 +83,12 @@ EXPECTED_ELITE_ONLY = {
 }
 
 
-def test_exactly_the_broker_touching_routes_are_elite_only():
+def test_exactly_the_broker_touching_routes_are_pro_only():
     gated = _routes_with(require_broker_access)
 
-    assert gated == EXPECTED_ELITE_ONLY, (
-        f"unexpectedly gated: {sorted(gated - EXPECTED_ELITE_ONLY)}; "
-        f"missing the gate: {sorted(EXPECTED_ELITE_ONLY - gated)}"
+    assert gated == EXPECTED_PRO_ONLY, (
+        f"unexpectedly gated: {sorted(gated - EXPECTED_PRO_ONLY)}; "
+        f"missing the gate: {sorted(EXPECTED_PRO_ONLY - gated)}"
     )
 
 
@@ -119,7 +119,7 @@ def test_the_kill_switch_is_never_tier_gated():
         assert path not in gated, f"{path} must not require a tier"
 
 
-def test_live_market_data_is_not_elite_gated():
+def test_live_market_data_is_not_plan_gated():
     """Pro pays for "full live equity + options signal feed", so the live data
     socket is not an execution route and must not be behind broker access.
 

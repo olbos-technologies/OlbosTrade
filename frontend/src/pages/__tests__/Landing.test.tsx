@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import Landing from "../Landing";
@@ -26,7 +26,7 @@ describe("Landing", () => {
   it("renders the hero and primary CTA", () => {
     renderLanding();
     expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: /start paper trading/i }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: /start free/i }).length).toBeGreaterThan(0);
   });
 
   it("sends every signup CTA to the access queue and Sign In to the terminal", () => {
@@ -36,7 +36,7 @@ describe("Landing", () => {
     // has no way to obtain. Sign In still goes to /terminal — that one is for
     // people who already have an account.
     renderLanding();
-    const ctas = screen.getAllByRole("link", { name: /start paper trading/i });
+    const ctas = screen.getAllByRole("link", { name: /start free/i });
     expect(ctas.length).toBeGreaterThan(0);
     ctas.forEach((cta) => expect(cta).toHaveAttribute("href", "/request-access"));
     const signInLinks = screen.getAllByRole("link", { name: /^sign in$/i });
@@ -44,47 +44,30 @@ describe("Landing", () => {
     signInLinks.forEach((link) => expect(link).toHaveAttribute("href", "/terminal"));
   });
 
-  it("sends Free, Pro, and Elite plan CTAs to the same queue without a personal mailto", () => {
-    // One queue for all three, because tier is assigned by the operator and
-    // there is no billing here. A card that implied otherwise would be selling
-    // something this repository cannot deliver.
+  it("shows two plans, both leading to the same queue, and says nothing is charged", () => {
     renderLanding();
     const planCtas = screen.getAllByRole("link", { name: /request access/i });
-    expect(planCtas.length).toBe(3);
+    expect(planCtas.length).toBe(2);
     planCtas.forEach((cta) => expect(cta).toHaveAttribute("href", "/request-access"));
     const bodyText = document.body.textContent || "";
-    expect(bodyText).not.toMatch(/mailto:/i);
-    expect(bodyText).not.toMatch(/mangpijasuan@/i);
-    // Was /not enforced/i. The tier gate ships in this change, so the page
-    // saying otherwise would now be the inaccurate claim — but billing still
-    // does not exist, and that hedge has to stay honest.
-    expect(bodyText).toMatch(/billing/i);
-    expect(bodyText).not.toMatch(/not enforced/i);
-    expect(bodyText).not.toMatch(/\(planned\)/i);
+    expect(bodyText).toContain("$29.99");
+    expect(bodyText).toMatch(/not on sale yet/i);
+    expect(bodyText).toMatch(/no billing yet/i);
+    expect(bodyText).not.toMatch(/elite|\$99|mailto:|mangpijasuan@/i);
   });
 
-  it("describes crypto as signals-only, and never as tradable", () => {
-    // Was "planned and not yet supported", which stopped being true when #84
-    // shipped a crypto scanner and a Crypto Signals page. The replacement has
-    // to hold two things at once: crypto EXISTS now, and it cannot trade.
-    //
-    // Both directions are asserted because both can go wrong. Understating it
-    // makes the page contradict a feature the user can see; overstating it
-    // claims an order path that deliberately does not exist — run_crypto_scan
-    // never reaches handle_signal, and the backend tests hold that line. If
-    // crypto execution ever ships, this test should fail and be rewritten
-    // rather than deleted.
+  it("offers no signals, trading or broker connection as something a customer has", () => {
     renderLanding();
+    const waiting = screen.getByRole("heading", { name: /planned, needs legal and broker approval/i }).parentElement!;
+    const closed = ["Quantitative signals", "Broker connection", "Manual trading", "Copilot trading", "Autopilot trading"];
+    for (const label of closed) {
+      expect(within(waiting).getByText(label)).toBeInTheDocument();
+      expect(screen.getAllByText(label)).toHaveLength(1);
+    }
     const bodyText = document.body.textContent || "";
-
-    expect(bodyText).toMatch(/crypto is signals-only/i);
-    expect(bodyText).toMatch(/no order path/i);
-
-    // The old understatement, and the obvious overstatements.
-    expect(bodyText).not.toMatch(/crypto is planned/i);
-    expect(bodyText).not.toMatch(/crypto[^.]*\bnot yet supported\b/i);
-    expect(bodyText).not.toMatch(/crypto trading/i);
-    expect(bodyText).not.toMatch(/trade crypto/i);
+    expect(bodyText).toMatch(/customer accounts\s+cannot place orders/i);
+    expect(bodyText).toMatch(/are not offered to\s+customers/i);
+    expect(bodyText).not.toMatch(/start paper trading|accounts open in paper|live signal feed|crypto/i);
   });
 
   it("never sends a signup CTA back to the terminal", () => {
@@ -94,7 +77,7 @@ describe("Landing", () => {
     renderLanding();
     const stragglers = screen
       .getAllByRole("link")
-      .filter((a) => /start paper trading|start free|request access|sign up/i.test(a.textContent || ""))
+      .filter((a) => /start free|request access|sign up/i.test(a.textContent || ""))
       .filter((a) => a.getAttribute("href") !== "/request-access");
     expect(stragglers.map((a) => a.textContent)).toEqual([]);
   });

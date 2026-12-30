@@ -169,9 +169,9 @@ describe("MyBrokers", () => {
 
   it("explains itself instead of rendering an empty form when the plan does not allow it", async () => {
     listBrokerConnections.mockRejectedValue(
-      new FakeApiError(403, "403: Connecting a broker requires the Elite plan."));
+      new FakeApiError(403, "403: Connecting a broker requires the Pro plan."));
     render(<MyBrokers />);
-    expect(await screen.findByText(/requires the Elite plan/i)).toBeInTheDocument();
+    expect(await screen.findByText(/requires the Pro plan/i)).toBeInTheDocument();
     // No form to fill in, so nobody types a live secret into a dead screen.
     expect(screen.queryByPlaceholderText(/never shown again/i)).not.toBeInTheDocument();
   });

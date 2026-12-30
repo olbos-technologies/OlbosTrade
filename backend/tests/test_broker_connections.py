@@ -694,7 +694,7 @@ async def test_free_cannot_reach_these_routes(free_client, store):
     async with free_client as c:
         r = await c.get("/api/brokers/connections")
     assert r.status_code == 403
-    assert "Elite" in r.json()["detail"]
+    assert "Pro" in r.json()["detail"]
 
 
 async def test_the_routes_do_not_exist_when_auth_is_disabled(client, store, monkeypatch):

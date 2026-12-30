@@ -15,13 +15,13 @@ afterEach(() => { cleanup(); previewBrand(null); });
 const olbos = landingCopyFor(BRANDS.olbos);
 const cimphawng = landingCopyFor(BRANDS.cimphawng);
 
-describe("Olbos landing copy is exactly what shipped before brands existed", () => {
+describe("Olbos landing copy", () => {
   it("pins every string", () => {
-    expect(olbos.eyebrow).toBe("Systematic Options & Equity Execution");
-    expect(olbos.h1).toBe("Systematic options and equity execution with risk controls built into every decision.");
-    expect(olbos.finalHeading).toBe("Start in paper. Prove the edge before it's live.");
+    expect(olbos.eyebrow).toBe("Quantitative Market Research");
+    expect(olbos.h1).toBe("Research smarter. Trade systematically.");
+    expect(olbos.finalHeading).toBe("Start with the free plan.");
     expect(olbos.lede).toBe(
-      "Olbos Trading System runs a rules-based options and equity workflow — regime detection, a trained signal model, and a fail-closed risk gate — in front of every trade decision. Nothing executes without passing guardrails, and every signal shows where it came from. Crypto is signals-only — scanned and tracked for forward outcomes, with no order path. Currently in paper-trading evaluation; live capital requires a validated track record first.",
+      "Olbos Trading System puts market conditions, charts, company filings and a trading journal in one place, so you can study the market and learn from your own trades. It is a research tool: it does not give investment advice, and customer accounts cannot place orders.",
     );
   });
   it("has no community section", () => expect(olbos.community).toBeUndefined());
@@ -45,8 +45,7 @@ describe("Cimphawng landing copy makes no promises", () => {
     expect(strings.join(" ").length).toBeGreaterThan(900);
   });
   it("contains no promise or unsupported-claim wording", () => {
-    // The hero lede legitimately says "validated track record" in the negative; it is shared with Olbos.
-    const offenders = strings.filter((t) => t !== cimphawng.lede && FORBIDDEN.test(t));
+    const offenders = strings.filter((t) => FORBIDDEN.test(t));
     expect(offenders).toEqual([]);
   });
   it("the guard really catches what it exists for", () => {
@@ -65,8 +64,8 @@ describe("Cimphawng landing copy makes no promises", () => {
   });
   it("keeps the safety statements of the Olbos page", () => {
     expect(cimphawng.lede).toBe(olbos.lede.replace("Olbos Trading System", BRANDS.cimphawng.systemName));
-    expect(cimphawng.lede).toMatch(/paper-trading evaluation/);
-    expect(cimphawng.lede).toMatch(/no order path/);
+    expect(cimphawng.lede).toMatch(/does not give investment advice/);
+    expect(cimphawng.lede).toMatch(/cannot place orders/);
   });
 });
 
@@ -84,7 +83,7 @@ describe("Landing renders per brand", () => {
     expect(container.querySelector("#community")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Community" })).toHaveAttribute("href", "#community");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(cimphawng.h1);
-    expect(screen.getByText("Learn in paper first")).toBeInTheDocument();
+    expect(screen.getByText("Learn before you trade")).toBeInTheDocument();
     expect(container.textContent).toContain(cimphawng.finalHeading);
   });
   it("Cimphawng keeps the shared plans and disclosure", () => {

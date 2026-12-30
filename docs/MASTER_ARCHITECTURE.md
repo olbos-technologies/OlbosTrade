@@ -96,7 +96,7 @@ GitHub `main` is the only valid baseline for future implementation. Local branch
 | Frontend | React/Vite terminal with Trade Desk, research, risk, system, mobile workflows, and read-only crypto market views | Preserve; make all execution views consume canonical APIs and events |
 | API | FastAPI application with many route-local service calls | Retain control-plane API; extract durable execution workers |
 | Identity | Invite-only users, Argon2id passwords, revocable opaque database sessions | Retain initially; add organizations, roles, MFA, step-up auth, and service identities |
-| Entitlements | Free/Pro/Elite limits enforced centrally | Retain; make entitlements organization-aware and policy-versioned |
+| Entitlements | Free/Pro plans and limits enforced centrally | Retain; make entitlements organization-aware and policy-versioned |
 | Broker credentials | Per-user encrypted Alpaca key pairs, verification, listing, and revocation | Migrate to provider-neutral connections and managed-vault references |
 | Execution routing | Process-wide broker selected from environment configuration | Replace with immutable `broker_connection_id` and connection version on every intent |
 | IBKR | Operator-level TWS/Gateway session | Keep as a controlled legacy adapter until an approved multi-account path exists |
