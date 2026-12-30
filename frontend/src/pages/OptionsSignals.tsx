@@ -175,7 +175,7 @@ function OptionsSignalCard({ sig }: { sig: OptionsSignal }) {
       reward={reward}
       title={(
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span className="mono" style={{ fontWeight: 700, fontSize: 15 }}>{sig.ticker}</span>
+          <span className="mono ticker-symbol" style={{ fontWeight: 700, fontSize: 15 }}>{sig.ticker}</span>
           {formatStrikePair(spread) && (
             <span className="mono" style={{ color: "var(--ink-dim)", fontWeight: 500, fontSize: 12 }}>
               {formatStrikePair(spread)}
@@ -250,7 +250,7 @@ function RejectionRow({ sig }: { sig: OptionsSignal }) {
         padding: "7px 12px", fontFamily: "var(--mono)", fontSize: 11,
       }}
     >
-      <span style={{ color: "var(--ink)", fontWeight: 700, minWidth: 52 }}>{sig.ticker}</span>
+      <span className="ticker-symbol" style={{ color: "var(--ink)", fontWeight: 700, minWidth: 52 }}>{sig.ticker}</span>
       <span style={{
         color: "var(--cyan)", fontSize: 9, letterSpacing: "0.06em",
         textTransform: "uppercase", minWidth: 130,

@@ -92,7 +92,7 @@ function TickerCell({ label, snap }: { label: string; snap: SnapShot }) {
   const up    = pct !== null && pct >= 0;
   return (
     <>
-      <span style={{ color: "var(--ink-dim)", marginRight: 6 }}>{label}</span>
+      <span className={["SPY", "QQQ", "IWM", "NVDA", "TLT"].includes(label) ? "ticker-symbol" : undefined} style={{ color: "var(--ink-dim)", marginRight: 6 }}>{label}</span>
       <span style={{ color: "var(--ink)", fontWeight: 600, marginRight: 4 }}>
         {price !== null ? price.toFixed(2) : "—"}
       </span>
@@ -1279,7 +1279,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
                   onClick={() => { setAccountMenuOpen(false); onNav("settings"); }} />
               </div>
             ) : accountMenuPos && createPortal(
-              <div className="glass-surface" style={{
+              <div className="glass-surface olbos-terminal-portal" style={{
                 position: "fixed",
                 bottom: accountMenuPos.bottom,
                 left: accountMenuPos.left,
@@ -1318,6 +1318,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
       {!showLabels && iconTip && createPortal(
         <div
           role="tooltip"
+          className="olbos-terminal-portal"
           style={{
             position: "fixed",
             left: iconTip.left,

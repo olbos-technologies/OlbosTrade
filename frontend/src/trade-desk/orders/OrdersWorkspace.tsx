@@ -151,7 +151,7 @@ export default function OrdersWorkspace() {
                   <td className="mono" style={{ fontSize: 10, color: "var(--ink-dim)" }}>
                     {r.time ? new Date(r.time).toLocaleString() : "—"}
                   </td>
-                  <td className="mono" style={{ color: "var(--ink)", fontWeight: 600 }}>
+                  <td className="mono ticker-symbol" style={{ color: "var(--ink)", fontWeight: 600 }}>
                     {r.ticker}
                   </td>
                   <td>

@@ -29,7 +29,7 @@ export default function WatchlistTable({
             return (
               <tr key={ticker} className={on ? "dock-row--current" : undefined}>
                 <td>
-                  <button type="button" className="dock-link" aria-pressed={on} onClick={() => onSelect(ticker)}>{ticker}</button>
+                  <button type="button" className="dock-link ticker-symbol" aria-pressed={on} onClick={() => onSelect(ticker)}>{ticker}</button>
                 </td>
                 <td className="tnum">{price(snap?.last_close)}</td>
                 <td className="tnum" style={{ color: snap?.change_pct == null ? "var(--ink-faint)" : pnlColor(snap.change_pct) }}>{change(snap?.change_pct)}</td>

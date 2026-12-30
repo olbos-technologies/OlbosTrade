@@ -23,7 +23,7 @@ export default function PositionsTable({ positions, error, narrow = false }: { p
             const sym = p.symbol || p.underlying || "?";
             return (
               <tr key={`${sym}-${p.entry_date || i}`}>
-                <td className="mono">{sym}</td>
+                <td className="mono ticker-symbol">{sym}</td>
                 <td className="tnum">{num(p.quantity)}</td>
                 {!narrow && <td className="tnum">{usd(p.avg_cost)}</td>}
                 <td className="tnum" style={{ color: p.unrealized_pnl == null ? "var(--ink-faint)" : pnlColor(p.unrealized_pnl) }}>{pnl(p.unrealized_pnl)}</td>

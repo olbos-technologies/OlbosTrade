@@ -33,9 +33,8 @@
   --mono:      "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --sans:      var(--mono);
 
-  /* Display face, MARKETING SURFACES ONLY (landing, login, request-access,
-     claim). Now the same IBM Plex Mono as the rest of the app; kept as its own
-     token so marketing headings can diverge again without touching the terminal. */
+  /* Public/credential typography. The signed-in Olbos shell and its portals
+     override these inherited tokens in bloomberg.css; marketing is unchanged. */
   --display:   "IBM Plex Mono", ui-monospace, monospace;
 
   /* Instrument console (skeuomorphic-lite) — crisp bezels, not soft/glass UI.

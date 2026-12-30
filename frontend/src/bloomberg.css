@@ -1,24 +1,43 @@
 /*
- * Bloomberg-terminal typography, one face everywhere.
- *
- * IBM Plex Mono (self-hosted in figma-fonts.css) replaces Inter, IBM Plex Sans,
- * JetBrains Mono and the old serif display face. Monospaced digits are tabular by
- * nature, so data columns still align (`.tnum` keeps tabular-nums on top).
- * Labels, tabs, table headers and buttons read as uppercase, letter-spaced
- * terminal chrome with hairline rules.
- *
- * Colour is deliberately untouched: gold stays brand/navigation, and
- * green/red/amber keep their meaning.
+ * Terminal typography: preserve the public root and the existing brand override.
+ * Legacy --mono references are UI text, not a reason to use a fixed-width face.
+ * Reserve --ticker for actual stock and option symbols.
  */
-:root,
-.app-shell {
+:root {
   --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --sans: var(--mono);
   --display: var(--mono);
 }
+html[data-brand="olbos"] .app-shell,
+html[data-brand="olbos"] .olbos-terminal-portal {
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: var(--sans);
+  --display: var(--sans);
+  --ticker: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
 
 body, .app-shell { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .app-shell :is(button, input, select, textarea) { font-family: var(--mono); }
+html[data-brand="olbos"] .olbos-terminal-portal,
+html[data-brand="olbos"] .olbos-terminal-portal :is(button, input, select, textarea) {
+  font-family: var(--sans);
+}
+/* Font shorthands elsewhere reset font-variant-numeric; retain aligned digits. */
+html[data-brand="olbos"] .app-shell,
+html[data-brand="olbos"] .app-shell *,
+html[data-brand="olbos"] .olbos-terminal-portal,
+html[data-brand="olbos"] .olbos-terminal-portal * {
+  font-variant-numeric: tabular-nums !important;
+}
+html[data-brand="olbos"] .app-shell :is(
+  .ticker-symbol, .signal-hero__symbol, .signal-ledger-symbol strong,
+  .position-desktop-symbol, .position-mobile-symbol, .ws-chart__symbol
+) { font-family: var(--ticker) !important; }
+
+html[data-brand="olbos"] .app-shell :is(
+  h1, h2, h3, .data-val, .positions-summary strong, .mh-balance,
+  .mh-counts strong, .chart-quote strong, .chart-quote > span
+) { letter-spacing: -.02em; }
 
 /* Terminal chrome: uppercase, tracked labels. */
 .app-shell :is(

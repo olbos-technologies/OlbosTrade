@@ -259,7 +259,7 @@ export default function MobileHome() {
         {!positions.value ? <p className="mh-warning">{positions.loading ? "Loading positions…" : "Positions unavailable."}</p>
           : positions.value.length === 0 ? <p className="mh-muted">No open positions reported.</p>
           : positions.value.slice(0, 3).map((p, i) => <div className="mh-position" key={`${p.symbol}-${i}`}>
-              <div><strong>{p.symbol || "Unknown symbol"}</strong><span>{p.tracked === false ? "Untracked broker holding" : adoptedLabel(p.strategy) ?? (p.strategy || p.option_type || "Position")}{p.quantity != null ? ` · ${p.quantity}` : ""}</span></div>
+              <div><strong className={p.symbol ? "ticker-symbol" : undefined}>{p.symbol || "Unknown symbol"}</strong><span>{p.tracked === false ? "Untracked broker holding" : adoptedLabel(p.strategy) ?? (p.strategy || p.option_type || "Position")}{p.quantity != null ? ` · ${p.quantity}` : ""}</span></div>
               <strong className={pnlClass(p.unrealized_pnl)}>{money(p.unrealized_pnl, true)}</strong>
             </div>)}
         <button className="mh-link" onClick={() => nav("trade:positions")}>All positions <span aria-hidden="true">↗</span></button>

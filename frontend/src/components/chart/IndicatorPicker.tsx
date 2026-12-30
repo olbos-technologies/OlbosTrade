@@ -137,7 +137,7 @@ export default function IndicatorPicker({
           role="dialog"
           aria-label="Chart indicators"
           tabIndex={-1}
-          className="indicator-picker__panel"
+          className="indicator-picker__panel olbos-terminal-portal"
           style={anchor ? ({ "--ip-top": `${anchor.top}px`, "--ip-right": `${anchor.right}px` } as React.CSSProperties) : undefined}
         >
           <div className="indicator-picker__head">

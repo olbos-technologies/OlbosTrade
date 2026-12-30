@@ -45,7 +45,7 @@ for (const url of PAGES) {
       expect(t.style).toBe("solid");
       expect(t.radius).toBe("3px");
       expect(t.bg).toBe(m.chipFill);
-      expect(t.font).toMatch(/mono/i);
+      expect(t.font).toMatch(/^Inter(?:,|$)/);
       expect(t.upper).toBe("uppercase");
     }
     expect(m.tabs.filter(t => t.active)).toHaveLength(1);
