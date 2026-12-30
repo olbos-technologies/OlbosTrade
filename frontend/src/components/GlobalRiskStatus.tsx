@@ -99,7 +99,7 @@ function Chip({
   tone: string;
   order: number;
   title?: string;
-  /** Tighter padding / tracking so more chips fit a phone width before scroll. */
+  /** Tighter padding / tracking: more chips fit a phone line, and wrapped lines leave the page its height. */
   compact?: boolean;
 }) {
   return (
@@ -110,7 +110,7 @@ function Chip({
         display: "inline-flex",
         alignItems: "center",
         gap: compact ? 3 : 6,
-        padding: compact ? "3px 4px" : "3px 9px",
+        padding: compact ? "1px 4px" : "3px 9px",
         border: `1px solid ${tint(tone, 0.333)}`,
         borderRadius: 3,
         background: "var(--bg-3)",
