@@ -66,7 +66,7 @@ function Curve({ points }: { points: Pt[] }) {
 function Tile({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
     <div className="instrument-card" style={{ padding: "11px 13px" }}>
-      <div className="kicker" style={{ fontSize: 8.5, marginBottom: 5 }}>{label}</div>
+      <div className="kicker" style={{ fontSize: 11, marginBottom: 5 }}>{label}</div>
       <div className="mono" style={{ fontSize: 16, fontWeight: 600, color: color || "var(--ink)" }}>{value}</div>
     </div>
   );
@@ -133,7 +133,7 @@ export default function Symphony() {
           {examples.map(e => (
             <Button key={e.name} onClick={() => loadExample(e)}
               active={name === e.name}
-              style={{ textAlign: "left", fontSize: 10, lineHeight: 1.4, padding: "8px 10px" }}>
+              style={{ textAlign: "left", fontSize: 12, lineHeight: 1.4, padding: "8px 10px" }}>
               {e.name}
             </Button>
           ))}
@@ -142,7 +142,7 @@ export default function Symphony() {
         <div className="kicker" style={{ marginBottom: 8 }}>Strategy (JSON tree)</div>
         <textarea value={json} onChange={e => setJson(e.target.value)} spellCheck={false}
           style={{ width: "100%", height: 240, background: "var(--bg-3)", color: "var(--ink)",
-            border: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 11,
+            border: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 12,
             padding: 10, resize: "vertical", outline: "none", boxSizing: "border-box" }} />
 
         <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
@@ -150,7 +150,7 @@ export default function Symphony() {
             <div className="kicker" style={{ marginBottom: 6 }}>Cadence</div>
             <select value={cadence} onChange={e => setCadence(e.target.value)}
               style={{ width: "100%", background: "var(--bg-3)", color: "var(--ink)",
-                border: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 11, padding: "7px 8px" }}>
+                border: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 12, padding: "7px 8px" }}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="monthly">Monthly</option>
@@ -160,7 +160,7 @@ export default function Symphony() {
             <div className="kicker" style={{ marginBottom: 6 }}>Capital</div>
             <input type="number" value={capital} onChange={e => setCapital(Number(e.target.value) || 0)}
               style={{ width: "100%", background: "var(--bg-3)", color: "var(--ink)",
-                border: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 11, padding: "7px 8px", boxSizing: "border-box" }} />
+                border: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 12, padding: "7px 8px", boxSizing: "border-box" }} />
           </div>
         </div>
 
@@ -168,7 +168,7 @@ export default function Symphony() {
           style={{ width: "100%", marginTop: 14, padding: "10px" }}>
           {running ? "RUNNING BACKTEST…" : "▶ RUN BACKTEST"}
         </Button>
-        {error && <div className="mono" style={{ marginTop: 10, fontSize: 10, color: "var(--red)" }}>{error}</div>}
+        {error && <div className="mono" style={{ marginTop: 10, fontSize: 11, color: "var(--red)" }}>{error}</div>}
       </div>
 
       {/* ── Results ── */}
@@ -181,13 +181,13 @@ export default function Symphony() {
         ) : (
           <>
             {result.missing_tickers?.length > 0 && (
-              <div className="mono" style={{ fontSize: 10, color: "var(--amber)", marginBottom: 10 }}>
+              <div className="mono" style={{ fontSize: 11, color: "var(--amber)", marginBottom: 10 }}>
                 No data for: {result.missing_tickers.join(", ")}
               </div>
             )}
             <div className="exec-card" style={{ marginBottom: 14 }}>
               <div className="panel-head"><span className="panel-title">Equity Curve</span>
-                <span className="mono" style={{ fontSize: 10, color: "var(--ink-dim)" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
                   {result.start} → {result.end} · {result.rebalances} rebalances
                 </span>
               </div>
@@ -211,14 +211,14 @@ export default function Symphony() {
               <div className="panel-head"><span className="panel-title">Final Target Weights</span></div>
               <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
                 {Object.entries(result.final_weights || {}).length === 0 ? (
-                  <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>In cash / no allocation.</span>
+                  <span className="mono" style={{ fontSize: 12, color: "var(--ink-faint)" }}>In cash / no allocation.</span>
                 ) : Object.entries(result.final_weights).sort((a, b) => b[1] - a[1]).map(([t, w]) => (
                   <div key={t} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span className="mono" style={{ fontSize: 11, width: 56, color: "var(--cyan)" }}>{t}</span>
+                    <span className="mono" style={{ fontSize: 12, width: 56, color: "var(--cyan)" }}>{t}</span>
                     <div style={{ flex: 1, height: 6, background: "var(--bg-4)", borderRadius: 3, overflow: "hidden" }}>
                       <div style={{ height: "100%", width: `${w * 100}%`, background: "var(--cyan)", borderRadius: 3 }} />
                     </div>
-                    <span className="mono" style={{ fontSize: 11, width: 48, textAlign: "right", color: "var(--ink)" }}>
+                    <span className="mono" style={{ fontSize: 12, width: 48, textAlign: "right", color: "var(--ink)" }}>
                       {(w * 100).toFixed(1)}%
                     </span>
                   </div>

@@ -72,7 +72,7 @@ function Uncal() {
     <span
       title="Heuristic indicator composite — not a calibrated probability"
       style={{
-        fontSize: 8, letterSpacing: 0.5, marginLeft: 5, padding: "1px 3px",
+        fontSize: 11, letterSpacing: 0.5, marginLeft: 5, padding: "1px 3px",
         border: "1px solid var(--amber)", color: "var(--amber)",
         borderRadius: 2, verticalAlign: "middle",
       }}
@@ -89,7 +89,7 @@ function Row({ label, incumbent, challenger, uncal = false }: {
     <div style={{
       display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", gap: 8,
       padding: "5px 0", borderBottom: "1px solid var(--line-dim)",
-      fontFamily: "var(--mono)", fontSize: 11,
+      fontFamily: "var(--mono)", fontSize: 12,
     }}>
       <span style={{ color: "var(--text-dim)" }}>
         {label}{uncal && <Uncal />}
@@ -111,7 +111,7 @@ export default function RotationReviewPanel({
 
   if (!reviews.length) {
     return (
-      <div style={{ padding: "14px 16px", fontSize: 11, color: "var(--text-dim)" }}>
+      <div style={{ padding: "14px 16px", fontSize: 12, color: "var(--text-dim)" }}>
         No rotation reviews awaiting approval.
       </div>
     );
@@ -168,7 +168,7 @@ export default function RotationReviewPanel({
                 Close <b>{inc.ticker}</b> → open <b>{chal.ticker}</b>
               </span>
               <span style={{
-                fontSize: 9, letterSpacing: 0.5, padding: "2px 6px", borderRadius: 2,
+                fontSize: 11, letterSpacing: 0.5, padding: "2px 6px", borderRadius: 2,
                 border: `1px solid ${actionable ? "var(--amber)" : "var(--line)"}`,
                 color: actionable ? "var(--amber)" : "var(--text-dim)",
               }}>
@@ -178,7 +178,7 @@ export default function RotationReviewPanel({
 
             <div style={{
               display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", gap: 8,
-              fontSize: 9, letterSpacing: 0.5, color: "var(--text-dim)",
+              fontSize: 11, letterSpacing: 0.5, color: "var(--text-dim)",
               paddingBottom: 4, borderBottom: "1px solid var(--line)",
             }}>
               <span />
@@ -205,7 +205,7 @@ export default function RotationReviewPanel({
 
             <div style={{
               marginTop: 8, padding: "6px 8px", background: "var(--bg-dim)",
-              borderLeft: "2px solid var(--line)", fontSize: 10,
+              borderLeft: "2px solid var(--line)", fontSize: 11,
               color: "var(--text-dim)", lineHeight: 1.5,
             }}>
               <div>
@@ -227,7 +227,7 @@ export default function RotationReviewPanel({
 
             {r.reasons?.length > 0 && (
               <ul style={{
-                margin: "8px 0 0", paddingLeft: 16, fontSize: 10,
+                margin: "8px 0 0", paddingLeft: 16, fontSize: 11,
                 color: "var(--text-dim)", lineHeight: 1.5,
               }}>
                 {r.reasons.map((reason, i) => <li key={i}>{reason}</li>)}
@@ -236,7 +236,7 @@ export default function RotationReviewPanel({
 
             {err && (
               <div role="alert" style={{
-                marginTop: 8, padding: "6px 8px", fontSize: 10,
+                marginTop: 8, padding: "6px 8px", fontSize: 11,
                 border: "1px solid var(--red)", color: "var(--red)", borderRadius: 2,
               }}>{err}</div>
             )}
@@ -255,7 +255,7 @@ export default function RotationReviewPanel({
                 REJECT
               </Button>
               {entry.queued_at && (
-                <span style={{ fontSize: 9, color: "var(--text-dim)", marginLeft: "auto" }}>
+                <span style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: "auto" }}>
                   raised {new Date(entry.queued_at).toLocaleTimeString()}
                 </span>
               )}

@@ -110,7 +110,7 @@ export default function MarketBiasPanel({ symbol }: { symbol: string }) {
     <Panel
       padding={12}
       title={`Market Bias · ${symbol}`}
-      action={bias && <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>~{Math.round(bias.data_freshness_s / 60)}m old</span>}
+      action={bias && <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>~{Math.round(bias.data_freshness_s / 60)}m old</span>}
     >
         {loading && !bias ? (
           <div style={{ fontSize: 12, color: "var(--ink-dim)" }}>Loading…</div>
@@ -125,7 +125,7 @@ export default function MarketBiasPanel({ symbol }: { symbol: string }) {
                 <Button
                   key={item}
                   active={view === item}
-                  style={{ fontSize: 11, textTransform: "capitalize" }}
+                  style={{ fontSize: 12, textTransform: "capitalize" }}
                   onClick={() => setView(item)}
                 >
                   {item}
@@ -189,7 +189,7 @@ export default function MarketBiasPanel({ symbol }: { symbol: string }) {
 
             {align && view === "advanced" && (
               <>
-                <Button style={{ fontSize: 11 }} onClick={() => setOpen(o => !o)}>
+                <Button style={{ fontSize: 12 }} onClick={() => setOpen(o => !o)}>
                   {open ? "Hide" : "Show"} timeframes
                 </Button>
                 {open && (
@@ -201,12 +201,12 @@ export default function MarketBiasPanel({ symbol }: { symbol: string }) {
                         <span style={{ color: "var(--ink-faint)" }}>{tf.detail}</span>
                       </div>
                     ))}
-                    <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 4 }}>{align.interpretation}</div>
+                    <div style={{ fontSize: 12, color: "var(--ink-faint)", marginTop: 4 }}>{align.interpretation}</div>
                   </div>
                 )}
               </>
             )}
-            <div style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 8, borderTop: "1px solid var(--line-dim)", paddingTop: 6 }}>
+            <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 8, borderTop: "1px solid var(--line-dim)", paddingTop: 6 }}>
               Evidence score, not a probability. Not a buy/sell recommendation.
             </div>
           </>

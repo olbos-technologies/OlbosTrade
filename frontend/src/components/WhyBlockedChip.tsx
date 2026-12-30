@@ -20,7 +20,7 @@ export default function WhyBlockedChip({
         alignItems: "center",
         gap: 4,
         fontFamily: "var(--mono)",
-        fontSize: 9,
+        fontSize: 11,
         letterSpacing: "0.06em",
         textTransform: "uppercase",
         color: "var(--amber)",

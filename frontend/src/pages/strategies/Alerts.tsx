@@ -92,7 +92,7 @@ export default function Alerts() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">Alerts</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           rules fire notifications only — never orders
         </span>
       </div>
@@ -111,20 +111,20 @@ export default function Alerts() {
           </select>
           <input style={{ ...inp, width: 90 }} value={value} onChange={e => setValue(e.target.value)} placeholder="Value" />
           <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>cooldown (min)</span>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>cooldown (min)</span>
             <input style={{ ...inp, width: 60 }} type="number" value={cooldown} onChange={e => setCooldown(+e.target.value)} />
           </label>
           <Button onClick={create} disabled={busy} active>{busy ? "…" : "Create"}</Button>
         </div>
-        {msg && <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", marginTop: 8 }}>{msg}</div>}
+        {msg && <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--amber)", marginTop: 8 }}>{msg}</div>}
       </div>
 
       {/* Rules list */}
-      <div style={{ fontFamily: "var(--mono)", fontSize: 10, letterSpacing: "0.1em", color: "var(--ink-dim)", marginBottom: 8, textTransform: "uppercase" }}>
+      <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-dim)", marginBottom: 8, textTransform: "uppercase" }}>
         Rules ({rules.length})
       </div>
       {rules.length === 0 ? (
-        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginBottom: 20 }}>No rules yet.</div>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)", marginBottom: 20 }}>No rules yet.</div>
       ) : (
         <div className="workspace-table-scroll"><table className="t-table" style={{ marginBottom: 20, maxWidth: 760 }}>
           <thead>
@@ -142,7 +142,7 @@ export default function Alerts() {
                 <td>
                   <button onClick={() => toggle(r)} className="mono" style={{
                     background: "none", border: "1px solid var(--line-dim)", cursor: "pointer",
-                    padding: "1px 8px", fontSize: 10,
+                    padding: "1px 8px", fontSize: 12,
                     color: r.enabled ? "var(--green)" : "var(--ink-faint)",
                   }}>
                     {r.enabled ? "ENABLED" : "DISABLED"}
@@ -150,7 +150,7 @@ export default function Alerts() {
                 </td>
                 <td>
                   <button onClick={() => remove(r.id)} className="mono" style={{
-                    background: "none", border: "none", cursor: "pointer", color: "var(--red)", fontSize: 10,
+                    background: "none", border: "none", cursor: "pointer", color: "var(--red)", fontSize: 12,
                   }}>
                     delete
                   </button>
@@ -163,17 +163,17 @@ export default function Alerts() {
 
       {/* Notifications */}
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, letterSpacing: "0.1em", color: "var(--ink-dim)", textTransform: "uppercase" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-dim)", textTransform: "uppercase" }}>
           Notifications {unread > 0 && `(${unread} unread)`}
         </span>
         {unread > 0 && (
-          <button onClick={markAllRead} className="mono" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--cyan)", fontSize: 10 }}>
+          <button onClick={markAllRead} className="mono" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--cyan)", fontSize: 12 }}>
             mark all read
           </button>
         )}
       </div>
       {notifs.length === 0 ? (
-        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>No notifications.</div>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>No notifications.</div>
       ) : (
         <div style={{ maxWidth: 760 }}>
           {notifs.map(n => (
@@ -186,9 +186,9 @@ export default function Alerts() {
                 <div style={{ fontSize: 12, color: n.severity === "critical" ? "var(--red)" : n.severity === "warning" ? "var(--amber)" : "var(--ink)" }}>
                   {n.title}
                 </div>
-                <div style={{ fontSize: 11, color: "var(--ink-dim)", marginTop: 2 }}>{n.body}</div>
+                <div style={{ fontSize: 12, color: "var(--ink-dim)", marginTop: 2 }}>{n.body}</div>
               </div>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", flexShrink: 0 }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", flexShrink: 0 }}>
                 {new Date(n.created_at).toLocaleTimeString()}
               </span>
             </div>

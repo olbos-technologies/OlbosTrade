@@ -39,7 +39,7 @@ export default function SignalDirectionBadge({
   const impliedSide = positionSideFromAction(action);
   const side = explicitSide;
   const tone = actionTone(action);
-  const fontSize = size === "md" ? 11 : 10;
+  const fontSize = size === "md" ? 12 : 11;
   const pad = size === "md" ? "3px 10px" : "2px 8px";
   const actionUpper = (action || "").toUpperCase();
   const showSide = Boolean(

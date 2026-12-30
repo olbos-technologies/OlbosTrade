@@ -112,14 +112,14 @@ export default function TimeframeAlignmentPanel({
               <div key={tf.timeframe} className="chart-intel-tf">
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
                   <span className="mono" style={{ color: "var(--ink)", fontWeight: 700 }}>{tf.timeframe}</span>
-                  <span style={{ color: TREND_TONE[tf.trend], textTransform: "uppercase", fontSize: 11 }}>
+                  <span style={{ color: TREND_TONE[tf.trend], textTransform: "uppercase", fontSize: 12 }}>
                     {tf.trend}
                   </span>
                 </div>
                 <div style={{ color: "var(--ink-dim)", fontSize: 12, lineHeight: 1.55 }}>
                   {tf.detail}
                 </div>
-                <div style={{ color: "var(--ink-faint)", fontSize: 11, marginTop: 6 }}>
+                <div style={{ color: "var(--ink-faint)", fontSize: 12, marginTop: 6 }}>
                   EMA {tf.price_vs_ema} · HH/HL {tf.higher_highs_lows ? "yes" : "no"}
                 </div>
               </div>

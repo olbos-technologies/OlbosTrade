@@ -34,7 +34,7 @@ export default function PhasePlaceholder({
       >
         {title}
       </h2>
-      <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)" }}>
+      <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 12, color: "var(--amber)" }}>
         Scheduled for {phase} — not built yet.
       </p>
       <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.6 }}>

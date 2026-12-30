@@ -65,7 +65,7 @@ function UnknownPage() {
       color: "var(--ink-faint)", fontFamily: "var(--mono)",
     }}>
       <div style={{ fontSize: 13, letterSpacing: "0.08em", textTransform: "uppercase" }}>Page unavailable</div>
-      <div style={{ fontSize: 11, color: "var(--ink-dim)" }}>Return to Command Center or select another workspace.</div>
+      <div style={{ fontSize: 12, color: "var(--ink-dim)" }}>Return to Command Center or select another workspace.</div>
     </div>
   );
 }

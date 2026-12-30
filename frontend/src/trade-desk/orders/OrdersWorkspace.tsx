@@ -104,7 +104,7 @@ export default function OrdersWorkspace() {
       <div className="desk-tool-rail" style={{ padding: "10px 16px", flexDirection: "column", alignItems: "stretch", gap: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <span className="panel-title">Orders</span>
-          <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", flex: 1 }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", flex: 1 }}>
             Derived from Copilot queue + execution log. Broker ack / partial / cancel not modeled yet.
           </span>
           <button type="button" className="btn-ghost" onClick={refresh}>
@@ -148,7 +148,7 @@ export default function OrdersWorkspace() {
             <tbody>
               {filtered.map((r) => (
                 <tr key={r.id}>
-                  <td className="mono" style={{ fontSize: 10, color: "var(--ink-dim)" }}>
+                  <td className="mono" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
                     {r.time ? new Date(r.time).toLocaleString() : "—"}
                   </td>
                   <td className="mono ticker-symbol" style={{ color: "var(--ink)", fontWeight: 600 }}>
@@ -161,16 +161,16 @@ export default function OrdersWorkspace() {
                     {r.action && r.action !== "—" ? (
                       <SignalDirectionBadge action={r.action} size="sm" />
                     ) : (
-                      <span className="mono" style={{ fontSize: 10, color: "var(--ink-faint)" }}>—</span>
+                      <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>—</span>
                     )}
                   </td>
                   <td>
                     <Badge kind="tag" tone={lifecycleColor(r.lifecycle)}>{lifecycleLabel(r.lifecycle)}</Badge>
                   </td>
-                  <td className="mono" style={{ fontSize: 10, color: "var(--amber)" }}>
+                  <td className="mono" style={{ fontSize: 12, color: "var(--amber)" }}>
                     {r.by}
                   </td>
-                  <td className="mono" style={{ fontSize: 10, color: "var(--ink-dim)", maxWidth: 280 }}>
+                  <td className="mono" style={{ fontSize: 12, color: "var(--ink-dim)", maxWidth: 280 }}>
                     {r.reason}
                   </td>
                 </tr>

@@ -116,7 +116,7 @@ describe("Button", () => {
 
   it("applies sm sizing styles", () => {
     render(<Button size="sm">Refresh</Button>);
-    expect(screen.getByText("Refresh")).toHaveStyle({ fontSize: "10px" });
+    expect(screen.getByText("Refresh")).toHaveStyle({ fontSize: "12px" });
   });
 
   it("forwards standard button props like onClick", () => {

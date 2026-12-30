@@ -46,7 +46,7 @@ export function StatPill({ label, value }: { label: string; value: string }) {
   return (
     <div style={{
       background: "var(--bg-3)", borderRadius: 3, padding: "3px 8px",
-      fontFamily: "var(--mono)", fontSize: 9, display: "flex", gap: 5, alignItems: "center",
+      fontFamily: "var(--mono)", fontSize: 11, display: "flex", gap: 5, alignItems: "center",
     }}>
       <span style={{ color: "var(--ink-dim)", letterSpacing: "0.08em" }}>{label}</span>
       <span style={{ color: "var(--ink)", fontWeight: 600 }}>{value}</span>
@@ -89,7 +89,7 @@ export function StatTile({
     >
       <div className="kicker" style={{ marginBottom: variant === "boxed" ? 8 : 6 }}>{hint ?? label}</div>
       <div className={`data-val${size === "sm" ? " sm" : ""}`} style={{ color: tone || "var(--ink)" }}>{value}</div>
-      {sub && <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginTop: 3 }}>{sub}</div>}
+      {sub && <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginTop: 3 }}>{sub}</div>}
       {spark && spark.length > 0 && (
         <div style={{ marginTop: 4 }}><Sparkline values={spark} height={16} barWidth={4} gap={2} /></div>
       )}
@@ -147,7 +147,7 @@ export function Badge(props: BadgeProps) {
     const filled = props.bg != null;
     return (
       <span style={{
-        fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.06em",
+        fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.06em",
         color: props.tone,
         padding: filled ? "2px 6px" : "1px 6px",
         ...(filled
@@ -191,7 +191,7 @@ export function Button({
   return (
     <button
       className={`btn-t${selector ? " btn-t--selector" : ""}${flat ? " btn-t--flat" : ""}${active ? " active" : ""}${danger ? " danger" : ""}`}
-      style={size === "sm" ? { padding: "2px 8px", fontSize: 10, ...style } : style}
+      style={size === "sm" ? { padding: "2px 8px", fontSize: 12, ...style } : style}
       {...rest}
     >
       {children}

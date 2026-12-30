@@ -133,7 +133,7 @@ export default function TradeReplay() {
         <Badge kind="tag" tone={accountEnv === "Live" ? "var(--red)" : "var(--cyan)"}>
           {accountEnv === "Live" ? "ACCOUNT LIVE" : accountEnv === "Paper" ? "ACCOUNT PAPER" : "ACCOUNT ?"}
         </Badge>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", flex: 1 }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", flex: 1 }}>
           Read-only tape from trade history. Journal editing stays under Research → Journal.
         </span>
         {(["all", "open", "closed"] as StatusFilter[]).map((s) => (
@@ -141,20 +141,20 @@ export default function TradeReplay() {
             key={s}
             type="button"
             className={`btn-t ${status === s ? "active" : ""}`}
-            style={{ fontSize: 10 }}
+            style={{ fontSize: 12 }}
             aria-pressed={status === s}
             onClick={() => setStatus(s)}
           >
             {s.toUpperCase()}
           </button>
         ))}
-        <button type="button" className="btn-t" style={{ fontSize: 10 }} onClick={refresh}>
+        <button type="button" className="btn-t" style={{ fontSize: 12 }} onClick={refresh}>
           Refresh
         </button>
       </div>
 
       {error && (
-        <div role="alert" style={{ padding: "8px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+        <div role="alert" style={{ padding: "8px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
           {error}
         </div>
       )}
@@ -174,11 +174,11 @@ export default function TradeReplay() {
           style={{ overflowY: "auto", borderRight: "1px solid var(--line-dim)" }}
         >
           {loading ? (
-            <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               Loading…
             </div>
           ) : trades.length === 0 ? (
-            <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               No trades to replay
             </div>
           ) : (
@@ -213,13 +213,13 @@ export default function TradeReplay() {
                         outline: on ? "1px solid var(--line)" : undefined,
                       }}
                     >
-                      <td className="mono" style={{ fontSize: 10, color: "var(--ink-dim)" }}>
+                      <td className="mono" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
                         {t.entry_date?.slice(0, 10) || "—"}
                       </td>
                       <td className="mono" style={{ fontWeight: 600, color: "var(--ink)" }}>
                         {t.underlying || "—"}
                       </td>
-                      <td className="mono" style={{ fontSize: 10 }}>
+                      <td className="mono" style={{ fontSize: 12 }}>
                         {(t.strategy || "—").replace(/_/g, " ").toUpperCase()}
                       </td>
                       <td>
@@ -236,7 +236,7 @@ export default function TradeReplay() {
                       >
                         {t.status === "open" ? "OPEN" : fmtPnl(t.pnl)}
                       </td>
-                      <td className="mono" style={{ fontSize: 10 }}>
+                      <td className="mono" style={{ fontSize: 12 }}>
                         {t.hold_days != null ? `${t.hold_days}d` : "—"}
                       </td>
                     </tr>
@@ -252,7 +252,7 @@ export default function TradeReplay() {
           style={{ overflowY: "auto", padding: 16, background: "var(--bg-2)" }}
         >
           {!selected ? (
-            <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               Select a trade to inspect entry, exit, and source labels.
             </p>
           ) : (
@@ -272,7 +272,7 @@ export default function TradeReplay() {
                 <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>
                   {sourceLabel(selected)}
                 </div>
-                <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", marginTop: 4 }}>
+                <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 4 }}>
                   trading_mode field: {selected.trading_mode || "not stored on this row"}
                 </div>
               </div>
@@ -284,7 +284,7 @@ export default function TradeReplay() {
                   gridTemplateColumns: "120px 1fr",
                   gap: "6px 10px",
                   fontFamily: "var(--mono)",
-                  fontSize: 11,
+                  fontSize: 12,
                 }}
               >
                 {(
@@ -320,7 +320,7 @@ export default function TradeReplay() {
                   JOURNAL SNAPSHOT
                 </div>
                 {journal ? (
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", lineHeight: 1.6 }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.6 }}>
                     <div>Thesis: {journal.pre_trade_thesis || "—"}</div>
                     <div>Notes: {journal.post_trade_notes || "—"}</div>
                     <div>
@@ -329,7 +329,7 @@ export default function TradeReplay() {
                     </div>
                   </div>
                 ) : (
-                  <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+                  <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
                     No journal entry linked. Add notes in Research → Journal.
                   </p>
                 )}

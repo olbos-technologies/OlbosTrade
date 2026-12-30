@@ -36,7 +36,7 @@ const SEV_TONE: Record<string, string> = {
 function SevBadge({ s }: { s: string }) {
   const tone = SEV_TONE[s] || "var(--ink-dim)";
   return (
-    <Badge kind="tag" tone={tone} style={{ fontSize: 11, borderRadius: 3, padding: "1px 7px", whiteSpace: "nowrap", opacity: 1 }}>
+    <Badge kind="tag" tone={tone} style={{ fontSize: 12, borderRadius: 3, padding: "1px 7px", whiteSpace: "nowrap", opacity: 1 }}>
       {s.replace("_", " ")}
     </Badge>
   );
@@ -92,12 +92,12 @@ function WatchlistsTab() {
         <div key={w.slug} className="instrument-card" style={{ padding: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>{w.name}</span>
-            {w.is_system && <Badge kind="tag" tone="var(--ink-faint)" style={{ fontSize: 10, borderRadius: 2, padding: "0 4px", opacity: 1 }}>system</Badge>}
+            {w.is_system && <Badge kind="tag" tone="var(--ink-faint)" style={{ fontSize: 11, borderRadius: 2, padding: "0 4px", opacity: 1 }}>system</Badge>}
           </div>
           <div style={{ fontSize: 12, color: "var(--ink-dim)", marginBottom: 8 }}>{w.description}</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
             {w.symbols.map(s => (
-              <Badge key={s.symbol} kind="tag" tone="var(--ink)" bg="var(--bg-3)" style={{ fontFamily: "var(--mono)", fontSize: 11, borderRadius: 3, padding: "2px 7px" }}>{s.symbol}</Badge>
+              <Badge key={s.symbol} kind="tag" tone="var(--ink)" bg="var(--bg-3)" style={{ fontFamily: "var(--mono)", fontSize: 12, borderRadius: 3, padding: "2px 7px" }}>{s.symbol}</Badge>
             ))}
           </div>
         </div>
@@ -130,7 +130,7 @@ function FeedList({ title, items, render }: { title: string; items: FeedItem[]; 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {items.map((it, i) => (
             <div key={i} style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-              <span className="tnum" style={{ fontSize: 11, color: "var(--ink-faint)", minWidth: 70 }}>{it.as_of.slice(0, 10)}</span>
+              <span className="tnum" style={{ fontSize: 12, color: "var(--ink-faint)", minWidth: 70 }}>{it.as_of.slice(0, 10)}</span>
               <div style={{ minWidth: 0 }}>{render(it)}</div>
             </div>
           ))}
@@ -154,7 +154,7 @@ const DIR_TONE: Record<string, string> = {
 };
 const IMPACT_TONE: Record<string, string> = { high: "var(--red)", moderate: "var(--amber)", low: "var(--ink-dim)" };
 
-const CLASS_BADGE_STYLE = { fontSize: 10, borderRadius: 3, padding: "0 5px", opacity: 1 } as const;
+const CLASS_BADGE_STYLE = { fontSize: 11, borderRadius: 3, padding: "0 5px", opacity: 1 } as const;
 
 function ClassBadges({ c }: { c: Classification }) {
   return (
@@ -211,7 +211,7 @@ function WhyTab() {
             <Bucket title="Possible drivers (inference)" items={data.inferences} tone="var(--ink-dim)" />
             <Bucket title="Risk notes" items={data.risk_notes} tone="var(--amber)" />
             <Bucket title="Unknown / unavailable" items={data.unknown} tone="var(--ink-faint)" />
-            <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 8, borderTop: "1px solid var(--line-dim)", paddingTop: 8 }}>
+            <div style={{ fontSize: 12, color: "var(--ink-faint)", marginTop: 8, borderTop: "1px solid var(--line-dim)", paddingTop: 8 }}>
               Research context only — not a trade signal. Drivers are inferences, not confirmed causes.
             </div>
           </div>
@@ -221,14 +221,14 @@ function WhyTab() {
             <div className="instrument-card" style={{ padding: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                 <span className="kicker">Insider activity</span>
-                {insider.cluster && <Badge kind="tag" tone="var(--amber)" style={{ fontSize: 10, borderRadius: 3, padding: "0 6px", opacity: 1 }}>cluster</Badge>}
+                {insider.cluster && <Badge kind="tag" tone="var(--amber)" style={{ fontSize: 11, borderRadius: 3, padding: "0 6px", opacity: 1 }}>cluster</Badge>}
               </div>
               <div style={{ fontSize: 13, color: "var(--ink)" }}>
                 <span className="tnum" style={{ fontWeight: 600 }}>{insider.insider_filings}</span> Form 3/4/5 filings
                 {insider.most_recent && <span style={{ color: "var(--ink-faint)" }}> · latest {insider.most_recent}</span>}
               </div>
               <div style={{ fontSize: 12, color: "var(--ink-dim)", marginTop: 4 }}>{insider.context}</div>
-              <div style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 6 }}>{insider.limitations[0]}</div>
+              <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 6 }}>{insider.limitations[0]}</div>
             </div>
           )}
           <FeedList title="News (classified · delayed)" items={news} render={(it: any) => (

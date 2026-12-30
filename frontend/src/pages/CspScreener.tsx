@@ -80,7 +80,7 @@ function fmtUsd(n: number): string {
 
 function RiskBadge({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
-    <Badge kind="tag" tone={tone} style={{ fontSize: 11, letterSpacing: "0.03em", borderRadius: 3, padding: "2px 7px", opacity: 1, whiteSpace: "nowrap" }}>
+    <Badge kind="tag" tone={tone} style={{ fontSize: 12, letterSpacing: "0.03em", borderRadius: 3, padding: "2px 7px", opacity: 1, whiteSpace: "nowrap" }}>
       {children}
     </Badge>
   );
@@ -297,7 +297,7 @@ function CandidateCard({ c, expanded, onToggle }: {
       {expanded && !blocked && (
         <div style={{ marginTop: 10, borderTop: "1px solid var(--line-dim)", paddingTop: 10 }}>
           <div className="kicker" style={{ marginBottom: 6 }}>Why it ranked</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 3, fontFamily: "var(--mono)", fontSize: 11 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 3, fontFamily: "var(--mono)", fontSize: 12 }}>
             {Object.entries(c.wqs_contributions)
               .sort((a, b) => b[1] - a[1])
               .map(([k, v]) => (
@@ -307,7 +307,7 @@ function CandidateCard({ c, expanded, onToggle }: {
                 </div>
               ))}
           </div>
-          <div style={{ marginTop: 8, fontSize: 11, color: "var(--ink-dim)" }}>
+          <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-dim)" }}>
             {c.assignment_risk.detail} · {c.macro_event_risk.detail}
           </div>
           <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
@@ -318,7 +318,7 @@ function CandidateCard({ c, expanded, onToggle }: {
                 Create Copilot review
               </button>
             )}
-            <span style={{ fontSize: 11, color: "var(--ink-dim)", alignSelf: "center" }}>
+            <span style={{ fontSize: 12, color: "var(--ink-dim)", alignSelf: "center" }}>
               Automation: {elig.modes_allowed.join(", ") || "none"}
             </span>
           </div>

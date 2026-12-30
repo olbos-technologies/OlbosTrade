@@ -50,7 +50,7 @@ export default function NotificationBell() {
         {unread > 0 && (
           <span className="tnum" style={{
             position: "absolute", top: -2, right: -2, background: "var(--red)", color: "#fff",
-            fontSize: 9, fontWeight: 600, borderRadius: 8, padding: "0 4px", minWidth: 14, textAlign: "center",
+            fontSize: 11, fontWeight: 600, borderRadius: 8, padding: "0 4px", minWidth: 14, textAlign: "center",
           }}>{unread > 99 ? "99+" : unread}</span>
         )}
       </button>
@@ -65,7 +65,7 @@ export default function NotificationBell() {
             <div style={{ padding: "9px 12px", borderBottom: "1px solid var(--line-dim)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>Notifications</span>
               {items.some(n => !n.read) && (
-                <button className="btn-t" style={{ fontSize: 11, padding: "3px 8px" }} onClick={markAll}>Mark all read</button>
+                <button className="btn-t" style={{ fontSize: 12, padding: "3px 8px" }} onClick={markAll}>Mark all read</button>
               )}
             </div>
             {items.length === 0 ? (
@@ -76,8 +76,8 @@ export default function NotificationBell() {
                   <span style={{ width: 6, height: 6, borderRadius: "50%", background: SEV_TONE[n.severity], flexShrink: 0, marginTop: 4 }} />
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 12, color: "var(--ink)" }}>{n.title}</div>
-                    {n.body && <div style={{ fontSize: 11, color: "var(--ink-dim)", marginTop: 2 }}>{n.body}</div>}
-                    <div style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 2 }}>{new Date(n.created_at).toLocaleString()}</div>
+                    {n.body && <div style={{ fontSize: 12, color: "var(--ink-dim)", marginTop: 2 }}>{n.body}</div>}
+                    <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 2 }}>{new Date(n.created_at).toLocaleString()}</div>
                   </div>
                 </div>
               </div>

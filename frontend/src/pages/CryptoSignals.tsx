@@ -93,7 +93,7 @@ export default function CryptoSignals() {
           background: "var(--bg-2)",
           padding: "10px 12px",
           fontFamily: "var(--mono)",
-          fontSize: 11,
+          fontSize: 12,
           lineHeight: 1.6,
         }}
       >
@@ -137,7 +137,7 @@ export default function CryptoSignals() {
             style={{
               marginTop: 10,
               fontFamily: "var(--mono)",
-              fontSize: 10,
+              fontSize: 11,
               opacity: 0.75,
               lineHeight: 1.7,
             }}
@@ -153,7 +153,7 @@ export default function CryptoSignals() {
         )}
 
         {watchlist && (
-          <div style={{ marginTop: 10, fontFamily: "var(--mono)", fontSize: 10, opacity: 0.6 }}>
+          <div style={{ marginTop: 10, fontFamily: "var(--mono)", fontSize: 11, opacity: 0.6 }}>
             {watchlist.data_source} · engine v{watchlist.engine_version} · every{" "}
             {watchlist.scan_interval_minutes} min
           </div>
@@ -161,7 +161,7 @@ export default function CryptoSignals() {
       </Panel>
 
       {error && (
-        <div style={{ color: "var(--danger)", fontFamily: "var(--mono)", fontSize: 11 }}>
+        <div style={{ color: "var(--danger)", fontFamily: "var(--mono)", fontSize: 12 }}>
           {error}
         </div>
       )}
@@ -197,7 +197,7 @@ export default function CryptoSignals() {
               <Badge kind="signal" tone={tone(s.action)}>
                 {s.action}
               </Badge>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 10, opacity: 0.7 }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, opacity: 0.7 }}>
                 {pct(s.confidence)}
               </span>
               {s.routable ? (
@@ -218,7 +218,7 @@ export default function CryptoSignals() {
                   gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
                   gap: 6,
                   fontFamily: "var(--mono)",
-                  fontSize: 10,
+                  fontSize: 11,
                 }}
               >
                 <div>
@@ -237,7 +237,7 @@ export default function CryptoSignals() {
                 </div>
               </div>
             ) : (
-              <div style={{ fontFamily: "var(--mono)", fontSize: 10, opacity: 0.55 }}>
+              <div style={{ fontFamily: "var(--mono)", fontSize: 11, opacity: 0.55 }}>
                 No trade plan — below the confidence floor, so none was computed.
               </div>
             )}
@@ -249,7 +249,7 @@ export default function CryptoSignals() {
                 gap: 10,
                 flexWrap: "wrap",
                 fontFamily: "var(--mono)",
-                fontSize: 9,
+                fontSize: 11,
                 opacity: 0.65,
               }}
             >

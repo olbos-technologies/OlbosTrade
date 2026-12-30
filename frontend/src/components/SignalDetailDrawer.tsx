@@ -190,7 +190,7 @@ export default function SignalDetailDrawer({
                 )}
               </Panel>
 
-              <div style={{ color: "var(--ink-faint)", fontSize: 11, lineHeight: 1.7 }}>
+              <div style={{ color: "var(--ink-faint)", fontSize: 12, lineHeight: 1.7 }}>
                 No chart signal or drawer action can submit a broker order. Candidates still require macro, risk, portfolio, guardrail, and execution-mode gates.
               </div>
             </>

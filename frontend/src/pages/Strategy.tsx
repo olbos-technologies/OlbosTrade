@@ -39,7 +39,7 @@ const HEALTH_COLOR: Record<string, string> = {
 function EligibilityBadge({ label, eligible }: { label: string; eligible: boolean }) {
   return (
     <span style={{
-      fontFamily: "var(--mono)", fontSize: 9, padding: "2px 7px",
+      fontFamily: "var(--mono)", fontSize: 11, padding: "2px 7px",
       color: eligible ? "var(--green)" : "var(--ink-faint)",
       border: `1px solid ${eligible ? "rgba(34,197,94,0.4)" : "var(--line-dim)"}`,
     }}>
@@ -103,7 +103,7 @@ export default function Strategy() {
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
               {[shape.type, shape.bias, `${shape.legs} LEGS`, strat.lifecycle_status.toUpperCase()].map(tag => (
                 <span key={tag} style={{
-                  fontFamily: "var(--mono)", fontSize: 10, padding: "2px 8px",
+                  fontFamily: "var(--mono)", fontSize: 11, padding: "2px 8px",
                   border: "1px solid var(--line-dim)", color: "var(--ink-dim)",
                 }}>{tag}</span>
               ))}
@@ -147,7 +147,7 @@ export default function Strategy() {
                 </div>
               </div>
             ) : (
-              <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+              <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
                 Insufficient closed-trade history to grade this strategy yet
                 {strat.sample_size > 0 ? ` (${strat.sample_size} trades so far)` : ""}.
               </div>
@@ -162,7 +162,7 @@ export default function Strategy() {
               <EligibilityBadge label="Autopilot" eligible={strat.autopilot_supported} />
             </div>
             {strat.main_risk_warning && (
-              <div style={{ marginTop: 12, fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", lineHeight: 1.6 }}>
+              <div style={{ marginTop: 12, fontFamily: "var(--mono)", fontSize: 12, color: "var(--amber)", lineHeight: 1.6 }}>
                 {strat.main_risk_warning}
               </div>
             )}
@@ -170,7 +170,7 @@ export default function Strategy() {
 
           <div className="instrument-card" style={{ padding: 16, flex: 1, display: "flex", flexDirection: "column", minHeight: 160 }}>
             <div className="panel-title" style={{ marginBottom: 12 }}>Current Signals</div>
-            <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               NO SIGNALS — WAITING FOR 09:35 ET
             </div>
           </div>
@@ -211,12 +211,12 @@ export default function Strategy() {
                 <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: selected === c.strategy_id ? "var(--cyan)" : "var(--ink)" }}>
                   {c.name}
                 </div>
-                <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", marginTop: 2 }}>
+                <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 2 }}>
                   {s ? `${s.legs} LEGS` : "—"}
                 </div>
               </div>
               <span style={{
-                fontFamily: "var(--mono)", fontSize: 9, padding: "1px 6px",
+                fontFamily: "var(--mono)", fontSize: 11, padding: "1px 6px",
                 background: s?.type === "CREDIT" ? "rgba(212,175,55,0.1)" : "rgba(59,130,246,0.1)",
                 color: s?.type === "CREDIT" ? "var(--cyan)" : "var(--blue)",
                 border: `1px solid ${s?.type === "CREDIT" ? "rgba(212,175,55,0.3)" : "rgba(59,130,246,0.3)"}`,

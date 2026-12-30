@@ -124,7 +124,7 @@ export default function WatchlistManager({
               borderRadius: 4,
               padding: "6px 12px",
               fontFamily: "var(--mono)",
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 600,
               cursor: "pointer",
             }}
@@ -140,7 +140,7 @@ export default function WatchlistManager({
               borderRadius: 4,
               padding: "6px 12px",
               fontFamily: "var(--mono)",
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 600,
               cursor: "pointer",
             }}
@@ -169,7 +169,7 @@ export default function WatchlistManager({
                     borderRadius: 4,
                     padding: "6px 10px",
                     fontFamily: "var(--mono)",
-                    fontSize: 11,
+                    fontSize: 12,
                     color: "var(--ink)",
                   }}
                 />
@@ -182,7 +182,7 @@ export default function WatchlistManager({
                     borderRadius: 4,
                     padding: "6px 12px",
                     fontFamily: "var(--mono)",
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: 600,
                     cursor: "pointer",
                   }}
@@ -218,7 +218,7 @@ export default function WatchlistManager({
                         <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
                           {wl.name}
                         </div>
-                        <div style={{ fontSize: 10, color: "var(--ink-dim)", display: "flex", gap: 12 }}>
+                        <div style={{ fontSize: 11, color: "var(--ink-dim)", display: "flex", gap: 12 }}>
                           <span>{wl.candidates.length} candidates</span>
                           <span>Avg EV: ${wl.scanMetrics.avgEV.toFixed(0)}</span>
                           <span>Avg Conf: {(wl.scanMetrics.avgConfidence * 100).toFixed(0)}%</span>
@@ -237,7 +237,7 @@ export default function WatchlistManager({
                             borderRadius: 3,
                             padding: "4px 8px",
                             fontFamily: "var(--mono)",
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: 600,
                             cursor: "pointer",
                           }}
@@ -253,7 +253,7 @@ export default function WatchlistManager({
                             borderRadius: 3,
                             padding: "4px 8px",
                             fontFamily: "var(--mono)",
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: 600,
                             cursor: "pointer",
                           }}
@@ -282,7 +282,7 @@ export default function WatchlistManager({
                     border: "1px solid var(--line-dim)",
                     borderRadius: 4,
                     padding: "6px 8px",
-                    fontSize: 11,
+                    fontSize: 12,
                     color: "var(--ink)",
                     cursor: "pointer",
                   }}
@@ -302,7 +302,7 @@ export default function WatchlistManager({
                     border: "1px solid var(--line-dim)",
                     borderRadius: 4,
                     padding: "6px 8px",
-                    fontSize: 11,
+                    fontSize: 12,
                     color: "var(--ink)",
                     cursor: "pointer",
                   }}
@@ -325,9 +325,9 @@ export default function WatchlistManager({
                     ✓ New Candidates ({comparisonResult.added.length})
                   </div>
                   {comparisonResult.added.length === 0 ? (
-                    <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>None</div>
+                    <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>None</div>
                   ) : (
-                    <div style={{ fontSize: 11, color: "var(--ink-dim)", display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    <div style={{ fontSize: 12, color: "var(--ink-dim)", display: "flex", flexWrap: "wrap", gap: 8 }}>
                       {comparisonResult.added.map((c, i) => (
                         <span key={i} style={{ background: "var(--bg-2)", padding: "2px 6px", borderRadius: 2 }}>
                           {c.ticker}
@@ -342,9 +342,9 @@ export default function WatchlistManager({
                     ✗ Removed Candidates ({comparisonResult.removed.length})
                   </div>
                   {comparisonResult.removed.length === 0 ? (
-                    <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>None</div>
+                    <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>None</div>
                   ) : (
-                    <div style={{ fontSize: 11, color: "var(--ink-dim)", display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    <div style={{ fontSize: 12, color: "var(--ink-dim)", display: "flex", flexWrap: "wrap", gap: 8 }}>
                       {comparisonResult.removed.map((c, i) => (
                         <span key={i} style={{ background: "var(--bg-2)", padding: "2px 6px", borderRadius: 2 }}>
                           {c.ticker}
@@ -359,11 +359,11 @@ export default function WatchlistManager({
                     ⟳ Changed Candidates ({comparisonResult.changed.length})
                   </div>
                   {comparisonResult.changed.length === 0 ? (
-                    <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>None</div>
+                    <div style={{ fontSize: 12, color: "var(--ink-faint)" }}>None</div>
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                       {comparisonResult.changed.map((item, i) => (
-                        <div key={i} style={{ fontSize: 10, background: "var(--bg-2)", padding: "6px 8px", borderRadius: 2 }}>
+                        <div key={i} style={{ fontSize: 11, background: "var(--bg-2)", padding: "6px 8px", borderRadius: 2 }}>
                           <div style={{ color: "var(--ink)", fontWeight: 600, marginBottom: 2 }}>
                             {item.before.ticker || item.after.ticker}
                           </div>
@@ -391,7 +391,7 @@ export default function WatchlistManager({
               borderRadius: 4,
               padding: "8px 12px",
               fontFamily: "var(--mono)",
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 600,
               cursor: "pointer",
               color: "var(--ink)",

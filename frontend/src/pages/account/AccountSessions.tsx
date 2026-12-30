@@ -84,7 +84,7 @@ export default function AccountSessions() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div className="panel-title" style={{ marginBottom: 10 }}>Active sessions</div>
 
-      <div style={{ maxWidth: 560, marginBottom: 14, fontFamily: MONO, fontSize: 11,
+      <div style={{ maxWidth: 560, marginBottom: 14, fontFamily: MONO, fontSize: 12,
                     color: "var(--ink-faint)", lineHeight: 1.65 }}>
         Each row is a browser signed in as you. If you do not recognise one,
         sign it out and change your password.
@@ -92,11 +92,11 @@ export default function AccountSessions() {
 
       <div className="instrument-card" style={{ maxWidth: 560, padding: "4px 16px" }}>
         {loading && (
-          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 11,
+          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 12,
                         color: "var(--ink-faint)" }}>loading…</div>
         )}
         {!loading && sessions.length === 0 && !error && (
-          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 11,
+          <div style={{ padding: "12px 0", fontFamily: MONO, fontSize: 12,
                         color: "var(--ink-faint)" }}>No active sessions.</div>
         )}
         {sessions.map(s => (
@@ -118,9 +118,9 @@ export default function AccountSessions() {
                     this browser
                   </Badge>
                 )}
-                {!s.current && <span style={{ color: "var(--ink-faint)", fontSize: 11 }}>Other session</span>}
+                {!s.current && <span style={{ color: "var(--ink-faint)", fontSize: 12 }}>Other session</span>}
               </div>
-              <div style={{ fontFamily: MONO, fontSize: 10.5, color: "var(--ink-faint)", marginTop: 3 }}>
+              <div style={{ fontFamily: MONO, fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>
                 {s.ip ? `${s.ip} · ` : ""}signed in {when(s.created_at)} · last seen {when(s.last_seen_at)}
               </div>
             </div>
@@ -135,7 +135,7 @@ export default function AccountSessions() {
 
       {error && (
         <div role="alert" style={{ marginTop: 10, maxWidth: 560, fontFamily: MONO,
-                                   fontSize: 11, color: "var(--red)" }}>{error}</div>
+                                   fontSize: 12, color: "var(--red)" }}>{error}</div>
       )}
     </div>
   );

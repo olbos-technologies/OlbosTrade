@@ -133,7 +133,7 @@ function Kpi({ label, value, sub, color, icon }:
       <div className="mono" style={{ fontSize: 27, fontWeight: 700, color: color || "var(--ink)", lineHeight: 1, letterSpacing: "-0.02em" }}>
         {value}
       </div>
-      {sub && <div className="mono" style={{ fontSize: 11, color: "var(--ink-dim)", marginTop: 8 }}>{sub}</div>}
+      {sub && <div className="mono" style={{ fontSize: 12, color: "var(--ink-dim)", marginTop: 8 }}>{sub}</div>}
     </div>
   );
 }
@@ -143,7 +143,7 @@ function Tile({ label, value, color }: { label: string; value: string; color?: s
   const hinted = !!resolveMetricHint(label);
   return (
     <div className="instrument-card--flat" style={{ padding: "11px 13px" }}>
-      <div className="kicker" style={{ fontSize: 8.5, marginBottom: 5 }}>
+      <div className="kicker" style={{ fontSize: 11, marginBottom: 5 }}>
         {hinted ? <MetricHint id={label} /> : label}
       </div>
       <div className="mono" style={{ fontSize: 15, fontWeight: 600, color: color || "var(--ink)" }}>{value}</div>
@@ -189,13 +189,13 @@ function StratRow({ h }: { h: StratHealth }) {
       <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", minWidth: 150 }}>
         {h.strategy}
       </span>
-      <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: "0.08em",
+      <span className="mono" style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.08em",
         color: cfg.color, minWidth: 78 }}>{cfg.label}</span>
       <span className="mono" style={{ fontSize: 13, fontWeight: 700, minWidth: 44,
         color: h.score >= 70 ? "var(--green)" : h.score >= 45 ? "var(--amber)" : "var(--red)" }}>
         {h.score.toFixed(0)}
       </span>
-      <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)", display: "flex", gap: 14, flexWrap: "wrap" }}>
+      <span className="mono" style={{ fontSize: 12, color: "var(--ink-dim)", display: "flex", gap: 14, flexWrap: "wrap" }}>
         <span>n={h.sample_size}</span>
         <span>win {(h.win_rate * 100).toFixed(0)}%</span>
         <span style={{ color: pnlColor(h.expectancy) }}>
@@ -294,17 +294,17 @@ export default function ExecutiveSummary() {
           sub="Realized P&L of trades closed today (ET) · desk-wide · open P&L not included" />
       </div>
 
-      <p style={{fontSize:11,color:"var(--ink-dim)",margin:"0 0 14px",lineHeight:1.5}}>Broker balance, recorded desk-wide P&amp;L, and the performance sample have different scopes. An empty sample is shown as unavailable.</p>
+      <p style={{fontSize:12,color:"var(--ink-dim)",margin:"0 0 14px",lineHeight:1.5}}>Broker balance, recorded desk-wide P&amp;L, and the performance sample have different scopes. An empty sample is shown as unavailable.</p>
       {/* Performance + Portfolio Heat */}
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1.4fr 1fr", gap: 12, marginBottom: 14 }}>
         {/* Performance — short strip by default */}
         <div className="instrument-card exec-card">
           <PanelHead icon="perf" title="Performance"
             right={perf && perf.sample_size_warning
-              ? <span className="mono" style={{ fontSize: 9.5, color: "var(--amber)" }}>
+              ? <span className="mono" style={{ fontSize: 11, color: "var(--amber)" }}>
                   {perf.total_trades} trades · low sample
                 </span>
-              : perf && <span className="mono" style={{ fontSize: 9.5, color: "var(--ink-dim)" }}>{perf.total_trades} trades</span>} />
+              : perf && <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>{perf.total_trades} trades</span>} />
           <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(4,1fr)", gap: 8, padding: 10 }}>
             <Tile label="Win Rate" value={hasSample ? `${(perf.win_rate * 100).toFixed(0)}%` : "—"}
               color={perf && perf.win_rate >= 0.5 ? "var(--green)" : "var(--ink)"} />
@@ -334,9 +334,9 @@ export default function ExecutiveSummary() {
         {/* Portfolio Heat */}
         <div className="instrument-card exec-card">
           <PanelHead icon="gauge" title="Managed-position heat"
-            right={heat && <span className="mono" style={{ fontSize: 9.5, color: "var(--ink-dim)" }}>{heat.position_count} managed</span>} />
+            right={heat && <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>{heat.position_count} managed</span>} />
           <div style={{ padding: "14px" }}>
-            <p style={{fontSize:11,color:"var(--ink-dim)",margin:"0 0 10px"}}>Recorded positions only. Untracked broker holdings may be excluded.</p>
+            <p style={{fontSize:12,color:"var(--ink-dim)",margin:"0 0 10px"}}>Recorded positions only. Untracked broker holdings may be excluded.</p>
             <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 8 }}>
               <span className="mono" style={{ fontSize: 24, fontWeight: 700,
                 color: heat ? HEAT[heat.heat_status] : "var(--ink)" }}>
@@ -349,14 +349,14 @@ export default function ExecutiveSummary() {
                 width: `${heat ? Math.min(100, heat.portfolio_heat_pct) : 0}%`,
                 background: heat ? HEAT[heat.heat_status] : "var(--ink-faint)" }} />
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--ink-dim)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
               <span>Top name: <b style={{ color: "var(--ink)" }}>{heat?.largest_underlying || "—"}</b> {heat ? `${heat.largest_underlying_pct}%` : ""}</span>
               <span>Sector: <b style={{ color: "var(--ink)" }}>{heat?.largest_sector || "—"}</b></span>
             </div>
             {heat && (heat.concentration_flags?.length ?? 0) > 0 && (
               <div style={{ marginTop: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {heat.concentration_flags.map((f, i) => (
-                  <span key={i} className="mono" style={{ fontSize: 9, padding: "2px 8px", borderRadius: 2,
+                  <span key={i} className="mono" style={{ fontSize: 11, padding: "2px 8px", borderRadius: 2,
                     background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.3)", color: "var(--red)" }}>
                     {f.split(" ")[0]}
                   </span>
@@ -374,7 +374,7 @@ export default function ExecutiveSummary() {
       {/* Strategy health */}
       <div className="instrument-card exec-card">
         <PanelHead icon="check" title="Strategy Health"
-          right={strat && <span className="mono" style={{ fontSize: 10.5,
+          right={strat && <span className="mono" style={{ fontSize: 11,
             color: (strat.suspended?.length ?? 0) === 0 ? "var(--green)" : "var(--red)" }}>
             {(strat.suspended?.length ?? 0) === 0
               ? `${strat.total_strategies ?? 0} tracked · none suspended`
@@ -382,7 +382,7 @@ export default function ExecutiveSummary() {
           </span>} />
         {strat && (strat.strategies?.length ?? 0) > 0
           ? strat.strategies.map(h => <StratRow key={h.strategy} h={h} />)
-          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               {strat ? "No closed trades yet — collecting data." : "Loading…"}
             </div>}
       </div>
@@ -390,7 +390,7 @@ export default function ExecutiveSummary() {
       {/* Meta-strategy — which strategies are active given regime + health */}
       <div className="instrument-card exec-card">
         <PanelHead icon="strategy" title="Meta-Strategy"
-          right={meta && <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>
+          right={meta && <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
             regime: <b style={{ color: "var(--cyan)" }}>{meta.regime || "—"}</b> · {meta.active_strategies?.length ?? 0} active
           </span>} />
         {meta && (meta.decisions?.length ?? 0) > 0
@@ -400,14 +400,14 @@ export default function ExecutiveSummary() {
               borderLeft: `2px solid ${d.active ? "var(--green)" : "var(--ink-faint)"}`,
               opacity: d.active ? 1 : 0.6 }}>
               <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", minWidth: 150 }}>{d.strategy}</span>
-              <span className="mono" style={{ fontSize: 9.5, fontWeight: 700, minWidth: 60,
+              <span className="mono" style={{ fontSize: 11, fontWeight: 700, minWidth: 60,
                 color: d.active ? "var(--green)" : "var(--red)" }}>{d.active ? "ACTIVE" : "OFF"}</span>
-              <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)", flex: 1 }}>
+              <span className="mono" style={{ fontSize: 12, color: "var(--ink-dim)", flex: 1 }}>
                 tilt <b style={{ color: "var(--ink)" }}>{(d.tilt * 100).toFixed(0)}%</b> · {d.reason}
               </span>
             </div>
           ))
-          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               {meta ? "No strategies tracked yet." : "Loading…"}
             </div>}
       </div>
@@ -415,7 +415,7 @@ export default function ExecutiveSummary() {
       {/* Capital allocation — target weights per strategy */}
       <div className="instrument-card exec-card">
         <PanelHead icon="gauge" title="Capital Allocation"
-          right={alloc && <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>
+          right={alloc && <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
             {alloc.method} · cash <b style={{ color: "var(--ink)" }}>{((alloc.cash_weight ?? 0) * 100).toFixed(0)}%</b>
           </span>} />
         {alloc && Object.keys(alloc.weights || {}).length > 0
@@ -432,7 +432,7 @@ export default function ExecutiveSummary() {
               </span>
             </div>
           ))
-          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               {alloc ? "All capital in cash — no eligible strategies." : "Loading…"}
             </div>}
       </div>
@@ -440,12 +440,12 @@ export default function ExecutiveSummary() {
       {/* Stress scenarios + parametric VaR */}
       <div className="instrument-card exec-card">
         <PanelHead icon="risk" title="Stress & VaR"
-          right={varRep && varRep.available !== false && <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>
+          right={varRep && varRep.available !== false && <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
             VaR {Math.round((varRep.confidence ?? 0) * 100)}%: <b style={{ color: "var(--red)" }}>${Math.round(varRep.var ?? 0).toLocaleString()}</b>
             {varRep.var_pct != null ? ` (${varRep.var_pct}%)` : ""} · ES ${Math.round(varRep.expected_shortfall ?? 0).toLocaleString()}
           </span>} />
         {varRep && varRep.available === false && (
-          <div style={{ padding: "8px 14px", fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--amber)", borderBottom: "1px solid var(--line-dim)" }}>
+          <div style={{ padding: "8px 14px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", borderBottom: "1px solid var(--line-dim)" }}>
             VaR unavailable{varRep.reason ? ` — ${varRep.reason}` : ""}.
           </div>
         )}
@@ -453,7 +453,7 @@ export default function ExecutiveSummary() {
           ? scen.scenarios.map(r => (
             <div key={r.scenario} style={{ display: "flex", alignItems: "center", gap: 12, padding: "7px 14px",
               borderBottom: "1px solid var(--line-dim)" }}>
-              <span className="mono" style={{ fontSize: 11.5, color: "var(--ink)", minWidth: 150 }}>{r.scenario}</span>
+              <span className="mono" style={{ fontSize: 12, color: "var(--ink)", minWidth: 150 }}>{r.scenario}</span>
               <span className="mono" style={{ flex: 1, fontSize: 12, fontWeight: 600,
                 color: r.portfolio_pnl < 0 ? "var(--red)" : "var(--green)" }}>
                 {r.portfolio_pnl < 0 ? "-" : "+"}${Math.abs(r.portfolio_pnl).toLocaleString()}
@@ -461,7 +461,7 @@ export default function ExecutiveSummary() {
               </span>
             </div>
           ))
-          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+          : <div style={{ padding: 14, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               {scen ? "No open positions to stress." : "Loading…"}
             </div>}
       </div>
@@ -470,7 +470,7 @@ export default function ExecutiveSummary() {
       {/* System health — full width (dense checklist) */}
       <div className="instrument-card exec-card">
         <PanelHead icon="activity" title="System Health"
-          right={s && <span className="mono" style={{ fontSize: 10.5,
+          right={s && <span className="mono" style={{ fontSize: 11,
             color: s.issues === 0 ? "var(--green)" : "var(--amber)" }}>
             {s.issues === 0 ? "All systems nominal" : `${s.issues} issue${s.issues > 1 ? "s" : ""} detected`}
           </span>} />
@@ -478,10 +478,10 @@ export default function ExecutiveSummary() {
           <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr" }}>
             {s.health.map(h => <HealthRow key={h.name} h={h} />)}
           </div>
-        ) : <div style={{ padding: 16, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>Loading…</div>}
+        ) : <div style={{ padding: 16, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>Loading…</div>}
         {detail && (
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", padding: "9px 14px",
-            fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--ink-dim)",
+            fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)",
             borderTop: "1px solid var(--line-dim)" }}>
             <span>Scanner <b style={{ color: detail.scanner?.alive ? "var(--green)" : "var(--red)" }}>
               {detail.scanner?.alive ? "live" : "stalled"}</b>

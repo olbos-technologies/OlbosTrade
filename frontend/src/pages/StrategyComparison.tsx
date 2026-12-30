@@ -73,7 +73,7 @@ export default function StrategyComparison() {
     <div style={{ display: "grid", gridTemplateColumns: "280px 1fr", height: "100%", overflow: "hidden" }}>
       <div className="instrument-card" style={{ borderRight: "1px solid var(--line-dim)", padding: 16, overflowY: "auto" }}>
         <div className="panel-title" style={{ marginBottom: 16 }}>Strategy Comparison</div>
-        <div style={{ fontSize: 11, color: "var(--ink-dim)", marginBottom: 16, lineHeight: 1.6 }}>
+        <div style={{ fontSize: 12, color: "var(--ink-dim)", marginBottom: 16, lineHeight: 1.6 }}>
           Research only — runs our real equity signal engine alongside simple
           rule-based baselines over the same window, using one shared
           long/flat trading rule so the comparison is about signal quality,
@@ -95,7 +95,7 @@ export default function StrategyComparison() {
           {loading ? "Running…" : "Run comparison ↗"}
         </Button>
         {error && (
-          <div style={{ marginTop: 12, fontSize: 11, color: "var(--red)", fontFamily: "var(--mono)" }}>
+          <div style={{ marginTop: 12, fontSize: 12, color: "var(--red)", fontFamily: "var(--mono)" }}>
             ⚠ {error}
           </div>
         )}
@@ -153,14 +153,14 @@ export default function StrategyComparison() {
             <Panel
               padding={12}
               title={`Trade History — ${chartModel}`}
-              action={<span style={{ fontSize: 10, color: "var(--ink-faint)" }}>click a row above to switch model</span>}
+              action={<span style={{ fontSize: 11, color: "var(--ink-faint)" }}>click a row above to switch model</span>}
             >
               {selected && (
                 <TradeMarkerChart bars={result.bars} markers={selected.markers} equityCurve={selected.equity_curve} />
               )}
             </Panel>
 
-            <div style={{ fontSize: 10, color: "var(--ink-faint)", fontFamily: "var(--mono)" }}>
+            <div style={{ fontSize: 11, color: "var(--ink-faint)", fontFamily: "var(--mono)" }}>
               {result.disclaimer}
             </div>
           </>

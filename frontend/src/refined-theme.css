@@ -23,7 +23,7 @@
 .app-shell .workspace-frame__heading {padding:24px 24px 18px;border-bottom:0;}
 .app-shell .workspace-frame__heading h1 {font:600 26px/1.2 var(--sans);letter-spacing:-.025em;}
 .app-shell .workspace-frame__heading p {font-size:13px;line-height:1.6;color:var(--ink-dim);}
-.app-shell .workspace-frame [role="tab"] {font:600 11px var(--mono) !important;text-transform:uppercase !important;letter-spacing:.1em !important;}
+.app-shell .workspace-frame [role="tab"] {font:600 12px var(--mono) !important;text-transform:uppercase !important;letter-spacing:.1em !important;}
 .app-shell .workspace-frame .workspace-table-scroll {border-color:var(--line-dim);border-radius:6px;}
 .app-shell .workspace-frame .t-table th {font:500 11px var(--sans);color:var(--ink-dim);padding:10px 12px;}
 .app-shell .workspace-frame .t-table td {padding:10px 12px;}
@@ -36,9 +36,9 @@
 .app-shell .dc-metrics {gap:12px;border:0;background:transparent;}
 .app-shell .dc-metric {border:1px solid var(--line-dim);border-radius:8px;background:#0b1017;padding:18px 16px;gap:12px;}
 .app-shell .dc-metric:last-child {border:1px solid var(--line-dim);}
-.app-shell .dc-metric > span {font:500 11px var(--sans);text-transform:none;letter-spacing:0;color:var(--ink-dim);}
+.app-shell .dc-metric > span {font:500 12px var(--sans);text-transform:none;letter-spacing:0;color:var(--ink-dim);}
 .app-shell .dc-metric strong {font:600 clamp(19px,1.55vw,27px) var(--sans);letter-spacing:-.025em;font-variant-numeric:tabular-nums;}
-.app-shell .dc-metric small {font-size:11px;color:var(--ink-faint);}
+.app-shell .dc-metric small {font-size:12px;color:var(--ink-faint);}
 .app-shell .dc-panel {background:#0b1017;border-color:var(--line-dim);border-radius:8px;overflow:hidden;}
 .app-shell .dc-panel > header {padding:12px 16px;min-height:56px;}
 .app-shell .dc-panel h2 {font:600 13px var(--sans);text-transform:none;letter-spacing:0;}
@@ -50,7 +50,7 @@
 .app-shell .dc-primary {background:#f6b4400b;}
 .app-shell .dc-review-strip {border-radius:8px;background:#0b1017;}
 .app-shell .dc-execution-body {padding:18px;}
-.app-shell .dc-footnote {font-size:11px;color:var(--ink-faint);}
+.app-shell .dc-footnote {font-size:12px;color:var(--ink-faint);}
 .app-shell .chart-quote,.app-shell .chart-workspace .watch-item,.app-shell .chart-symbol-picker button {background:#0b1017;border-color:var(--line-dim);border-radius:7px;}
 .app-shell .design-signal-card {padding:20px;}
 .app-shell .design-signal-feed .mission-list {gap:14px;}
@@ -73,22 +73,22 @@
 .app-shell .home-advanced > summary {font-family:var(--sans);font-size:12px;}
 .compact-workspace-nav {width:84px;min-width:84px;display:flex;flex-direction:column;justify-content:space-between;background:#080c12;border-right:1px solid var(--line-dim);padding:12px 0 6px;overflow-y:auto;}
 .compact-workspace-nav > div > button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;width:100%;min-height:64px;border:0;border-left:2px solid transparent;background:transparent;color:var(--ink-faint);cursor:pointer;}
-.compact-workspace-nav > div > button > span {font:500 10px var(--sans);}
+.compact-workspace-nav > div > button > span {font:500 12px var(--sans);}
 .compact-workspace-nav > div > button:hover {background:#ffffff04;color:var(--ink);}
 .compact-workspace-nav > div > button[aria-current="page"] {color:var(--design-action);border-left-color:var(--design-action);background:linear-gradient(90deg,#f6b44012,transparent);}
 .compact-workspace-nav__halt {padding:0 6px;}
 .workspace-context {width:252px;min-width:252px;border-left:1px solid var(--line-dim);background:#080d14;overflow-y:auto;padding:8px 0;}
 .workspace-context > section {padding:20px 16px;border-bottom:1px solid var(--line-dim);}
-.context-eyebrow {color:var(--ink-faint);font:500 10px var(--mono);text-transform:uppercase;letter-spacing:.08em;}
+.context-eyebrow {color:var(--ink-faint);font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.08em;}
 .workspace-context h2 {font:600 20px/1.3 var(--sans);margin:12px 0;text-transform:capitalize;overflow-wrap:anywhere;}
 .workspace-context p {font:12px/1.6 var(--sans);color:var(--ink-dim);margin:8px 0 0;}
 .workspace-context dl {margin:12px 0 0;}
-.workspace-context dl > div {display:flex;justify-content:space-between;gap:8px;padding:9px 0;font-size:11px;}
+.workspace-context dl > div {display:flex;justify-content:space-between;gap:8px;padding:9px 0;font-size:12px;}
 .workspace-context dt {color:var(--ink-dim);}
-.workspace-context dd {margin:0;font-family:var(--mono);font-size:10px;text-align:right;}
+.workspace-context dd {margin:0;font-family:var(--mono);font-size:11px;text-align:right;}
 .context-exception {display:flex;flex-direction:column;gap:6px;text-align:left;width:100%;border:0;border-left:2px solid var(--design-action);background:#f6b44008;border-radius:3px;padding:10px;margin-top:12px;color:var(--ink);cursor:pointer;}
 .context-exception strong {font:600 12px/1.4 var(--sans);}
-.context-exception small {font:11px/1.5 var(--sans);color:var(--ink-dim);}
+.context-exception small {font:12px/1.5 var(--sans);color:var(--ink-dim);}
 .context-link {border:0;background:transparent;padding:12px 0;color:var(--design-action);font:600 12px var(--sans);cursor:pointer;}
 @media(min-width:1600px) {
  .app-shell .dc-main-grid {grid-template-columns:minmax(0,1fr);}
@@ -108,7 +108,7 @@
 .desk-auxiliary-tools .legacy-desk-tabbar {flex-wrap:wrap;}
 .desk-auxiliary-tools .legacy-desk-tabbar > div:first-child {flex-wrap:wrap;}
 
-.context-route {display:block;font:11px/1.5 var(--sans);color:var(--ink-dim);margin-bottom:8px;}
+.context-route {display:block;font:12px/1.5 var(--sans);color:var(--ink-dim);margin-bottom:8px;}
 
 /* UX-1 / UX-5: source typography (Figma export, self-hosted). */
 .app-shell {
@@ -122,7 +122,7 @@
  font-family:var(--mono) !important;font-weight:600;letter-spacing:-.045em;
 }
 .app-shell :is(.design-eyebrow,.mh-eyebrow,.positions-summary__label,.context-eyebrow) {
- font:600 10px/1.5 var(--mono);letter-spacing:.15em;text-transform:uppercase;
+ font:600 11px/1.5 var(--mono);letter-spacing:.15em;text-transform:uppercase;
 }
 .app-shell :is(.compact-workspace-nav > div > button > span,.mobile-bottom-nav__tab) {
  font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em;
@@ -133,7 +133,7 @@
 .app-shell :is(.instrument-card,.mission-card,.panel,.dc-panel,.dc-metric) {border-radius:3px;}
 .app-shell .design-signal-card {padding:20px;}
 .app-shell .signal-rationale p {line-height:1.55;}
-.app-shell .design-review {border-radius:3px;font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.06em;}
+.app-shell .design-review {border-radius:3px;font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.06em;}
 .app-shell .chart-symbol-picker {border:1px solid var(--line-dim);gap:0;border-radius:3px;overflow-x:auto;}
 .app-shell .chart-symbol-picker button {border:0;border-radius:0;background:transparent;font-family:var(--mono);}
 .app-shell .chart-symbol-picker button[aria-pressed="true"] {border-left:2px solid var(--design-action);background:#ffc24714;}
@@ -167,17 +167,17 @@
   width:44px !important;height:44px !important;border:0 !important;border-radius:0 !important;
  }
  .app-shell [data-testid="mobile-exec-trigger"] {
-  font:600 10px var(--mono) !important;letter-spacing:.04em !important;
+  font:600 12px var(--mono) !important;letter-spacing:.04em !important;
   padding-inline:8px !important;border-radius:3px !important;min-height:36px !important;
  }
  .app-shell .mobile-bottom-nav {background:#080c12 !important;min-height:56px;}
  .app-shell .mobile-bottom-nav__tab {
-  min-height:56px !important;font-size:9px !important;letter-spacing:.04em !important;gap:4px !important;
+  min-height:56px !important;font-size:11px !important;letter-spacing:.04em !important;gap:4px !important;
  }
  .app-shell .mobile-bottom-nav__tab svg {width:20px !important;height:20px !important;}
 
  /* Match shared content inset (16px) so chips line up with the body column. */
- .app-shell .global-risk-status {gap:6px !important;padding:6px 16px !important;}
+ .app-shell .global-risk-status {gap:4px !important;padding:6px 16px !important;}
 
  /* Shared content inset for primary + More destinations. */
  .app-shell .home-workspace .mobile-home,
@@ -213,7 +213,7 @@
  }
  .app-shell .design-page-heading p,
  .app-shell .workspace-frame__heading p {
-  font:11px/1.45 var(--sans) !important;color:var(--ink-dim);margin:6px 0 0 !important;
+  font:12px/1.45 var(--sans) !important;color:var(--ink-dim);margin:6px 0 0 !important;
  }
 
  .app-shell .home-workspace .mobile-home {display:grid;grid-template-columns:minmax(0,1fr);}
@@ -230,8 +230,8 @@
  .app-shell .home-workspace .mh-primary,
  .app-shell .home-workspace .mh-secondary,
  .app-shell .home-workspace .mh-link {
-  border-radius:3px !important;font:600 10px var(--mono) !important;
-  text-transform:uppercase;letter-spacing:.05em;min-height:44px !important;
+  border-radius:3px !important;font:600 12px var(--mono) !important;
+  text-transform:uppercase;letter-spacing:.01em;min-height:44px !important;
  }
  .app-shell .home-workspace .mh-counts {gap:8px !important;margin:8px 0 0 !important;}
  .app-shell .home-workspace .mh-counts > div {
@@ -290,17 +290,17 @@
  .app-shell .instrument-rail .instrument-chip--kill { display: none; }
 }
 @media (min-width: 769px) {
- .app-shell .instrument-rail { background: var(--bg-2); border: 0; border-bottom: 1px solid var(--line-dim); border-radius: 0; box-shadow: none; padding: 6px 16px; gap: 6px; align-items: center !important; }
- .app-shell .instrument-rail .instrument-chip { flex-direction: row; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--chip-border, var(--line-dim)); border-radius: 3px; background: var(--bg-3); box-shadow: none; white-space: nowrap; flex-shrink: 0; }
+ .app-shell .instrument-rail { background: var(--bg-2); border: 0; border-bottom: 1px solid var(--line-dim); border-radius: 0; box-shadow: none; padding: 6px 16px; gap: 5px; align-items: center !important; }
+ .app-shell .instrument-rail .instrument-chip { flex-direction: row; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--chip-border, var(--line-dim)); border-radius: 3px; background: var(--bg-3); box-shadow: none; white-space: nowrap; flex-shrink: 0; }
  .app-shell .instrument-rail .instrument-rail-kill { flex: 0 0 auto; margin-left: auto; }
- .app-shell .instrument-rail .instrument-chip-label { font-size: 9px; letter-spacing: .08em; color: var(--ink-faint); }
- .app-shell .instrument-rail .instrument-chip-value { font-size: 10.5px; font-weight: 700; }
+ .app-shell .instrument-rail .instrument-chip-label { font-size: 11px; letter-spacing: 0; color: var(--ink-faint); }
+ .app-shell .instrument-rail .instrument-chip-value { font-size: 11px; font-weight: 700; }
  .app-shell .desk-tablist { display: flex; align-items: center; gap: 6px; padding: 6px 16px; background: var(--bg-2); border-bottom: 1px solid var(--line-dim); box-shadow: none; }
  .app-shell .desk-tablist .desk-tab { padding: 3px 10px; border: 1px solid var(--line-dim); border-radius: 3px; background: var(--bg-3); }
  .app-shell .desk-tablist .desk-tab:hover { border-color: var(--line); }
  .app-shell .desk-tablist .desk-tab--active { color: var(--brand); border-color: var(--brand); background: var(--bg-3); }
  .app-shell .desk-auxiliary-tools { background: var(--bg-2); }
- .app-shell .desk-auxiliary-tools > summary { display: inline-flex; align-items: center; min-height: 0; margin: 6px 16px; padding: 3px 10px; border: 1px solid var(--line-dim); border-radius: 3px; background: var(--bg-3); font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; list-style: none; }
+ .app-shell .desk-auxiliary-tools > summary { display: inline-flex; align-items: center; min-height: 0; margin: 6px 16px; padding: 3px 10px; border: 1px solid var(--line-dim); border-radius: 3px; background: var(--bg-3); font: 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; list-style: none; }
  .app-shell .desk-auxiliary-tools > summary::-webkit-details-marker { display: none; }
  .app-shell .desk-auxiliary-tools > summary:hover { color: var(--ink); border-color: var(--line); }
 }
@@ -322,7 +322,7 @@
     and let the caption wrap under the button, so the boxes beside it get the room. The caption stays (an
     unreadable kill switch must say so). */
  .app-shell .instrument-rail-kill { padding: 0; flex: 0 0 auto; width: auto; max-width: 92px; }
- .app-shell .instrument-rail-kill > div { font-size: 10px !important; line-height: 1.25 !important; overflow-wrap: anywhere; }
+ .app-shell .instrument-rail-kill > div { font-size: 11px !important; line-height: 1.25 !important; overflow-wrap: anywhere; }
  /* Inset by margin (not padding), so tabs scrolled past the start are clipped at the page margin
     instead of showing as a cut-off sliver in the gutter. The wrapper supplies the row background and rule. */
  .app-shell .desk-tablist { display: flex; align-items: center; gap: 6px; margin-inline: 16px; padding: 6px 0; scroll-padding-inline: 0; background: transparent; border-bottom: 0; box-shadow: none; }
@@ -338,7 +338,7 @@
 .tab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 16px; background: var(--bg-2); border-bottom: 1px solid var(--line-dim); }
 .tab-bar__tab, .signal-dir-filter__btn, .asset-toggle__btn {
   padding: 3px 10px; min-width: 0; border: 1px solid var(--line-dim); border-radius: 3px; background: var(--bg-3); box-shadow: none;
-  color: var(--ink-dim); font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; cursor: pointer;
+  color: var(--ink-dim); font: 600 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; cursor: pointer;
 }
 .tab-bar__tab:hover, .signal-dir-filter__btn:hover, .asset-toggle__btn:hover:not(.asset-toggle__btn--active) { color: var(--ink); border-color: var(--line); background: var(--bg-3); }
 .tab-bar__tab--active, .tab-bar__tab--active:hover { color: var(--brand); border-color: var(--brand); }
@@ -357,7 +357,7 @@
 .app-shell .desk-tool-rail .asset-toggle { align-self: flex-start; }
 .app-shell .desk-tool-rail .btn-ghost, .app-shell .desk-tool-rail__btn {
   padding: 3px 10px; border: 1px solid var(--line-dim); border-radius: 3px; background: var(--bg-3);
-  color: var(--ink-dim); font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; cursor: pointer;
+  color: var(--ink-dim); font: 600 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; cursor: pointer;
 }
 .app-shell .desk-tool-rail .btn-ghost:hover, .app-shell .desk-tool-rail__btn:hover { color: var(--ink); border-color: var(--line); }
 .app-shell .desk-tool-rail__btn--active, .app-shell .desk-tool-rail__btn--active:hover { color: var(--amber); border-color: var(--amber); background: var(--bg-3); }

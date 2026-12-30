@@ -80,50 +80,50 @@ export default function OptionsIntelligenceRail({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: 8, overflow: "auto", height: "100%" }}>
       <div className="instrument-card" style={{ border: "1px solid rgba(245,158,11,0.4)", padding: "10px 12px" }}>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.1em", color: "var(--amber)" }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--amber)" }}>
           0DTE POLICY
         </div>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)", marginTop: 4, lineHeight: 1.5 }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)", marginTop: 4, lineHeight: 1.5 }}>
           0DTE Autopilot is disabled. Short-dated flow is evidence only (read-only / Copilot).
         </div>
       </div>
 
       <div className="instrument-card" style={{ border: `1px solid ${tint(statusColor, 0.333)}`, padding: "10px 12px" }}>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
           ELIGIBILITY (BACKEND)
         </div>
         <div style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 700, color: statusColor, marginTop: 4 }}>
           {status.replace(/_/g, " ")}
         </div>
         {(eligibility?.block_reasons || []).map((r, i) => (
-          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)", marginTop: 4 }}>■ {r}</div>
+          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)", marginTop: 4 }}>■ {r}</div>
         ))}
         {(eligibility?.warnings || []).map((r, i) => (
-          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--amber)", marginTop: 4 }}>· {r}</div>
+          <div key={i} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", marginTop: 4 }}>· {r}</div>
         ))}
         {!eligibility && (
-          <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", marginTop: 6 }}>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 6 }}>
             Run Evaluate on the composer strip for a live decision.
           </div>
         )}
       </div>
 
       <div className="instrument-card" style={{ padding: "10px 12px" }}>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>
           IV RANK · {symbol}
         </div>
         <div style={{ fontFamily: "var(--mono)", fontSize: 16, color: "var(--ink)", marginTop: 4 }}>{ivRank}</div>
       </div>
 
       <div className="instrument-card" style={{ padding: "10px 12px" }}>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.1em", color: "var(--ink-faint)", marginBottom: 6 }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-faint)", marginBottom: 6 }}>
           SAMPLE CREDIT PUT INTEL (ILLUSTRATIVE)
         </div>
         {analyzeError && (
-          <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--amber)" }}>{analyzeError}</div>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)" }}>{analyzeError}</div>
         )}
         {analyze && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontFamily: "var(--mono)", fontSize: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontFamily: "var(--mono)", fontSize: 11 }}>
             <span style={{ color: "var(--ink-dim)" }}>POP</span>
             <span style={{ color: "var(--ink)" }}>{analyze.pop != null ? `${(analyze.pop * 100).toFixed(0)}%` : "—"}</span>
             <span style={{ color: "var(--ink-dim)" }}>Δ short</span>
@@ -138,7 +138,7 @@ export default function OptionsIntelligenceRail({
             </span>
           </div>
         )}
-        <div style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)", marginTop: 8 }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 8 }}>
           Not a trade recommendation — preview of analyze_spread for {symbol}.
         </div>
       </div>

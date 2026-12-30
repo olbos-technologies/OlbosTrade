@@ -97,7 +97,7 @@ export default function MarketStructurePanel({
             <LevelStack label="Resistance" tone="var(--red)" levels={structure.resistance} />
           </div>
 
-          <div style={{ color: "var(--ink-faint)", fontSize: 11, lineHeight: 1.65, borderTop: "1px solid var(--line-dim)", paddingTop: 8 }}>
+          <div style={{ color: "var(--ink-faint)", fontSize: 12, lineHeight: 1.65, borderTop: "1px solid var(--line-dim)", paddingTop: 8 }}>
             {structure.note || "Chart structure only. Validation required before use in strategy decisions."}
           </div>
         </div>

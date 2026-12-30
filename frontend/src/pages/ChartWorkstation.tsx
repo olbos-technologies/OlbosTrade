@@ -149,10 +149,10 @@ function UpcomingCatalysts({ events }: { events: CatalystEvent[] }) {
             }}
           >
             <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: color, flexShrink: 0 }} />
-            <span style={{ fontFamily: "var(--mono)", fontSize: 9.5, color: "var(--ink-dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 140 }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 140 }}>
               {ev.name}
             </span>
-            <span style={{ fontFamily: "var(--mono)", fontSize: 9.5, color, flexShrink: 0 }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color, flexShrink: 0 }}>
               {ev.days_away === 0 ? "today" : `${ev.days_away}d`}
             </span>
           </div>
@@ -394,7 +394,7 @@ export default function ChartWorkstation({
                 )}
               </div>
               {chartError && (
-                <div style={{ marginTop: 10, fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)" }}>
+                <div style={{ marginTop: 10, fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
                   {chartError}
                 </div>
               )}

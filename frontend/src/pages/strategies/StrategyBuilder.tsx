@@ -24,7 +24,7 @@ const inp: React.CSSProperties = {
   background: "var(--bg-2)", border: "1px solid var(--line-dim)", borderRadius: 4,
 };
 const label: React.CSSProperties = {
-  fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)",
+  fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)",
   textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4, display: "block",
 };
 
@@ -75,7 +75,7 @@ export default function StrategyBuilder() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">Strategy Builder</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           configure parameters · registers a draft experiment in Research Lab
         </span>
       </div>
@@ -132,17 +132,17 @@ export default function StrategyBuilder() {
           {busy ? "…" : "Create draft experiment"}
         </Button>
         {msg && (
-          <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: msg.startsWith("Created") ? "var(--green)" : "var(--amber)", marginTop: 10 }}>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: msg.startsWith("Created") ? "var(--green)" : "var(--amber)", marginTop: 10 }}>
             {msg}
           </div>
         )}
       </div>
 
-      <div style={{ fontFamily: "var(--mono)", fontSize: 10, letterSpacing: "0.1em", color: "var(--ink-dim)", marginBottom: 8, textTransform: "uppercase" }}>
+      <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-dim)", marginBottom: 8, textTransform: "uppercase" }}>
         Recent experiments
       </div>
       {recent.length === 0 ? (
-        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>None yet.</div>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>None yet.</div>
       ) : (
         <div className="workspace-table-scroll"><table className="t-table" style={{ maxWidth: 640 }}>
           <thead><tr><th>Name</th><th>Strategy</th><th>Stage</th></tr></thead>

@@ -30,7 +30,7 @@ const inputStyle: React.CSSProperties = {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: "block", marginBottom: 12 }}>
-      <span style={{ display: "block", fontFamily: MONO, fontSize: 10.5,
+      <span style={{ display: "block", fontFamily: MONO, fontSize: 11,
                      color: "var(--ink-dim)", textTransform: "uppercase",
                      letterSpacing: "0.08em", marginBottom: 5 }}>{label}</span>
       {children}
@@ -101,7 +101,7 @@ export default function AccountPassword() {
 
       <form onSubmit={submit} className="instrument-card"
             style={{ maxWidth: 520, padding: "14px 16px" }}>
-        <div style={{ fontFamily: MONO, fontSize: 11, color: "var(--ink-dim)",
+        <div style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-dim)",
                       lineHeight: 1.65, marginBottom: 12 }}>
           Changing your password signs out every other browser you are logged
           in on. This one stays signed in.
@@ -127,11 +127,11 @@ export default function AccountPassword() {
         </Button>
 
         {error && (
-          <div role="alert" style={{ marginTop: 10, fontFamily: MONO, fontSize: 11,
+          <div role="alert" style={{ marginTop: 10, fontFamily: MONO, fontSize: 12,
                                      color: "var(--red)", lineHeight: 1.6 }}>{error}</div>
         )}
         {notice && (
-          <div role="status" style={{ marginTop: 10, fontFamily: MONO, fontSize: 11,
+          <div role="status" style={{ marginTop: 10, fontFamily: MONO, fontSize: 12,
                                       color: "var(--green)", lineHeight: 1.6 }}>{notice}</div>
         )}
       </form>

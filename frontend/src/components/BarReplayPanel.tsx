@@ -37,7 +37,7 @@ interface TradeRow {
 
 const btnStyle: React.CSSProperties = {
   background: "transparent", border: "1px solid var(--line-dim)", borderRadius: 3,
-  padding: "2px 10px", fontSize: 9, letterSpacing: "0.08em", color: "var(--ink-dim)",
+  padding: "2px 10px", fontSize: 12, letterSpacing: "0.08em", color: "var(--ink-dim)",
   cursor: "pointer", fontFamily: "var(--mono)",
 };
 
@@ -109,12 +109,12 @@ export default function BarReplayPanel({
           onChange={(e) => { setPlaying(false); setCurrentIndex(Number(e.target.value)); }}
           style={{ flex: 1 }}
         />
-        <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)", minWidth: 48, textAlign: "right" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", minWidth: 48, textAlign: "right" }}>
           {safeIndex + 1}/{barLog.length}
         </span>
       </div>
 
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 9 }}>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 11 }}>
         <span style={{ color: "var(--ink-dim)" }}>DATE <b style={{ color: "var(--ink)" }}>{bar.date}</b></span>
         <span style={{ color: "var(--ink-dim)" }}>CLOSE <b style={{ color: "var(--ink)" }}>{num(bar.close)}</b></span>
         <span style={{ color: "var(--ink-dim)" }}>

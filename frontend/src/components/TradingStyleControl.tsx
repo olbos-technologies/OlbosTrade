@@ -69,7 +69,7 @@ export default function TradingStyleControl({
               border: `1px solid ${on ? opt.onColor : "transparent"}`,
               color: on ? opt.onColor : "var(--ink-faint)",
               fontFamily: "var(--mono)",
-              fontSize: 9,
+              fontSize: 12,
               letterSpacing: "0.06em",
               cursor: busy ? "wait" : "pointer",
               whiteSpace: "nowrap",
@@ -82,7 +82,7 @@ export default function TradingStyleControl({
       <span
         style={{
           fontFamily: "var(--mono)",
-          fontSize: 9,
+          fontSize: 11,
           color: "var(--ink-faint)",
           padding: "0 6px 0 2px",
           borderLeft: "1px solid var(--line-dim)",

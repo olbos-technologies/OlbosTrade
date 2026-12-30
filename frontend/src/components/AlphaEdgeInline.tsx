@@ -29,7 +29,7 @@ function scoreColor(score: number): string {
 
 function Mini({ label, value }: { label: string; value: number | null }) {
   return (
-    <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-dim)" }}>
+    <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
       {label} <b style={{ color: value != null ? scoreColor(value) : "var(--ink-faint)" }}>
         {value != null ? value.toFixed(0) : "—"}
       </b>
@@ -42,7 +42,7 @@ export function OpportunityScorePill({ value }: { value: number }) {
   return (
     <div style={{
       background: "var(--bg-3)", border: `1px solid ${tint(color, 0.251)}`, borderRadius: 3, padding: "3px 8px",
-      fontFamily: "var(--mono)", fontSize: 9, display: "flex", gap: 5, alignItems: "center",
+      fontFamily: "var(--mono)", fontSize: 11, display: "flex", gap: 5, alignItems: "center",
     }}>
       <span style={{ color: "var(--ink-dim)", letterSpacing: "0.08em" }}>OPPORTUNITY</span>
       <span style={{ color, fontWeight: 700 }}>{value}</span>
@@ -75,7 +75,7 @@ export default function AlphaEdgeInline({ ticker, assetType }: { ticker: string;
         className="mono"
         style={{
           background: "transparent", border: "1px solid var(--line-dim)", borderRadius: 3,
-          padding: "2px 8px", fontSize: 9, letterSpacing: "0.08em", color: "var(--cyan)",
+          padding: "2px 8px", fontSize: 12, letterSpacing: "0.08em", color: "var(--cyan)",
           cursor: "pointer",
         }}
       >
@@ -86,14 +86,14 @@ export default function AlphaEdgeInline({ ticker, assetType }: { ticker: string;
           display: "flex", gap: 10, alignItems: "center", background: "var(--bg-3)",
           borderRadius: 3, padding: "4px 10px",
         }}>
-          {loading && <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)" }}>loading…</span>}
-          {error && <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--red)" }}>{error}</span>}
+          {loading && <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>loading…</span>}
+          {error && <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>{error}</span>}
           {data && (
             <>
               <Mini label="ENTRY" value={data.entry_score} />
               <Mini label="RISK" value={data.risk_score} />
               <span style={{
-                fontFamily: "var(--mono)", fontSize: 9, fontWeight: 700,
+                fontFamily: "var(--mono)", fontSize: 11, fontWeight: 700,
                 color: LIFECYCLE_COLOR[data.lifecycle_state] || "var(--ink-faint)",
               }}>
                 {data.lifecycle_state.toUpperCase()}

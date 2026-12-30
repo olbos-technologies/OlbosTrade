@@ -26,7 +26,7 @@ function today(): string {
 
 const btnStyle: React.CSSProperties = {
   background: "transparent", border: "1px solid var(--line-dim)", borderRadius: 3,
-  padding: "2px 8px", fontSize: 9, letterSpacing: "0.08em", color: "var(--ink-dim)",
+  padding: "2px 8px", fontSize: 12, letterSpacing: "0.08em", color: "var(--ink-dim)",
   cursor: "pointer", fontFamily: "var(--mono)",
 };
 
@@ -38,20 +38,20 @@ function ResultsStrip({ results }: { results: any }) {
   const failed = results?.status === "failed";
   if (failed) {
     return (
-      <div style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--red)" }}>
+      <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
         ⚠ {results.error || "backtest failed"}
       </div>
     );
   }
   if (!done) {
     return (
-      <div style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--amber)" }}>
+      <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)" }}>
         RUNNING… ({results?.status || "queued"})
       </div>
     );
   }
   return (
-    <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 9 }}>
+    <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: 11 }}>
       <span style={{ color: "var(--ink-dim)" }}>RETURN <b style={{ color: (results.total_return_pct ?? 0) >= 0 ? "var(--green)" : "var(--red)" }}>{pct(results.total_return_pct)}</b></span>
       <span style={{ color: "var(--ink-dim)" }}>SHARPE <b style={{ color: "var(--ink)" }}>{num(results.sharpe_ratio)}</b></span>
       <span style={{ color: "var(--ink-dim)" }}>WIN RATE <b style={{ color: "var(--ink)" }}>{pct(results.win_rate)}</b></span>
@@ -100,7 +100,7 @@ export default function BacktestButtons({ ticker, assetType, strategy }: Backtes
       {expanded && (results || error) && (
         <div style={{ background: "var(--bg-3)", borderRadius: 3, padding: "5px 10px" }}>
           {error ? (
-            <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--red)" }}>⚠ {error}</span>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>⚠ {error}</span>
           ) : (
             <>
               <ResultsStrip results={results} />

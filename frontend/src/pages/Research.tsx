@@ -382,7 +382,7 @@ export default function Research() {
           {symbol} — IV SURFACE + REGIME + CHAIN ANALYSIS
         </span>
         {data.error && (
-          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)", marginLeft: "auto" }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)", marginLeft: "auto" }}>
             {data.error}
           </span>
         )}
@@ -410,17 +410,17 @@ export default function Research() {
           <Panel sectionStyle={{ borderTop: "none" }} title="IV Term Structure">
               {(termStruct ?? buildTermStructure(18.4)).map(row => (
                 <div key={row.exp} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                  <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", width: 50 }}>{row.exp}</span>
+                  <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", width: 50 }}>{row.exp}</span>
                   <div style={{ flex: 1, height: 2, background: "var(--bg-4)" }}>
                     <div style={{ height: "100%", background: "var(--cyan)", width: `${Math.min((row.iv / 35) * 100, 100)}%` }} />
                   </div>
-                  <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--cyan)", width: 40, textAlign: "right" }}>
+                  <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--cyan)", width: 40, textAlign: "right" }}>
                     {loading ? "…" : row.iv.toFixed(1) + "%"}
                   </span>
                 </div>
               ))}
               {iv && (
-                <div style={{ marginTop: 8, fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+                <div style={{ marginTop: 8, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                   52w IV range: {fmtPct(iv.iv_low_pct)} – {fmtPct(iv.iv_high_pct)}
                 </div>
               )}
@@ -435,7 +435,7 @@ export default function Research() {
                     <div style={{ fontFamily: "var(--mono)", fontSize: 16, color: "var(--cyan)", fontWeight: 600 }}>
                       {loading ? "…" : regimeLabel(regime.regime)}
                     </div>
-                    <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginTop: 4 }}>
+                    <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginTop: 4 }}>
                       {regime.description}
                     </div>
                   </div>
@@ -457,12 +457,12 @@ export default function Research() {
                     </div>
                     {tradeSetup && !loading && (
                       <div style={{ background: "var(--bg-3)", border: "1px solid var(--line-dim)", padding: "10px 12px" }}>
-                        <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginBottom: 8, letterSpacing: "0.08em" }}>
+                        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 8, letterSpacing: "0.08em" }}>
                           {tradeSetup.strategy.toUpperCase()} · {tradeSetup.dte} DTE · {symbol} @ ${spotPrice.toFixed(2)}
                         </div>
                         <div className="workspace-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 16px" }}>
                           <div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginBottom: 2 }}>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 2 }}>
                               {tradeSetup.isDebit ? "BUY (long)" : `SELL ~${(tradeSetup.shortDelta * 100).toFixed(0)}Δ`}
                             </div>
                             <div style={{ fontFamily: "var(--mono)", fontSize: 13, color: "var(--green)", fontWeight: 600 }}>
@@ -472,7 +472,7 @@ export default function Research() {
                             </div>
                           </div>
                           <div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginBottom: 2 }}>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 2 }}>
                               {tradeSetup.isDebit ? "SELL (wing)" : "BUY (wing)"}
                             </div>
                             <div style={{ fontFamily: "var(--mono)", fontSize: 13, color: "var(--amber)", fontWeight: 600 }}>
@@ -482,8 +482,8 @@ export default function Research() {
                             </div>
                           </div>
                           <div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginBottom: 2 }}>Expiry ~</div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--cyan)" }}>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 2 }}>Expiry ~</div>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--cyan)" }}>
                               {(() => {
                                 const d = new Date();
                                 d.setDate(d.getDate() + tradeSetup.dte);
@@ -492,34 +492,34 @@ export default function Research() {
                             </div>
                           </div>
                           <div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginBottom: 2 }}>Breakeven</div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)" }}>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 2 }}>Breakeven</div>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>
                               ${tradeSetup.breakeven.toFixed(1)}
                             </div>
                           </div>
                           <div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginBottom: 2 }}>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 2 }}>
                               {tradeSetup.isDebit ? "Max Profit" : "Max Credit"} / contract
                             </div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--green)" }}>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--green)" }}>
                               +${(tradeSetup.maxProfit * 100).toFixed(0)}
                             </div>
                           </div>
                           <div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", marginBottom: 2 }}>Max Loss / contract</div>
-                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 2 }}>Max Loss / contract</div>
+                            <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
                               -${(tradeSetup.maxLoss * 100).toFixed(0)}
                             </div>
                           </div>
                         </div>
                         <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line-dim)", display: "flex", justifyContent: "space-between" }}>
-                          <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+                          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                             Est. PoP <span style={{ color: "var(--green)" }}>{tradeSetup.popEstimate.toFixed(0)}%</span>
                           </span>
-                          <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+                          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                             RoR <span style={{ color: "var(--amber)" }}>{tradeSetup.rorEstimate.toFixed(0)}%</span>
                           </span>
-                          <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+                          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                             Width <span style={{ color: "var(--ink)" }}>${tradeSetup.spreadWidth.toFixed(0)}</span>
                           </span>
                         </div>
@@ -529,13 +529,13 @@ export default function Research() {
                   <div style={{ display: "flex", gap: 16 }}>
                     <div>
                       <div className="kicker" style={{ marginBottom: 4 }}>Equity</div>
-                      <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: regime.equity_allowed ? "var(--green)" : "var(--red)" }}>
+                      <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: regime.equity_allowed ? "var(--green)" : "var(--red)" }}>
                         {regime.equity_allowed ? "ALLOWED" : "PAUSED"}
                       </div>
                     </div>
                     <div>
                       <div className="kicker" style={{ marginBottom: 4 }}>Options</div>
-                      <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: regime.options_allowed ? "var(--green)" : "var(--red)" }}>
+                      <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: regime.options_allowed ? "var(--green)" : "var(--red)" }}>
                         {regime.options_allowed ? "ALLOWED" : "PAUSED"}
                       </div>
                     </div>
@@ -570,7 +570,7 @@ export default function Research() {
                   </div>
                 ));
               })()}
-              <div style={{ marginTop: 12, fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+              <div style={{ marginTop: 12, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                 Skew = put IV premium over call IV at 25-delta
               </div>
           </Panel>
@@ -583,7 +583,7 @@ export default function Research() {
               <div>
                 <span className="kicker" style={{ marginRight: 8 }}>Options strategies:</span>
                 {regime.options_strategies.map(s => (
-                  <span key={s} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", marginRight: 12 }}>
+                  <span key={s} style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--amber)", marginRight: 12 }}>
                     {s.replace(/_/g, " ").toUpperCase()}
                   </span>
                 ))}
@@ -593,14 +593,14 @@ export default function Research() {
               <div>
                 <span className="kicker" style={{ marginRight: 8 }}>Equity strategies:</span>
                 {regime.equity_strategies.map(s => (
-                  <span key={s} style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--cyan)", marginRight: 12 }}>
+                  <span key={s} style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--cyan)", marginRight: 12 }}>
                     {s.replace(/_/g, " ").toUpperCase()}
                   </span>
                 ))}
               </div>
             )}
             {regime.classified_at && (
-              <div style={{ marginLeft: "auto", fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+              <div style={{ marginLeft: "auto", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                 updated {new Date(regime.classified_at).toLocaleTimeString()}
               </div>
             )}

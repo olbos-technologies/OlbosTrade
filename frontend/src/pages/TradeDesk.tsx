@@ -45,7 +45,7 @@ type Tab = "overview" | "signals" | "positions" | "approvals" | "execution" | "p
 
 const Badge = ({ text, color }: { text: string; color: string }) => (
   <span style={{
-    fontFamily: "var(--mono)", fontSize: 10, padding: "2px 8px",
+    fontFamily: "var(--mono)", fontSize: 11, padding: "2px 8px",
     border: `1px solid ${tint(color, 0.251)}`, background: tint(color, 0.082),
     color, letterSpacing: "0.08em",
   }}>{text}</span>
@@ -113,7 +113,7 @@ function ExecModeBar({ hideOnMobile = false }: { hideOnMobile?: boolean }) {
       ))}
       {mode === "autopilot" && (
         <span style={{
-          fontSize: 11, color: "var(--orange)",
+          fontSize: 12, color: "var(--orange)",
           padding: "2px 8px", borderRadius: 3, border: "1px solid rgba(249,115,22,0.4)",
           background: "rgba(249,115,22,0.08)", marginLeft: 8,
         }}>
@@ -122,7 +122,7 @@ function ExecModeBar({ hideOnMobile = false }: { hideOnMobile?: boolean }) {
       )}
       {mode === "copilot" && (
         <span style={{
-          fontSize: 11, color: "var(--accent)",
+          fontSize: 12, color: "var(--accent)",
           padding: "2px 8px", borderRadius: 3, border: "1px solid rgba(59,130,246,0.4)",
           background: "rgba(59,130,246,0.08)", marginLeft: 8,
         }}>
@@ -130,7 +130,7 @@ function ExecModeBar({ hideOnMobile = false }: { hideOnMobile?: boolean }) {
         </span>
       )}
       {mode === "manual" && (
-        <span style={{ fontSize: 11, color: "var(--ink-dim)", marginLeft: 8 }}>
+        <span style={{ fontSize: 12, color: "var(--ink-dim)", marginLeft: 8 }}>
           Signals only — no auto execution
         </span>
       )}
@@ -183,7 +183,7 @@ function ApprovalsQueue() {
           PENDING APPROVAL
           {pending.length > 0 && (
             <span style={{
-              marginLeft: 8, fontFamily: "var(--mono)", fontSize: 10,
+              marginLeft: 8, fontFamily: "var(--mono)", fontSize: 11,
               padding: "1px 6px", background: "rgba(249,115,22,0.2)",
               color: "var(--orange)", border: "1px solid rgba(249,115,22,0.4)",
             }}>{pending.length}</span>
@@ -192,11 +192,11 @@ function ApprovalsQueue() {
       </div>
 
       {loading ? (
-        <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 11 }}>Loading…</div>
+        <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 12 }}>Loading…</div>
       ) : pending.length === 0 ? (
-        <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 11 }}>
+        <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 12 }}>
           No pending approvals — queue is clear
-          <div style={{ marginTop: 8, color: "var(--ink-faint)", fontSize: 10 }}>
+          <div style={{ marginTop: 8, color: "var(--ink-faint)", fontSize: 11 }}>
             Switch to Copilot mode to route new signals here for approval.
           </div>
         </div>
@@ -238,7 +238,7 @@ function ApprovalsQueue() {
                   <Badge text={s.regime?.toUpperCase() || "—"} color="var(--amber)" />
                 </div>
                 {s.spread && (
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                     {s.spread.option_type?.toUpperCase()} spread &nbsp;
                     {s.spread.short_strike}/{s.spread.long_strike} exp {s.spread.expiration} &nbsp;
                     credit: <span style={{ color: "var(--green)" }}>${s.spread.net_credit?.toFixed(2)}</span> &nbsp;
@@ -247,7 +247,7 @@ function ApprovalsQueue() {
                 )}
                 {s.intelligence && (
                   <div style={{ display: "flex", gap: 14, marginTop: 6, flexWrap: "wrap",
-                    fontFamily: "var(--mono)", fontSize: 10 }}>
+                    fontFamily: "var(--mono)", fontSize: 11 }}>
                     <span style={{ color: "var(--ink-dim)" }}>
                       <MetricHint id="POP" />{" "}
                       <b style={{
@@ -273,7 +273,7 @@ function ApprovalsQueue() {
                   </div>
                 )}
                 {!s.spread && (
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                     Equity signal · queued at {s.queued_at ? new Date(s.queued_at).toLocaleTimeString() : "—"}
                   </div>
                 )}
@@ -282,7 +282,7 @@ function ApprovalsQueue() {
                 <Button
                   disabled={acting === s.id}
                   onClick={() => act(s.id, "approve")}
-                  style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.5)", fontSize: 11 }}
+                  style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.5)", fontSize: 12 }}
                 >
                   APPROVE
                 </Button>
@@ -290,7 +290,7 @@ function ApprovalsQueue() {
                   danger
                   disabled={acting === s.id}
                   onClick={() => act(s.id, "reject")}
-                  style={{ fontSize: 11 }}
+                  style={{ fontSize: 12 }}
                 >
                   REJECT
                 </Button>
@@ -306,7 +306,7 @@ function ApprovalsQueue() {
       </div>
       <div style={{ flex: 1, overflowY: "auto" }}>
         {log.length === 0 ? (
-          <div style={{ padding: 32, textAlign: "center", fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 11 }}>
+          <div style={{ padding: 32, textAlign: "center", fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 12 }}>
             NO EXECUTION HISTORY
           </div>
         ) : (
@@ -317,14 +317,14 @@ function ApprovalsQueue() {
             <tbody>
               {log.map((e: any, i: number) => (
                 <tr key={i}>
-                  <td className="mono" style={{ fontSize: 10, color: "var(--ink-dim)" }}>
+                  <td className="mono" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
                     {e.executed_at ? new Date(e.executed_at).toLocaleTimeString() : "—"}
                   </td>
                   <td className="mono" style={{ color: "var(--ink)" }}>{e.ticker || "—"}</td>
                   <td><Badge text={e.asset_type?.toUpperCase() || "EQ"} color="var(--ink-dim)" /></td>
-                  <td className="mono" style={{ fontSize: 10 }}>{e.action || e.strategy || "—"}</td>
+                  <td className="mono" style={{ fontSize: 12 }}>{e.action || e.strategy || "—"}</td>
                   <td className="mono">{((e.confidence || 0) * 100).toFixed(0)}</td>
-                  <td className="mono" style={{ fontSize: 10, color: "var(--amber)" }}>{e.executed_by || "—"}</td>
+                  <td className="mono" style={{ fontSize: 12, color: "var(--amber)" }}>{e.executed_by || "—"}</td>
                   <td>
                     <Badge
                       text={e.status?.toUpperCase() || "SENT"}
@@ -392,7 +392,7 @@ function PnLBreakdown() {
       </div>
 
       <div className="instrument-card" style={{
-        fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)",
+        fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)",
         padding: "8px 12px", marginBottom: 14,
         lineHeight: 1.7,
       }}>
@@ -404,16 +404,16 @@ function PnLBreakdown() {
       <div style={{ display: "flex", gap: 1, marginBottom: 12 }}>
         {(["date","pnl","commission"] as const).map(s => (
           <Button selector key={s} active={sort === s}
-            style={{ borderRadius: 0, fontSize: 10 }} onClick={() => setSort(s)}>
+            style={{ borderRadius: 0, fontSize: 12 }} onClick={() => setSort(s)}>
             SORT: {s === "commission" ? "COMMISSION" : s.toUpperCase()}
           </Button>
         ))}
       </div>
 
       {loading ? (
-        <div style={{ textAlign: "center", padding: 40, fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 11 }}>LOADING...</div>
+        <div style={{ textAlign: "center", padding: 40, fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 12 }}>LOADING...</div>
       ) : sorted.length === 0 ? (
-        <div style={{ textAlign: "center", padding: 40, fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 11 }}>
+        <div style={{ textAlign: "center", padding: 40, fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 12 }}>
           No closed trades yet — P&L breakdown appears after the first trade closes
         </div>
       ) : (
@@ -431,9 +431,9 @@ function PnLBreakdown() {
               return (
                 <tr key={i}>
                   <td className="mono" style={{ color: "var(--ink)" }}>{t.underlying || t.symbol || "—"}</td>
-                  <td className="mono" style={{ fontSize: 10 }}>{t.strategy?.replace(/_/g," ").toUpperCase() || "—"}</td>
-                  <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 10 }}>{t.entry_date?.slice(0,10) || "—"}</td>
-                  <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 10 }}>{t.exit_date?.slice(0,10) || "—"}</td>
+                  <td className="mono" style={{ fontSize: 12 }}>{t.strategy?.replace(/_/g," ").toUpperCase() || "—"}</td>
+                  <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 12 }}>{t.entry_date?.slice(0,10) || "—"}</td>
+                  <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 12 }}>{t.exit_date?.slice(0,10) || "—"}</td>
                   <td className="mono">{t.hold_days != null ? `${t.hold_days}d` : "—"}</td>
                   <td className="mono">${(t.credit_received || 0).toFixed(2)}</td>
                   <td className="mono" style={{ color: pnlColor(pnl), fontWeight: 600 }}>
@@ -444,7 +444,7 @@ function PnLBreakdown() {
                   <td className="mono" style={{ color: "var(--amber)" }}>{fmtCapture(t.pnl_capture_pct)}</td>
                   <td className="mono" style={{ color: "var(--amber)" }}>-${comm.toFixed(2)}</td>
                   <td className="mono" style={{ color: "var(--amber)" }}>~-${slip.toFixed(2)}</td>
-                  <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 10 }}>{t.exit_reason?.replace(/_/g," ").toUpperCase() || "—"}</td>
+                  <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 12 }}>{t.exit_reason?.replace(/_/g," ").toUpperCase() || "—"}</td>
                 </tr>
               );
             })}
@@ -690,7 +690,7 @@ export default function TradeDesk({
               }}>
                 <span className="panel-title">LAST SIGNAL</span>
                 <Badge text={lastSignal.strategy?.toUpperCase() || "—"} color="var(--ink-dim)" />
-                <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
+                <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)" }}>
                   Score: <span style={{ color: "var(--ink)" }}>{lastSignal.signal_score?.toFixed(3) || "—"}</span>
                 </span>
                 <Badge text={lastSignal.approved ? "APPROVED" : "PENDING"}
@@ -705,11 +705,11 @@ export default function TradeDesk({
               </tr></thead>
               <tbody>
                 {tradesLoading ? (
-                  <tr><td colSpan={12} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 11 }}>
+                  <tr><td colSpan={12} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 12 }}>
                     LOADING…
                   </td></tr>
                 ) : trades.length === 0 ? (
-                  <tr><td colSpan={12} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 11 }}>
+                  <tr><td colSpan={12} style={{ textAlign: "center", padding: 40, color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 12 }}>
                     No trade history — run a cycle or wait for the next scan
                   </td></tr>
                 ) : trades.map((t: any, i: number) => {
@@ -717,15 +717,15 @@ export default function TradeDesk({
                   const days = holdDays(t.entry_date, t.exit_date);
                   return (
                     <tr key={i}>
-                      <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 10 }}>{t.entry_date?.slice(0,10) || "—"}</td>
+                      <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 12 }}>{t.entry_date?.slice(0,10) || "—"}</td>
                       <td className="mono" style={{ color: "var(--ink)" }}>{t.underlying || t.symbol || "—"}</td>
                       <td className="mono" style={{ color: t.quantity > 0 ? "var(--green)" : t.quantity < 0 ? "var(--red)" : "var(--ink-dim)", fontWeight: 600 }}>
                         {t.quantity > 0 ? `+${t.quantity}` : t.quantity < 0 ? `${t.quantity}` : "—"}
-                        <span style={{ fontSize: 9, marginLeft: 3, opacity: 0.7 }}>
+                        <span style={{ fontSize: 11, marginLeft: 3, opacity: 0.7 }}>
                           {t.quantity > 0 ? "LONG" : t.quantity < 0 ? "SHORT" : ""}
                         </span>
                       </td>
-                      <td className="mono" style={{ fontSize: 10 }}>{t.strategy?.replace(/_/g," ").toUpperCase() || "—"}</td>
+                      <td className="mono" style={{ fontSize: 12 }}>{t.strategy?.replace(/_/g," ").toUpperCase() || "—"}</td>
                       <td><Badge text={t.status?.toUpperCase() || "OPEN"}
                         color={t.status === "closed" ? "var(--green)" : "var(--cyan)"} /></td>
                       <td className="mono">${(t.credit_received || t.short_strike || 0).toFixed(2)}</td>
@@ -736,7 +736,7 @@ export default function TradeDesk({
                       <td className="mono" style={{ color: "var(--red)" }}>{fmtDollars(t.mae_pnl, t.status === "open" ? 0 : 2)}</td>
                       <td className="mono" style={{ color: "var(--amber)" }}>{t.status === "closed" ? fmtCapture(t.pnl_capture_pct) : "—"}</td>
                       <td className="mono">{days != null ? `${days}d` : "—"}</td>
-                      <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 10 }}>
+                      <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 12 }}>
                         {t.exit_reason?.replace(/_/g," ").toUpperCase() || (t.status === "open" ? "OPEN" : "—")}
                       </td>
                     </tr>
@@ -777,7 +777,7 @@ export default function TradeDesk({
                 role={closeFailed ? "alert" : "status"}
                 style={{
                   position: "sticky", top: 0, zIndex: 2,
-                  padding: "8px 16px", fontFamily: "var(--mono)", fontSize: 11,
+                  padding: "8px 16px", fontFamily: "var(--mono)", fontSize: 12,
                   color: closeFailed ? "var(--red)" : "var(--green)",
                   background: "var(--bg)",
                   borderBottom: `1px solid ${closeFailed ? "var(--red)" : "var(--line-dim)"}`,
@@ -854,7 +854,7 @@ export default function TradeDesk({
                       <small className="position-quantity">Qty {p.quantity ?? "—"}</small>
                     </td>
                     <td data-col="type"><Badge text={p.asset_type?.toUpperCase() || "OPTIONS"} color="var(--ink-dim)" /></td>
-                    <td data-col="strategy" className="mono" style={{ fontSize: 10 }}>
+                    <td data-col="strategy" className="mono" style={{ fontSize: 12 }}>
                       {adopted ? (
                         <span
                           className="position-tracking-warning"
@@ -917,7 +917,7 @@ export default function TradeDesk({
                           Close…
                         </Button>
                       ) : (
-                        <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)" }}>
+                        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
                           {isDbOnly(p)
                             ? "not at broker"
                             : isCloseableType(p) ? "no trade id" : "close via broker"}
@@ -991,7 +991,7 @@ export default function TradeDesk({
           <div style={{ padding: 20, maxWidth: 720 }}>
             <div className="panel-title" style={{ marginBottom: 16 }}>Market Regime & Trading Style</div>
             <div className="instrument-card" style={{
-              fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)",
+              fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)",
               padding: "8px 12px", marginBottom: 20,
               lineHeight: 1.7,
             }}>

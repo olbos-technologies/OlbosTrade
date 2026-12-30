@@ -69,7 +69,7 @@ export default function TradingModeSelector() {
                   {info.display_name}
                 </span>
                 {active && (
-                  <span style={{ fontSize: 10, padding: "1px 7px", borderRadius: 3,
+                  <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 3,
                     background: tint(color, 0.125), color, border: `1px solid ${tint(color, 0.251)}` }}>
                     Active
                   </span>
@@ -82,24 +82,24 @@ export default function TradingModeSelector() {
                 {info.description}
               </div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                <span className="tnum" style={{ fontSize: 11, padding: "1px 7px", borderRadius: 3,
+                <span className="tnum" style={{ fontSize: 12, padding: "1px 7px", borderRadius: 3,
                   border: "1px solid var(--line-dim)", color: "var(--ink-dim)" }}>
                   {info.risk_per_trade}/trade
                 </span>
                 {typeof info.min_confidence === "number" && (
-                  <span className="tnum" style={{ fontSize: 11, padding: "1px 7px", borderRadius: 3,
+                  <span className="tnum" style={{ fontSize: 12, padding: "1px 7px", borderRadius: 3,
                     border: "1px solid var(--line-dim)", color: "var(--ink-dim)" }}>
                     Min score {(info.min_confidence * 100).toFixed(0)}
                   </span>
                 )}
                 {typeof info.hard_max_per_day === "number" && (
-                  <span className="tnum" style={{ fontSize: 11, padding: "1px 7px", borderRadius: 3,
+                  <span className="tnum" style={{ fontSize: 12, padding: "1px 7px", borderRadius: 3,
                     border: "1px solid var(--line-dim)", color: "var(--ink-dim)" }}>
                     Max {info.hard_max_per_day}/day
                   </span>
                 )}
                 {info.requires_monitoring && (
-                  <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 3,
+                  <span style={{ fontSize: 12, padding: "1px 7px", borderRadius: 3,
                     border: "1px solid rgba(239,68,68,0.4)", color: "var(--red)" }}>
                     Monitor
                   </span>

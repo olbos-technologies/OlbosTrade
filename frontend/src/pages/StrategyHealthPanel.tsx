@@ -60,7 +60,7 @@ function scoreColor(score: number): string {
 function Metric({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <span style={{ color: "var(--ink-dim)", fontFamily: "var(--mono)", fontSize: 9, letterSpacing: "0.08em" }}>
+      <span style={{ color: "var(--ink-dim)", fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.08em" }}>
         {label}
       </span>
       <span style={{ color: color || "var(--ink)", fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}>
@@ -84,13 +84,13 @@ function StrategyHealthRowView({ row }: { row: StrategyHealthRow }) {
           {row.strategy.replace(/_/g, " ")}
         </span>
         <span style={{
-          fontFamily: "var(--mono)", fontSize: 9, fontWeight: 700, letterSpacing: "0.08em",
+          fontFamily: "var(--mono)", fontSize: 11, fontWeight: 700, letterSpacing: "0.08em",
           padding: "2px 8px", color, border: `1px solid ${tint(color, 0.376)}`,
         }}>
           {STATUS_LABEL[row.status] || row.status.toUpperCase()}
         </span>
         <span style={{ flex: 1 }} />
-        <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           σ {row.volatility.toFixed(3)}
         </span>
       </div>
@@ -109,7 +109,7 @@ function StrategyHealthRowView({ row }: { row: StrategyHealthRow }) {
 
       {row.action !== "none" && (
         <div style={{
-          fontFamily: "var(--mono)", fontSize: 10, fontWeight: 700, letterSpacing: "0.06em",
+          fontFamily: "var(--mono)", fontSize: 11, fontWeight: 700, letterSpacing: "0.06em",
           color: row.action === "suspend" ? "var(--red)" : "var(--amber)",
           border: `1px solid ${tint(row.action === "suspend" ? "var(--red)" : "var(--amber)", 0.376)}`,
           padding: "6px 10px", width: "fit-content",
@@ -119,7 +119,7 @@ function StrategyHealthRowView({ row }: { row: StrategyHealthRow }) {
       )}
 
       {row.reasons.length > 0 && (
-        <ul style={{ margin: 0, padding: "0 0 0 18px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", lineHeight: 1.7 }}>
+        <ul style={{ margin: 0, padding: "0 0 0 18px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.7 }}>
           {row.reasons.map((r, i) => <li key={i}>{r}</li>)}
         </ul>
       )}
@@ -148,7 +148,7 @@ export default function StrategyHealthPanel() {
 
   if (loading && !data && !error) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 200,
-      fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+      fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
       LOADING STRATEGY HEALTH...
     </div>
   );
@@ -156,7 +156,7 @@ export default function StrategyHealthPanel() {
   if (error) return (
     <div className="workspace-page-root" style={{ padding: 16 }}>
       <div style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)",
-        padding: "10px 14px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+        padding: "10px 14px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
         {error}
       </div>
     </div>
@@ -169,7 +169,7 @@ export default function StrategyHealthPanel() {
     <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: 16 }}>
       <div className="instrument-card" style={{ padding: "10px 14px", border: "1px solid color-mix(in srgb, var(--cyan) 19%, transparent)", borderLeft: "2px solid var(--cyan)" }}>
         <span className="panel-title" style={{ marginRight: 12 }}>STRATEGY HEALTH</span>
-        <span className="mono" style={{ fontSize: 11, color: suspended.length === 0 ? "var(--green)" : "var(--red)" }}>
+        <span className="mono" style={{ fontSize: 12, color: suspended.length === 0 ? "var(--green)" : "var(--red)" }}>
           {data?.total_strategies ?? strategies.length} tracked
           {suspended.length === 0 ? " · none suspended" : ` · ${suspended.length} suspended (${suspended.join(", ")})`}
         </span>
@@ -177,7 +177,7 @@ export default function StrategyHealthPanel() {
 
       <Panel padding={0} title="Strategies">
         {strategies.length === 0 ? (
-          <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+          <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
             No strategies tracked yet — collecting data.
           </div>
         ) : (

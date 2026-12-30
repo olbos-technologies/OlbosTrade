@@ -189,7 +189,7 @@ export default function ResearchLab() {
             {answer.error
               ? <>{answer.error}{answer.hint ? <div style={{ color: "var(--ink-dim)", marginTop: 6 }}>{answer.hint}</div> : null}</>
               : <>{answer.answer}
-                  <div style={{ color: "var(--ink-faint)", fontSize: 9.5, marginTop: 8 }}>via {answer.provider}</div>
+                  <div style={{ color: "var(--ink-faint)", fontSize: 11, marginTop: 8 }}>via {answer.provider}</div>
                 </>}
           </div>
         )}
@@ -220,18 +220,18 @@ export default function ResearchLab() {
             {busy ? "…" : "Create"}
           </button>
         </div>
-        {msg && <div className="mono" style={{ fontSize: 11, marginTop: 10,
+        {msg && <div className="mono" style={{ fontSize: 12, marginTop: 10,
           color: msgKind === "error" ? "var(--red)" : "var(--amber)" }}>{msg}</div>}
       </div>
 
       {/* Experiments */}
       {loadErr && (
-        <div className="mono" style={{ fontSize: 11, color: "var(--red)", marginBottom: 12,
+        <div className="mono" style={{ fontSize: 12, color: "var(--red)", marginBottom: 12,
           padding: "8px 12px", border: "1px solid var(--red)", background: "rgba(239,68,68,0.06)" }}>
           ⚠ {loadErr}{" "}
           <button onClick={load} className="mono"
             style={{ marginLeft: 8, background: "none", border: "1px solid var(--red)",
-              color: "var(--red)", cursor: "pointer", padding: "1px 8px", fontSize: 10 }}>
+              color: "var(--red)", cursor: "pointer", padding: "1px 8px", fontSize: 12 }}>
             Retry
           </button>
         </div>
@@ -246,14 +246,14 @@ export default function ResearchLab() {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
                 <span className="mono" style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>{e.name}</span>
-                <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>{e.strategy}</span>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>{e.strategy}</span>
               </div>
               <Pipeline stage={e.stage} />
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {NEXT[e.stage] && (
                   e.stage === "draft" ? (
                     backtestRuns[e.id] ? (
-                      <span className="mono" style={{ fontSize: 10.5, color: "var(--amber)" }}>
+                      <span className="mono" style={{ fontSize: 11, color: "var(--amber)" }}>
                         running backtest… ({backtestRuns[e.id].status})
                       </span>
                     ) : (
@@ -275,8 +275,8 @@ export default function ResearchLab() {
                 )}
               </div>
             </div>
-            {e.hypothesis && <div className="mono" style={{ fontSize: 11, color: "var(--ink-dim)", marginTop: 8 }}>{e.hypothesis}</div>}
-            <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 10, fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--ink-dim)" }}>
+            {e.hypothesis && <div className="mono" style={{ fontSize: 12, color: "var(--ink-dim)", marginTop: 8 }}>{e.hypothesis}</div>}
+            <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 10, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
               {e.backtest_metrics && <span>backtest sharpe <b style={{ color: "var(--cyan)" }}>{e.backtest_metrics.sharpe}</b> · DD {e.backtest_metrics.max_drawdown_pct}%</span>}
               {e.paper_perf && <span>paper win <b style={{ color: "var(--ink)" }}>{Math.round((e.paper_perf.win_rate || 0) * 100)}%</b> · exp {e.paper_perf.expectancy}</span>}
               {e.baseline && <span style={{ color: "var(--green)" }}>baseline win {Math.round((e.baseline.win_rate || 0) * 100)}% · exp {e.baseline.expectancy}</span>}
@@ -290,7 +290,7 @@ export default function ResearchLab() {
 function DemoBadge() {
   return (
     <span title="Uses placeholder walk-forward metrics — real out-of-sample evaluation not built yet."
-      style={{ marginLeft: 6, color: "var(--amber)", fontSize: 9, fontWeight: 700 }}>
+      style={{ marginLeft: 6, color: "var(--amber)", fontSize: 11, fontWeight: 700 }}>
       (demo)
     </span>
   );
@@ -299,12 +299,12 @@ function DemoBadge() {
 function Pipeline({ stage }: { stage: string }) {
   const idx = STAGES.indexOf(stage as any);
   if (stage === "archived")
-    return <span className="mono" style={{ fontSize: 10, color: STAGE_COLOR.archived }}>ARCHIVED</span>;
+    return <span className="mono" style={{ fontSize: 11, color: STAGE_COLOR.archived }}>ARCHIVED</span>;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
       {STAGES.map((s, i) => (
         <React.Fragment key={s}>
-          <span className="mono" style={{ fontSize: 9, fontWeight: 700, letterSpacing: "0.06em",
+          <span className="mono" style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em",
             padding: "2px 8px", borderRadius: 10,
             color: i <= idx ? STAGE_COLOR[s] : "var(--ink-faint)",
             background: i <= idx ? "var(--bg-2)" : "transparent",
@@ -327,6 +327,6 @@ const btn: React.CSSProperties = {
   background: "var(--cyan)", border: "none", borderRadius: 4, cursor: "pointer",
 };
 const btnSm: React.CSSProperties = {
-  padding: "5px 12px", fontSize: 10.5, color: "var(--ink)",
+  padding: "5px 12px", fontSize: 12, color: "var(--ink)",
   background: "var(--bg-2)", border: "1px solid var(--line-dim)", borderRadius: 4, cursor: "pointer",
 };

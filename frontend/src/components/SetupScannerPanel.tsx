@@ -45,7 +45,7 @@ export default function SetupScannerPanel() {
     <Panel
       padding={8}
       title="Setup Readiness"
-      action={<Button style={{ fontSize: 11 }} onClick={run} disabled={loading}>{loading ? "Scanning…" : "Rescan"}</Button>}
+      action={<Button style={{ fontSize: 12 }} onClick={run} disabled={loading}>{loading ? "Scanning…" : "Rescan"}</Button>}
     >
         {error ? (
           <div role="status" style={{ fontSize: 12, color: "var(--amber)", padding: 8 }}>Setup readiness unavailable. Rescan to retry.</div>
@@ -68,12 +68,12 @@ export default function SetupScannerPanel() {
               <span className="mono" style={{ fontWeight: 600, width: 44 }}>{r.symbol}</span>
               <span style={{ color: BIAS_TONE[r.bias], fontSize: 12, textTransform: "capitalize", width: 56 }}>{r.bias}</span>
               <span className="tnum" style={{ fontSize: 13, fontWeight: 600, width: 30, color: r.confirmation_score >= 60 ? "var(--green)" : "var(--ink-dim)" }}>{r.confirmation_score}</span>
-              <span style={{ marginLeft: "auto", fontSize: 11, color: STATUS_TONE[r.status], border: `1px solid ${STATUS_TONE[r.status]}`, borderRadius: 3, padding: "0 6px", textTransform: "capitalize" }}>{r.status}</span>
+              <span style={{ marginLeft: "auto", fontSize: 12, color: STATUS_TONE[r.status], border: `1px solid ${STATUS_TONE[r.status]}`, borderRadius: 3, padding: "0 6px", textTransform: "capitalize" }}>{r.status}</span>
               <span aria-hidden="true" style={{ color: "var(--ink-faint)", width: 10 }}>{open === r.symbol ? "▾" : "▸"}</span>
             </button>
             {open !== r.symbol && r.blocked_reasons.length > 0 && (
               <div title={r.blocked_reasons.join("; ")} style={{
-                fontSize: 11, color: "var(--ink-dim)", marginTop: 2, paddingLeft: 2,
+                fontSize: 12, color: "var(--ink-dim)", marginTop: 2, paddingLeft: 2,
                 overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               }}>
                 {r.status === "blocked" ? "Blocked" : "Caution"}: {r.blocked_reasons[0]}
@@ -98,7 +98,7 @@ export default function SetupScannerPanel() {
             )}
           </div>
         ))}
-        <div style={{ fontSize: 10, color: "var(--ink-faint)", padding: "6px 4px 2px" }}>
+        <div style={{ fontSize: 11, color: "var(--ink-faint)", padding: "6px 4px 2px" }}>
           Readiness evidence only — not a trade signal. Select a row to see the full reason.
         </div>
     </Panel>

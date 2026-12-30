@@ -21,7 +21,7 @@ function GreekCell({ label, value, warn }: { label: string; value: number; warn?
                 value > 0 ? "var(--green)" : "var(--red)";
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
-      <span style={{ color: "var(--ink-dim)", fontSize: 9, letterSpacing: "0.1em" }}>
+      <span style={{ color: "var(--ink-dim)", fontSize: 11, letterSpacing: "0.1em" }}>
         {label}
       </span>
       <span style={{ color, fontWeight: 600, fontSize: 14, fontFamily: "var(--mono)" }}>
@@ -50,7 +50,7 @@ export default function PortfolioGreeks({ compact = false }: { compact?: boolean
     return (
       <div className="instrument-card" style={{
         padding: "12px 16px",
-        fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)",
+        fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)",
       }}>
         {unavailable ? "Portfolio Greeks unavailable" : "Loading Greeks…"}
       </div>
@@ -67,17 +67,17 @@ export default function PortfolioGreeks({ compact = false }: { compact?: boolean
     >
       <div style={{
         display: "flex", alignItems: "center", gap: 4,
-        marginBottom: 10, fontFamily: "var(--mono)", fontSize: 10,
+        marginBottom: 10, fontFamily: "var(--mono)", fontSize: 11,
         color: "var(--ink-dim)", letterSpacing: "0.08em",
       }}>
         PORTFOLIO GREEKS
         {greeks.needs_hedge && (
-          <Badge kind="tag" tone="var(--amber)" style={{ borderRadius: 2, padding: "1px 5px", fontSize: 9, marginLeft: 8, opacity: 1 }}>
+          <Badge kind="tag" tone="var(--amber)" style={{ borderRadius: 2, padding: "1px 5px", fontSize: 11, marginLeft: 8, opacity: 1 }}>
             HEDGE NEEDED
           </Badge>
         )}
         {greeks.is_delta_neutral && (
-          <Badge kind="tag" tone="var(--green)" style={{ borderRadius: 2, padding: "1px 5px", fontSize: 9, marginLeft: 8, opacity: 1 }}>
+          <Badge kind="tag" tone="var(--green)" style={{ borderRadius: 2, padding: "1px 5px", fontSize: 11, marginLeft: 8, opacity: 1 }}>
             DELTA NEUTRAL
           </Badge>
         )}
@@ -90,7 +90,7 @@ export default function PortfolioGreeks({ compact = false }: { compact?: boolean
       </div>
 
       <div style={{
-        display: "flex", gap: 16, fontFamily: "var(--mono)", fontSize: 10,
+        display: "flex", gap: 16, fontFamily: "var(--mono)", fontSize: 11,
         color: "var(--ink-faint)",
       }}>
         <span>EQ: {greeks.equity_position_count}</span>

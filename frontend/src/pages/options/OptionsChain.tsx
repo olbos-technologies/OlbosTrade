@@ -111,7 +111,7 @@ export default function OptionsChain({
           </span>
         )}
         {data?.expiry && (
-          <span className="mono" style={{ fontSize: 10, color: "var(--ink-faint)" }}>
+          <span className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>
             exp {data.expiry}
           </span>
         )}

@@ -24,7 +24,7 @@ export default function TradeMarkerChart({
     return (
       <div style={{
         height: 300, display: "flex", alignItems: "center", justifyContent: "center",
-        color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 11,
+        color: "var(--ink-faint)", fontFamily: "var(--mono)", fontSize: 12,
       }}>
         NO CHART DATA
       </div>
@@ -63,7 +63,7 @@ export default function TradeMarkerChart({
       <svg viewBox={`0 0 ${width} ${equityHeight}`} style={{ width: "100%", height: equityHeight, display: "block" }}>
         {equityPath && <path d={equityPath} fill="none" stroke="var(--cyan)" strokeWidth="1.6" />}
         {cursorX !== undefined && <line x1={cursorX} y1={0} x2={cursorX} y2={equityHeight} stroke="var(--amber)" strokeWidth="1" strokeDasharray="3 3" />}
-        <text x={pad.left} y={12} fill="var(--ink-faint)" fontFamily="var(--mono)" fontSize="9">EQUITY</text>
+        <text x={pad.left} y={12} fill="var(--ink-faint)" fontFamily="var(--mono)" fontSize="11">EQUITY</text>
       </svg>
       <svg viewBox={`0 0 ${width} ${priceHeight}`} style={{ width: "100%", height: priceHeight, display: "block" }}>
         {Array.from({ length: 4 }).map((_, idx) => {
@@ -72,7 +72,7 @@ export default function TradeMarkerChart({
           return (
             <g key={idx}>
               <line x1={pad.left} y1={y} x2={width - pad.right} y2={y} stroke="rgba(255,255,255,0.06)" strokeDasharray="4 6" />
-              <text x={width - pad.right + 8} y={y + 4} fill="rgba(148,163,184,0.8)" fontFamily="var(--mono)" fontSize="10">
+              <text x={width - pad.right + 8} y={y + 4} fill="rgba(148,163,184,0.8)" fontFamily="var(--mono)" fontSize="11">
                 {price.toFixed(2)}
               </text>
             </g>

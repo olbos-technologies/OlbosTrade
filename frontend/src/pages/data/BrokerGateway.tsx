@@ -26,7 +26,7 @@ function StatusDot({ ok }: { ok: boolean }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--line-dim)" }}>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</span>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</span>
       <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>{children}</span>
     </div>
   );
@@ -78,7 +78,7 @@ function BrokerOptionRow({ opt, active }: { opt: BrokerOption; active: boolean }
             </Badge>
           )}
         </div>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--ink-faint)", marginTop: 3 }}>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 3 }}>
           {opt.model}
         </div>
       </div>
@@ -121,7 +121,7 @@ export default function BrokerGateway() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">Platform broker connection</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           {loading ? "checking…" : "polls every 15s"}
         </span>
       </div>
@@ -138,7 +138,7 @@ export default function BrokerGateway() {
           </span>
           {b?.paper_mode != null && (
             <Badge kind="tag" tone={b.paper_mode ? "var(--amber)" : "var(--cyan)"} style={{
-              marginLeft: "auto", fontSize: 10,
+              marginLeft: "auto", fontSize: 11,
               padding: "2px 7px", borderRadius: 2, textTransform: "uppercase", letterSpacing: "0.08em", opacity: 1,
             }}>
               {b.paper_mode ? "paper" : "live"}
@@ -152,7 +152,7 @@ export default function BrokerGateway() {
         {b?.error && <Field label="Error"><span style={{ color: "var(--red)" }}>{b.error}</span></Field>}
       </div>
 
-      <div style={{ marginTop: 14, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", borderLeft: "2px solid var(--line-dim)", paddingLeft: 10, maxWidth: 520 }}>
+      <div style={{ marginTop: 14, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)", borderLeft: "2px solid var(--line-dim)", paddingLeft: 10, maxWidth: 520 }}>
         This status describes the platform broker. Your own broker connections are managed under Account → My Brokers. Connection status does not establish account trading permissions.
       </div>
 

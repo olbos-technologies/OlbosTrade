@@ -72,7 +72,7 @@ const currentMonth = () => new Date().toISOString().slice(0, 7);
 
 function EmptyState({ title, sub }: { title: string; sub: string }) {
   return (
-    <div style={{ padding: 24, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+    <div style={{ padding: 24, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
       <div style={{ color: "var(--cyan)", marginBottom: 6 }}>{title}</div>
       {sub}
     </div>
@@ -110,12 +110,12 @@ function EntryCard({ e, onClick }: { e: Entry; onClick: () => void }) {
           <Badge kind="tag" tone={isOpen ? "var(--cyan)" : "var(--green)"}>
             {isOpen ? "OPEN" : "CLOSED"}
           </Badge>
-          <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
             {adoptedLabel(e.strategy)?.toUpperCase() ?? (e.strategy?.replace(/_/g, " ").toUpperCase() || "—")}
           </span>
           {e.market_context && e.market_context.toLowerCase() !== "unknown" && (
             <span style={{
-              fontFamily: "var(--mono)", fontSize: 9, padding: "2px 7px",
+              fontFamily: "var(--mono)", fontSize: 11, padding: "2px 7px",
               background: "rgba(148,163,184,0.08)", border: "1px solid var(--line-dim)",
               color: "var(--ink-dim)", textTransform: "uppercase",
             }}>
@@ -142,10 +142,10 @@ function EntryCard({ e, onClick }: { e: Entry; onClick: () => void }) {
           { label: "MAE",   val: e.mae != null ? fmt(e.mae) : "—" },
         ].map(item => (
           <div key={item.label} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <span style={{ fontFamily: "var(--mono)", fontSize: 8, color: "var(--ink-faint)", letterSpacing: "0.08em" }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", letterSpacing: "0.08em" }}>
               {item.label}
             </span>
-            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)" }}>
               {item.val}
             </span>
           </div>
@@ -153,7 +153,7 @@ function EntryCard({ e, onClick }: { e: Entry; onClick: () => void }) {
 
         {/* Rules followed */}
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <span style={{ fontFamily: "var(--mono)", fontSize: 8, color: "var(--ink-faint)", letterSpacing: "0.08em" }}>RULES</span>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", letterSpacing: "0.08em" }}>RULES</span>
           {e.followed_rules == null ? (
             <Badge kind="tag" tone="var(--amber)">ADD</Badge>
           ) : e.followed_rules ? (
@@ -169,8 +169,8 @@ function EntryCard({ e, onClick }: { e: Entry; onClick: () => void }) {
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
           {e.post_trade_notes && (
             <div style={{ flex: 2, minWidth: 200 }}>
-              <div style={{ fontFamily: "var(--mono)", fontSize: 8, color: "var(--ink-faint)", letterSpacing: "0.08em", marginBottom: 3 }}>NOTES</div>
-              <div style={{ fontSize: 11, color: "var(--ink)", lineHeight: 1.5 }}>{e.post_trade_notes}</div>
+              <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", letterSpacing: "0.08em", marginBottom: 3 }}>NOTES</div>
+              <div style={{ fontSize: 12, color: "var(--ink)", lineHeight: 1.5 }}>{e.post_trade_notes}</div>
             </div>
           )}
         </div>
@@ -181,13 +181,13 @@ function EntryCard({ e, onClick }: { e: Entry; onClick: () => void }) {
         <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
           {(e.tags || []).map((t: string) => (
             <span key={t} style={{
-              fontFamily: "var(--mono)", fontSize: 9, padding: "1px 7px",
+              fontFamily: "var(--mono)", fontSize: 11, padding: "1px 7px",
               background: "rgba(6,182,212,0.08)", border: "1px solid rgba(6,182,212,0.2)",
               color: "var(--cyan)",
             }}>{t}</span>
           ))}
         </div>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           CLICK TO EDIT
         </span>
       </div>
@@ -319,7 +319,7 @@ export default function Journal() {
             <div style={{ width: 1, height: 16, background: "var(--line-dim)", margin: "0 4px" }} />
             {(["all","open","closed"] as const).map(f => (
               <Button selector key={f} active={filter === f}
-                style={{ fontSize: 10 }} onClick={() => setFilter(f)}>
+                style={{ fontSize: 12 }} onClick={() => setFilter(f)}>
                 {f.toUpperCase()}
               </Button>
             ))}
@@ -333,7 +333,7 @@ export default function Journal() {
             onChange={ev => setMonth(ev.target.value)}
             style={{
               background: "var(--bg-3)", border: "1px solid var(--line-dim)", color: "var(--ink)",
-              fontFamily: "var(--mono)", fontSize: 11, padding: "5px 8px",
+              fontFamily: "var(--mono)", fontSize: 12, padding: "5px 8px",
             }}
           />
         )}
@@ -344,7 +344,7 @@ export default function Journal() {
         {/* ── Entries tab ── */}
         {tab === "entries" && (
           loading ? (
-            <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: 40, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               LOADING...
             </div>
           ) : loadError ? (
@@ -382,7 +382,7 @@ export default function Journal() {
             <Panel
               padding={0}
               title="Rule Breach Impact"
-              action={<span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>Requires followed_rules set on trades</span>}
+              action={<span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>Requires followed_rules set on trades</span>}
             >
               {!impact ? (
                 <EmptyState title="NOT ENOUGH DATA" sub="Need 5+ trades with followed_rules data. Click any trade card and mark whether you followed the rules." />
@@ -395,7 +395,7 @@ export default function Journal() {
                     <StatTile variant="divider" size="default" label="Cost of Breach/Trade"  value={fmt(impact.pnl_delta)}                          tone="var(--amber)" />
                   </div>
                   <div style={{ padding: "10px 14px", borderTop: "1px solid var(--line-dim)",
-                    fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
+                    fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)" }}>
                     {impact.summary}
                   </div>
                 </>
@@ -405,7 +405,7 @@ export default function Journal() {
             <Panel
               padding={0}
               title="Performance by Tag"
-              action={<span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>Avg / total P&L for each tag you've applied to a closed trade</span>}
+              action={<span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>Avg / total P&L for each tag you've applied to a closed trade</span>}
             >
               {tagPerfLoading ? (
                 <EmptyState title="LOADING..." sub="" />
@@ -415,13 +415,13 @@ export default function Journal() {
                 <div className="workspace-journal-data">
                   {/* header row */}
                   <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr 1fr", padding: "6px 14px",
-                    borderBottom: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 8,
+                    borderBottom: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 11,
                     color: "var(--ink-faint)", letterSpacing: "0.08em" }}>
                     <span>TAG</span><span>TRADES</span><span>WIN RATE</span><span>AVG P&L</span><span>TOTAL P&L</span>
                   </div>
                   {tagPerf.map(tp => (
                     <div key={tp.tag} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr 1fr", padding: "8px 14px",
-                      borderBottom: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 11, alignItems: "center" }}>
+                      borderBottom: "1px solid var(--line-dim)", fontFamily: "var(--mono)", fontSize: 12, alignItems: "center" }}>
                       <span style={{ color: "var(--cyan)" }}>{tp.tag}</span>
                       <span style={{ color: "var(--ink-dim)" }}>{tp.trade_count}</span>
                       <span style={{ color: tp.win_rate >= 0.5 ? "var(--green)" : "var(--amber)" }}>{pct(tp.win_rate)}</span>
@@ -441,7 +441,7 @@ export default function Journal() {
             <Panel
               padding={0}
               title="Mistake Frequency"
-              action={<span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>Counted from mistake_tags added during post-trade review</span>}
+              action={<span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>Counted from mistake_tags added during post-trade review</span>}
             >
               {mistakesLoading ? (
                 <EmptyState title="LOADING..." sub="" />
@@ -451,7 +451,7 @@ export default function Journal() {
                 <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
                   {Object.entries(mistakes).map(([tag, count]) => (
                     <div key={tag} style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      <span style={{ width: 160, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)" }}>{tag}</span>
+                      <span style={{ width: 160, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>{tag}</span>
                       <div style={{ flex: 1, height: 8, background: "var(--bg-3)", position: "relative" }}>
                         <div style={{
                           position: "absolute", left: 0, top: 0, bottom: 0,
@@ -459,7 +459,7 @@ export default function Journal() {
                           background: "var(--red)", opacity: 0.6,
                         }} />
                       </div>
-                      <span style={{ width: 24, textAlign: "right", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>{count}</span>
+                      <span style={{ width: 24, textAlign: "right", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)" }}>{count}</span>
                     </div>
                   ))}
                 </div>
@@ -495,7 +495,7 @@ export default function Journal() {
                           <div className="kicker" style={{ marginBottom: 6 }}>Top Tags</div>
                           <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                             {review.top_tags.map(t => (
-                              <span key={t} style={{ fontFamily: "var(--mono)", fontSize: 9, padding: "1px 7px",
+                              <span key={t} style={{ fontFamily: "var(--mono)", fontSize: 11, padding: "1px 7px",
                                 background: "rgba(6,182,212,0.08)", border: "1px solid rgba(6,182,212,0.2)", color: "var(--cyan)" }}>{t}</span>
                             ))}
                           </div>
@@ -506,7 +506,7 @@ export default function Journal() {
                           <div className="kicker" style={{ marginBottom: 6 }}>Top Mistakes</div>
                           <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                             {review.top_mistakes.map(t => (
-                              <span key={t} style={{ fontFamily: "var(--mono)", fontSize: 9, padding: "1px 7px",
+                              <span key={t} style={{ fontFamily: "var(--mono)", fontSize: 11, padding: "1px 7px",
                                 background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)", color: "var(--red)" }}>{t}</span>
                             ))}
                           </div>
@@ -516,7 +516,7 @@ export default function Journal() {
                   )}
 
                   <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line-dim)",
-                    fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)", lineHeight: 1.6 }}>
+                    fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)", lineHeight: 1.6 }}>
                     {review.recommendation}
                   </div>
                 </>

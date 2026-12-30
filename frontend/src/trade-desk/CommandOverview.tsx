@@ -49,7 +49,7 @@ function QueueCard({
         <span
           style={{
             fontFamily: "var(--mono)",
-            fontSize: primary ? 12 : 11,
+            fontSize: primary ? 12 : 12,
             letterSpacing: "0.1em",
             textTransform: "uppercase",
             color: "var(--ink-dim)",
@@ -69,7 +69,7 @@ function QueueCard({
         </span>
       </div>
       {items.length === 0 ? (
-        <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", flex: 1 }}>
+        <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)", flex: 1 }}>
           {empty}
         </p>
       ) : (
@@ -89,7 +89,7 @@ function QueueCard({
               key={i}
               style={{
                 fontFamily: "var(--mono)",
-                fontSize: primary ? 12 : 11,
+                fontSize: primary ? 12 : 12,
                 color: "var(--ink)",
                 borderBottom: "1px solid var(--line-dim)",
                 paddingBottom: 4,
@@ -105,7 +105,7 @@ function QueueCard({
           type="button"
           className="btn-t"
           onClick={onOpen}
-          style={{ alignSelf: "flex-start", fontSize: 10, letterSpacing: "0.08em" }}
+          style={{ alignSelf: "flex-start", fontSize: 12, letterSpacing: "0.08em" }}
         >
           {actionLabel || "Open"}
         </button>
@@ -148,13 +148,13 @@ function ScoreCard({
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
         <span
           style={{
-            fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em",
+            fontFamily: "var(--mono)", fontSize: 12, letterSpacing: "0.1em",
             textTransform: "uppercase", color: "var(--ink-dim)",
           }}
         >
           {title}
         </span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           {scoreLabel}
         </span>
       </div>
@@ -178,7 +178,7 @@ function ScoreCard({
                 borderRight: i < stats.length - 1 ? "1px solid var(--line-dim)" : undefined,
               }}
             >
-              <div style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)", marginBottom: 2 }}>
+              <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginBottom: 2 }}>
                 {s.label}
               </div>
               <div style={{ fontFamily: "var(--mono)", fontSize: 12, fontWeight: 600, color: s.tone || "var(--ink)" }}>
@@ -190,7 +190,7 @@ function ScoreCard({
       )}
 
       {items.length === 0 ? (
-        <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", flex: 1 }}>
+        <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)", flex: 1 }}>
           {empty}
         </p>
       ) : (
@@ -199,7 +199,7 @@ function ScoreCard({
             <li
               key={i}
               style={{
-                fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)",
+                fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)",
                 borderBottom: "1px solid var(--line-dim)", paddingBottom: 4,
               }}
             >
@@ -214,7 +214,7 @@ function ScoreCard({
           type="button"
           className="btn-t"
           onClick={onOpen}
-          style={{ alignSelf: "flex-start", fontSize: 10, letterSpacing: "0.08em" }}
+          style={{ alignSelf: "flex-start", fontSize: 12, letterSpacing: "0.08em" }}
         >
           {actionLabel || "Open"}
         </button>
@@ -251,7 +251,7 @@ function ReadoutCell({
       <span
         style={{
           fontFamily: "var(--mono)",
-          fontSize: 9,
+          fontSize: 11,
           letterSpacing: "0.1em",
           textTransform: "uppercase",
           color: "var(--ink-faint)",
@@ -480,7 +480,7 @@ export default function CommandOverview({
             border: "1px solid rgba(239,68,68,0.35)",
             padding: "10px 12px",
             fontFamily: "var(--mono)",
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--red)",
           }}
         >
@@ -519,7 +519,7 @@ export default function CommandOverview({
             type="button"
             className="btn-t"
             onClick={() => onNavigateTab("positions")}
-            style={{ fontSize: 10, letterSpacing: "0.08em" }}
+            style={{ fontSize: 12, letterSpacing: "0.08em" }}
           >
             Positions
           </button>
@@ -533,7 +533,7 @@ export default function CommandOverview({
             background: "rgba(245,158,11,0.06)",
             padding: "10px 14px",
             fontFamily: "var(--mono)",
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--amber)",
             letterSpacing: "0.02em",
           }}

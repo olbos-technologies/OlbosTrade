@@ -20,7 +20,7 @@ export default function IBKRLiveControl({ compact = false }: IBKRLiveControlProp
       title={SESSION_WARNING}
       style={{
         padding: "4px 8px",
-        fontSize: 11,
+        fontSize: 12,
         fontFamily: "var(--mono)",
         border: "1px solid var(--ink-faint)",
         background: "var(--bg-2)",
@@ -39,7 +39,7 @@ export default function IBKRLiveControl({ compact = false }: IBKRLiveControlProp
     <div className="instrument-card" style={{ padding: 12, marginBottom: 12 }}>
       <h3 style={{ fontSize: 12, fontWeight: 600 }}>IBKR market data stream</h3>
       {indicator}
-      <p style={{ fontSize: 10, color: "var(--ink-dim)", lineHeight: 1.4 }}>
+      <p style={{ fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.4 }}>
         {SESSION_WARNING}
       </p>
     </div>

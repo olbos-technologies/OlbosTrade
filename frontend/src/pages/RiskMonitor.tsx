@@ -109,7 +109,7 @@ function ExposureBreakdown({ title, exposure, capital }: {
         {entries.map(([name, dollars]) => {
           const pct = capital > 0 ? (dollars / capital) * 100 : 0;
           return (
-            <div key={name} style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--mono)", fontSize: 10.5 }}>
+            <div key={name} style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--mono)", fontSize: 11 }}>
               <span style={{ color: "var(--ink)", minWidth: 90, flexShrink: 0 }}>{name}</span>
               <div className="bar-track" style={{ flex: 1, height: 3 }}>
                 <div className="bar-fill" style={{ width: `${Math.min(pct, 100)}%`, background: "var(--cyan)" }} />
@@ -128,7 +128,7 @@ function ClusterBreakdown({ clusters }: { clusters: CorrelationCluster[] }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
       {clusters.map(c => (
-        <div key={c.tickers.join("+")} style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--mono)", fontSize: 10.5 }}>
+        <div key={c.tickers.join("+")} style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--mono)", fontSize: 11 }}>
           <span style={{ color: "var(--ink)", minWidth: 130, flexShrink: 0 }}>{c.tickers.join(" + ")}</span>
           <div className="bar-track" style={{ flex: 1, height: 3 }}>
             <div className="bar-fill" style={{ width: `${Math.min(c.pct_of_capital, 100)}%`, background: "var(--cyan)" }} />
@@ -147,7 +147,7 @@ function CorrelationMatrix({ matrix, threshold }: { matrix: Record<string, Recor
   if (tickers.length === 0) return null;
   return (
     <div style={{ overflowX: "auto", marginTop: 12 }}>
-      <div className="workspace-table-scroll"><table className="mono" style={{ fontSize: 10, borderCollapse: "collapse", width: "100%" }}>
+      <div className="workspace-table-scroll"><table className="mono" style={{ fontSize: 11, borderCollapse: "collapse", width: "100%" }}>
         <thead>
           <tr>
             <th style={{ textAlign: "left", padding: "3px 6px", color: "var(--ink-faint)" }} />
@@ -417,13 +417,13 @@ export default function RiskMonitor() {
                     ${Math.round(margin.maintenance_margin ?? 0).toLocaleString()}
                   </span>
                 </div>
-                <div style={{ padding: "10px 16px", fontFamily: "var(--mono)", fontSize: 10,
+                <div style={{ padding: "10px 16px", fontFamily: "var(--mono)", fontSize: 11,
                   color: margin.status === "critical" ? "var(--red)" : margin.status === "warn" ? "var(--amber)" : "var(--ink-faint)" }}>
                   {margin.detail}
                 </div>
               </>
             ) : (
-              <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: sectionsError && !margin ? "var(--red)" : "var(--ink-faint)" }}>
+              <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: sectionsError && !margin ? "var(--red)" : "var(--ink-faint)" }}>
                 Margin figures unavailable {margin ? "(broker not reporting)" : sectionsError ? "(fetch failed)" : "…"}
               </div>
             )}
@@ -449,7 +449,7 @@ export default function RiskMonitor() {
           </Section>
           <Section title="Reconciliation">
             {recon ? (
-              <div style={{ padding: "12px 16px", fontFamily: "var(--mono)", fontSize: 11 }}>
+              <div style={{ padding: "12px 16px", fontFamily: "var(--mono)", fontSize: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
                   <span className="kicker">Status</span>
                   <span style={{ color: recon.clean ? "var(--green)" : "var(--amber)", fontWeight: 600 }}>
@@ -477,14 +477,14 @@ export default function RiskMonitor() {
                 ))}
               </div>
             ) : (
-              <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
+              <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
                 {sectionsError ? "Failed to load reconciliation status." : "Loading…"}
               </div>
             )}
           </Section>
           <Section title="Operator API Key">
             <div style={{ padding: 16, display: "flex", gap: 12, flexDirection: "column" }}>
-              <p style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", lineHeight: 1.7 }}>
+              <p style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.7 }}>
                 When SECRET_KEY is set on the server, paste it here once per browser
                 session. Stored in sessionStorage only — never shipped in the bundle.
                 Leave blank for local paper when SECRET_KEY is unset.
@@ -520,7 +520,7 @@ export default function RiskMonitor() {
                     ⚡ KILL SWITCH ENGAGED — TRADING HALTED
                   </div>
                   {ksReport && (
-                    <div style={{ fontFamily: "var(--mono)", fontSize: 11, lineHeight: 1.7 }}>
+                    <div style={{ fontFamily: "var(--mono)", fontSize: 12, lineHeight: 1.7 }}>
                       {ksReport.already_engaged ? (
                         <span style={{ color: "var(--amber)" }}>
                           Already engaged — this press flattened nothing. Reset
@@ -562,7 +562,7 @@ export default function RiskMonitor() {
                       )}
                     </div>
                   )}
-                  <p style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", lineHeight: 1.7 }}>
+                  <p style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.7 }}>
                     Verify against the broker before relying on this. Reset only
                     after manual review. Enter the server reset code
                     (KILL_SWITCH_RESET_CODE) — it is never stored in this app.
@@ -591,7 +591,7 @@ export default function RiskMonitor() {
                 </>
               ) : (
                 <>
-                  <p style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", lineHeight: 1.7 }}>
+                  <p style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.7 }}>
                     Immediately cancel all open orders, flatten all positions,
                     and halt the signal cycle. Cannot be undone without manual reset.
                     <br /><b style={{ color: "var(--amber)" }}>Press and hold to engage.</b>
@@ -605,7 +605,7 @@ export default function RiskMonitor() {
                 </>
               )}
               {ksError && (
-                <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--red)" }}>{ksError}</div>
+                <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>{ksError}</div>
               )}
             </div>
           </Section>
@@ -614,20 +614,20 @@ export default function RiskMonitor() {
 
       <div className="workspace-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <Section title="Stress & VaR" action={varRep && varRep.available !== false && (
-          <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>
+          <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
             VaR {Math.round((varRep.confidence ?? 0) * 100)}%: <b style={{ color: "var(--red)" }}>${Math.round(varRep.var ?? 0).toLocaleString()}</b>
             {varRep.var_pct != null ? ` (${varRep.var_pct}%)` : ""} · ES ${Math.round(varRep.expected_shortfall ?? 0).toLocaleString()}
           </span>
         )}>
           {varRep && varRep.available === false && (
-            <div style={{ padding: "10px 16px", fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--amber)", borderBottom: "1px solid var(--line-dim)" }}>
+            <div style={{ padding: "10px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", borderBottom: "1px solid var(--line-dim)" }}>
               VaR unavailable{varRep.reason ? ` — ${varRep.reason}` : ""}.
             </div>
           )}
           {scen && (scen.scenarios?.length ?? 0) > 0 ? (
             scen.scenarios.map(r => (
               <div key={r.scenario} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", borderBottom: "1px solid var(--line-dim)" }}>
-                <span className="mono" style={{ fontSize: 11.5, color: "var(--ink)", minWidth: 150 }}>{r.scenario}</span>
+                <span className="mono" style={{ fontSize: 12, color: "var(--ink)", minWidth: 150 }}>{r.scenario}</span>
                 <span className="mono" style={{ flex: 1, fontSize: 12, fontWeight: 600, color: r.portfolio_pnl < 0 ? "var(--red)" : "var(--green)" }}>
                   {r.portfolio_pnl < 0 ? "-" : "+"}${Math.abs(r.portfolio_pnl).toLocaleString()}
                   {r.portfolio_pnl_pct !== null ? `  (${r.portfolio_pnl_pct}%)` : ""}
@@ -635,14 +635,14 @@ export default function RiskMonitor() {
               </div>
             ))
           ) : (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: sectionsError && !scen ? "var(--red)" : "var(--ink-faint)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: sectionsError && !scen ? "var(--red)" : "var(--ink-faint)" }}>
               {scen ? "No open positions to stress." : sectionsError ? "Failed to load stress scenarios." : "Loading…"}
             </div>
           )}
           {scen?.excluded_symbols && scen.excluded_symbols.length > 0 && (
             <div style={{ padding: "8px 16px", display: "flex", flexDirection: "column", gap: 3 }}>
               {scen.excluded_symbols.map(x => (
-                <div key={x.ticker} className="mono" style={{ fontSize: 10, color: "var(--amber)" }}>
+                <div key={x.ticker} className="mono" style={{ fontSize: 11, color: "var(--amber)" }}>
                   {x.ticker} excluded — {x.reason}
                 </div>
               ))}
@@ -662,11 +662,11 @@ export default function RiskMonitor() {
               <div className="bar-track" style={{ height: 4, marginBottom: 14 }}>
                 <div className="bar-fill" style={{ width: `${Math.min(heat.portfolio_heat_pct, 100)}%`, background: HEAT_COLOR[heat.heat_status] }} />
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", marginBottom: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", marginBottom: 8 }}>
                 <span>Top name: <b style={{ color: "var(--ink)" }}>{heat.largest_underlying || "—"}</b></span>
                 <span>{heat.largest_underlying_pct != null ? `${heat.largest_underlying_pct.toFixed(1)}%` : "—"}</span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)" }}>
                 <span>Sector: <b style={{ color: "var(--ink)" }}>{heat.largest_sector || "—"}</b></span>
                 <span>{heat.largest_sector_pct != null ? `${heat.largest_sector_pct.toFixed(1)}%` : "—"}</span>
               </div>
@@ -675,13 +675,13 @@ export default function RiskMonitor() {
               {heat.concentration_flags?.length > 0 && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
                   {heat.concentration_flags.map(f => (
-                    <span key={f} className="mono" style={{ fontSize: 10, color: "var(--amber)", border: "1px solid rgba(245,158,11,0.4)", borderRadius: 3, padding: "2px 8px" }}>{f}</span>
+                    <span key={f} className="mono" style={{ fontSize: 11, color: "var(--amber)", border: "1px solid rgba(245,158,11,0.4)", borderRadius: 3, padding: "2px 8px" }}>{f}</span>
                   ))}
                 </div>
               )}
             </div>
           ) : (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
               {sectionsError ? "Failed to load portfolio exposure." : "Loading…"}
             </div>
           )}
@@ -689,7 +689,7 @@ export default function RiskMonitor() {
       </div>
 
       <Section title="Correlation Clusters" action={corr && (
-        <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>
+        <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
           threshold {(corr.threshold ?? 0.7).toFixed(2)} · 60d lookback
         </span>
       )}>
@@ -699,7 +699,7 @@ export default function RiskMonitor() {
               {corr.clusters.length > 0 ? (
                 <ClusterBreakdown clusters={corr.clusters} />
               ) : (
-                <div className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>
+                <div className="mono" style={{ fontSize: 12, color: "var(--ink-faint)" }}>
                   No clusters at or above the {(corr.threshold ?? 0.7).toFixed(2)} threshold — positions are not
                   meaningfully correlated.
                 </div>
@@ -707,7 +707,7 @@ export default function RiskMonitor() {
               {corr.concentration_flags.length > 0 && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
                   {corr.concentration_flags.map(f => (
-                    <span key={f} className="mono" style={{ fontSize: 10, color: "var(--amber)", border: "1px solid rgba(245,158,11,0.4)", borderRadius: 3, padding: "2px 8px" }}>{f}</span>
+                    <span key={f} className="mono" style={{ fontSize: 11, color: "var(--amber)", border: "1px solid rgba(245,158,11,0.4)", borderRadius: 3, padding: "2px 8px" }}>{f}</span>
                   ))}
                 </div>
               )}
@@ -715,7 +715,7 @@ export default function RiskMonitor() {
               {corr.excluded_symbols.length > 0 && (
                 <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 3 }}>
                   {corr.excluded_symbols.map(x => (
-                    <div key={x.ticker} className="mono" style={{ fontSize: 10, color: "var(--amber)" }}>
+                    <div key={x.ticker} className="mono" style={{ fontSize: 11, color: "var(--amber)" }}>
                       {x.ticker} excluded — {x.reason}
                     </div>
                   ))}
@@ -723,16 +723,16 @@ export default function RiskMonitor() {
               )}
             </div>
           ) : corr.status === "insufficient_data" ? (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               Not enough data for correlation clustering{corr.reason ? ` (${corr.reason})` : ""}.
             </div>
           ) : (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
               Failed to load correlation data{corr.error ? `: ${corr.error}` : ""}.
             </div>
           )
         ) : (
-          <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: corrError ? "var(--red)" : "var(--ink-faint)" }}>
+          <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: corrError ? "var(--red)" : "var(--ink-faint)" }}>
             {corrError ? "Failed to load correlation data." : "Loading…"}
           </div>
         )}
@@ -747,7 +747,7 @@ export default function RiskMonitor() {
         )}
       >
         {rotoReviews === null ? (
-          <div style={{ padding: "14px 16px", fontSize: 11, color: "var(--text-dim)" }}>
+          <div style={{ padding: "14px 16px", fontSize: 12, color: "var(--text-dim)" }}>
             Loading…
           </div>
         ) : (
@@ -766,22 +766,22 @@ export default function RiskMonitor() {
       </Section>
 
       <Section title="Rotation Activity" action={rotoActivity && rotoActivity.status === "ok" && (
-        <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>
+        <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
           {rotoActivity.events.length} event{rotoActivity.events.length === 1 ? "" : "s"}
         </span>
       )}>
         {rotoActivity ? (
           rotoActivity.status === "ok" ? (
-            <div className="mono" style={{ fontSize: 11, padding: "6px 16px" }}>
+            <div className="mono" style={{ fontSize: 12, padding: "6px 16px" }}>
               {rotoActivity.events.map(e => (
                 <div key={e.id} style={{
                   display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
                   padding: "6px 0", borderBottom: "1px solid var(--line-dim)",
                 }}>
                   <span style={{ color: "var(--ink)", minWidth: 50 }}>{e.ticker ?? "—"}</span>
-                  <span style={{ color: "var(--ink-faint)", fontSize: 10 }}>{e.asset_type}</span>
+                  <span style={{ color: "var(--ink-faint)", fontSize: 11 }}>{e.asset_type}</span>
                   {e.in_flagged_cluster && (
-                    <span style={{ color: "var(--amber)", fontSize: 10 }}>clustered</span>
+                    <span style={{ color: "var(--amber)", fontSize: 11 }}>clustered</span>
                   )}
                   <span style={{ color: "var(--ink-faint)" }}>
                     Q{e.quality_score != null ? e.quality_score.toFixed(0) : "—"}
@@ -798,31 +798,31 @@ export default function RiskMonitor() {
                       ? `${e.unrealized_pnl_at_decision >= 0 ? "+" : ""}$${Math.abs(e.unrealized_pnl_at_decision).toFixed(0)}`
                       : "—"}
                   </span>
-                  <span style={{ color: "var(--ink-faint)", fontSize: 10 }}>{e.status ?? "—"}</span>
-                  <span style={{ color: "var(--ink-faint)", fontSize: 10 }}>
+                  <span style={{ color: "var(--ink-faint)", fontSize: 11 }}>{e.status ?? "—"}</span>
+                  <span style={{ color: "var(--ink-faint)", fontSize: 11 }}>
                     {e.created_at ? new Date(e.created_at).toLocaleString() : "—"}
                   </span>
                 </div>
               ))}
             </div>
           ) : rotoActivity.status === "no_rotations_yet" ? (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               No capital rotations closed yet.
             </div>
           ) : (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
               Failed to load rotation activity{rotoActivity.error ? `: ${rotoActivity.error}` : ""}.
             </div>
           )
         ) : (
-          <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
+          <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
             {sectionsError ? "Failed to load rotation activity." : "Loading…"}
           </div>
         )}
       </Section>
 
       <Section title="Rotation Ledger" action={rotoPerf && rotoPerf.status === "ok" && (
-        <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-dim)" }}>
+        <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
           {rotoPerf.total} close{rotoPerf.total === 1 ? "" : "s"}
         </span>
       )}>
@@ -844,7 +844,7 @@ export default function RiskMonitor() {
                   tone="var(--ink)" />
               </div>
               {rotoPerf.recent.length > 0 && (
-                <div className="mono" style={{ fontSize: 11 }}>
+                <div className="mono" style={{ fontSize: 12 }}>
                   {rotoPerf.recent.map(r => (
                     <div key={r.trade_id} style={{
                       display: "flex", justifyContent: "space-between", gap: 12,
@@ -862,16 +862,16 @@ export default function RiskMonitor() {
               )}
             </div>
           ) : rotoPerf.status === "no_rotations_yet" ? (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
               No capital rotations closed yet.
             </div>
           ) : (
-            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+            <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
               Failed to load rotation ledger{rotoPerf.error ? `: ${rotoPerf.error}` : ""}.
             </div>
           )
         ) : (
-          <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
+          <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: sectionsError ? "var(--red)" : "var(--ink-faint)" }}>
             {sectionsError ? "Failed to load rotation ledger." : "Loading…"}
           </div>
         )}

@@ -197,7 +197,7 @@ function AutopilotConfirmModal({
           Currently <strong style={{ color: "var(--ink)" }}>{currentMode.toUpperCase()}</strong>.
           In AUTOPILOT the desk submits orders without asking you first.
         </div>
-        <div style={{ fontFamily: "var(--sans)", color: "var(--ink-dim)", fontSize: 11.5, lineHeight: 1.7, marginBottom: 16 }}>
+        <div style={{ fontFamily: "var(--sans)", color: "var(--ink-dim)", fontSize: 12, lineHeight: 1.7, marginBottom: 16 }}>
           Still enforced: your trading style&rsquo;s sizing and daily trade cap, the
           guardrail loss limits, and the kill switch. Not enforced by this
           control: whether your broker connection and market data are healthy.
@@ -256,7 +256,7 @@ function ExecutionModeControl({
   const touch = size === "touch";
   const geo = touch
     ? { group: 52, btn: 44, radius: 26, btnRadius: 22, pad: 4, gap: 6, font: 12, px: 14 }
-    : { group: 22, btn: 18, radius: 11, btnRadius: 9, pad: 2, gap: 2, font: 9, px: 8 };
+    : { group: 22, btn: 18, radius: 11, btnRadius: 9, pad: 2, gap: 2, font: 12, px: 8 };
 
   return (
     <div style={{
@@ -324,7 +324,7 @@ function ExecutionModeControl({
           role="alert"
           data-testid="exec-mode-error"
           style={{
-            fontFamily: "var(--sans)", fontSize: 11, fontWeight: 600,
+            fontFamily: "var(--sans)", fontSize: 12, fontWeight: 600,
             color: "var(--red)",
             background: "rgba(239,68,68,0.12)",
             border: "1px solid rgba(239,68,68,0.55)",
@@ -342,7 +342,7 @@ function ExecutionModeControl({
       {(touch || pending) && <div
         data-testid="exec-mode-state"
         style={{
-          fontFamily: "var(--sans)", fontSize: touch ? 12 : 9.5,
+          fontFamily: "var(--sans)", fontSize: touch ? 12 : 11,
           lineHeight: 1.5, color: "var(--ink-faint)",
           maxWidth: touch ? undefined : 340,
           textAlign: touch ? "left" : "right",
@@ -362,7 +362,7 @@ function ExecutionModeControl({
           role="status"
           data-testid="exec-mode-stale"
           style={{
-            fontFamily: "var(--sans)", fontSize: touch ? 11.5 : 9.5, fontWeight: 600,
+            fontFamily: "var(--sans)", fontSize: touch ? 12 : 11, fontWeight: 600,
             color: "var(--amber)", background: "rgba(245,158,11,0.12)",
             border: "1px solid rgba(245,158,11,0.5)", borderRadius: 4,
             padding: "4px 7px", maxWidth: touch ? undefined : 340,
@@ -380,7 +380,7 @@ function ExecutionModeControl({
           role="status"
           data-testid="exec-mode-ack"
           style={{
-            fontFamily: "var(--sans)", fontSize: touch ? 11.5 : 9.5, fontWeight: 600,
+            fontFamily: "var(--sans)", fontSize: touch ? 12 : 11, fontWeight: 600,
             color: "var(--green)", maxWidth: touch ? undefined : 340,
             textAlign: touch ? "left" : "right", lineHeight: 1.4,
           }}
@@ -724,7 +724,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
         {sep}
         <span style={{ color: "var(--ink-dim)", marginRight: 6 }}>REGIME</span>
         <span style={{
-          fontFamily: "var(--mono)", fontSize: 10, marginRight: 12,
+          fontFamily: "var(--mono)", fontSize: 11, marginRight: 12,
           color: regime.regime === "crisis" ? "var(--red)" :
                  regime.regime.includes("high_vol") ? "var(--amber)" : "var(--cyan)",
           fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em",
@@ -739,7 +739,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
           {sep}
           <span
             style={{
-              fontFamily: "var(--mono)", fontSize: 10, marginRight: 20,
+              fontFamily: "var(--mono)", fontSize: 11, marginRight: 20,
               color: cue === "ENTRIES PAUSED" ? "var(--red)" : "var(--amber)",
               fontWeight: 700, letterSpacing: "0.06em",
             }}
@@ -793,7 +793,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
           display: "flex", alignItems: "center", gap: 8,
           height: 48, padding: "0 4px 0 0",
           background: "var(--bg-2)", borderBottom: "1px solid var(--line-dim)",
-          fontFamily: "var(--mono)", fontSize: 11,
+          fontFamily: "var(--mono)", fontSize: 12,
         }}>
           <button
             className="mobile-nav-trigger"
@@ -842,7 +842,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
               background: "var(--bg-3)",
               border: `1px solid ${tint(execStale ? "var(--amber)" : modeTone, 0.4)}`,
               color: execStale ? "var(--amber)" : modeTone,
-              fontFamily: "var(--mono)", fontSize: 10,
+              fontFamily: "var(--mono)", fontSize: 12,
               letterSpacing: "0.08em", cursor: "pointer", whiteSpace: "nowrap",
             }}
           >
@@ -864,7 +864,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
         <div className="mobile-market-ticker" style={{
           height: 26, overflow: "hidden", position: "relative",
           background: "var(--bg-2)", borderBottom: "1px solid var(--line-dim)",
-          fontFamily: "var(--mono)", fontSize: 10, display: "flex", alignItems: "center",
+          fontFamily: "var(--mono)", fontSize: 11, display: "flex", alignItems: "center",
         }}>
           <div className="ticker-strip-marquee" style={{ display: "inline-flex", animation: "ticker-scroll 55s linear infinite" }}>
             {marqueeContent}{marqueeContent}
@@ -919,7 +919,7 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
       minHeight: 38,
       padding: "4px 0",
       fontFamily: "var(--mono)",
-      fontSize: 11,
+      fontSize: 12,
       flexShrink: 0,
       overflow: "hidden",
     }}>
@@ -978,15 +978,15 @@ function TickerStrip({ onToggle, sidebarExpanded, isMobile }: {
         padding: "0 14px", borderLeft: "1px solid var(--line-dim)",
       }}>
         <span className={`dot ${mktOpen() ? "live" : "dead"}`} />
-        <span style={{ color: "var(--ink-dim)", fontSize: 10 }}>
+        <span style={{ color: "var(--ink-dim)", fontSize: 11 }}>
           {mktOpen() ? "OPEN" : "CLOSED"}
         </span>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", lineHeight: 1.25 }}>
           <div>
-            <span style={{ color: "var(--ink-faint)", marginRight: 3, fontSize: 9 }}>ET</span>
-            <span style={{ color: "var(--ink)", fontWeight: 500, fontSize: 11 }}>{etTime}</span>
+            <span style={{ color: "var(--ink-faint)", marginRight: 3, fontSize: 11 }}>ET</span>
+            <span style={{ color: "var(--ink)", fontWeight: 500, fontSize: 12 }}>{etTime}</span>
           </div>
-          <div style={{ fontSize: 9, color: "var(--ink-faint)" }}>
+          <div style={{ fontSize: 11, color: "var(--ink-faint)" }}>
             {time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}
             {" "}{Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop()?.replace("_", " ")}
           </div>
@@ -1117,7 +1117,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
             <span style={{ flexShrink: 0 }}><Icon d={ICONS[g.icon]} size={15} /></span>
             {showLabels && (
               <span style={{
-                flex: 1, textAlign: "left", fontFamily: "var(--mono)", fontSize: 11,
+                flex: 1, textAlign: "left", fontFamily: "var(--mono)", fontSize: 12,
                 letterSpacing: "0.04em", textTransform: "uppercase",
               }}>
                 {tr(g.label)}
@@ -1157,7 +1157,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
                     textAlign: "left",
                   }}
                 >
-                  <span style={{ fontFamily: "var(--mono)", fontSize: 10.5, letterSpacing: "0.04em" }}>
+                  <span style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.04em" }}>
                     {tr(c.label)}
                   </span>
                 </button>
@@ -1237,7 +1237,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
             flexShrink: 0, width: 24, height: 24, borderRadius: "50%",
             background: "var(--cyan-dim)", color: "var(--cyan)",
             display: "flex", alignItems: "center", justifyContent: "center",
-            fontFamily: "var(--mono)", fontSize: 10, fontWeight: 700,
+            fontFamily: "var(--mono)", fontSize: 11, fontWeight: 700,
           }}>
             SYS
           </span>
@@ -1246,7 +1246,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
               <span style={{ fontFamily: "var(--sans)", fontSize: 12, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 System
               </span>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--ink-faint)", letterSpacing: "0.06em" }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", letterSpacing: "0.06em" }}>
                 OPERATIONS
               </span>
             </span>
@@ -1271,7 +1271,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
               }}>
                 <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--line-dim)" }}>
                   <div style={{ fontFamily: "var(--sans)", fontSize: 12, color: "var(--ink)" }}>System Operations</div>
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", marginTop: 2 }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 2 }}>
                     broker · data · health
                   </div>
                 </div>
@@ -1290,7 +1290,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
               }}>
                 <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--line-dim)" }}>
                   <div style={{ fontFamily: "var(--sans)", fontSize: 12, color: "var(--ink)" }}>System Operations</div>
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", marginTop: 2 }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)", marginTop: 2 }}>
                     broker · data · health
                   </div>
                 </div>
@@ -1329,7 +1329,7 @@ function Sidebar({ active, onNav, expanded, isMobile = false }: {
             padding: "4px 10px",
             whiteSpace: "nowrap",
             fontFamily: "var(--mono)",
-            fontSize: 10,
+            fontSize: 11,
             letterSpacing: "0.06em",
             textTransform: "uppercase",
             color: "var(--ink)",
@@ -1459,7 +1459,7 @@ function StatusBar({ page, isMobile }: { page: string; isMobile: boolean }) {
       padding: "0 16px",
       gap: 16,
       fontFamily: "var(--mono)",
-      fontSize: 10,
+      fontSize: 11,
       color: "var(--ink-faint)",
       letterSpacing: "0.08em",
       flexShrink: 0,

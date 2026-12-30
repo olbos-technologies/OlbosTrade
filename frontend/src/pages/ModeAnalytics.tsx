@@ -47,13 +47,13 @@ function ModeCard({ modeKey, s, isBest }: { modeKey: string; s: ModeStats; isBes
             {s.display_name.toUpperCase()}
           </span>
           {isBest && (
-            <span style={{ fontFamily: "var(--mono)", fontSize: 9, padding: "1px 6px",
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, padding: "1px 6px",
               background: tint(color, 0.125), color, border: `1px solid ${tint(color, 0.251)}` }}>
               BEST SHARPE
             </span>
           )}
           {s.is_improving && (
-            <span style={{ fontFamily: "var(--mono)", fontSize: 9, color: "var(--green)" }}>↑</span>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--green)" }}>↑</span>
           )}
         </div>
         <Sparkline values={s.last_5_pnl} formatTitle={fmt} />
@@ -84,7 +84,7 @@ function ModeCard({ modeKey, s, isBest }: { modeKey: string; s: ModeStats; isBes
       <div style={{ padding: "10px 14px", borderTop: "1px solid var(--line-dim)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
           <span className="kicker">{s.win_count}W · {s.loss_count}L · {s.trade_count} TOTAL</span>
-          <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
             Avg hold {s.avg_hold_days.toFixed(0)}d
           </span>
         </div>
@@ -104,7 +104,7 @@ function ModeCard({ modeKey, s, isBest }: { modeKey: string; s: ModeStats; isBes
             { label: "DTE",   val: s.exit_breakdown.dte_exit,      color: "var(--amber)" },
             { label: "OTHER", val: s.exit_breakdown.other,         color: "var(--ink-faint)" },
           ].map(e => (
-            <div key={e.label} style={{ fontFamily: "var(--mono)", fontSize: 10, textAlign: "center" }}>
+            <div key={e.label} style={{ fontFamily: "var(--mono)", fontSize: 11, textAlign: "center" }}>
               <div style={{ color: e.color, fontWeight: 600 }}>{e.val}</div>
               <div style={{ color: "var(--ink-faint)" }}>{e.label}</div>
             </div>
@@ -115,7 +115,7 @@ function ModeCard({ modeKey, s, isBest }: { modeKey: string; s: ModeStats; isBes
       {/* Recommendation */}
       {s.recommendation && (
         <div style={{ padding: "8px 14px", borderTop: "1px solid var(--line-dim)" }}>
-          <p style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)", lineHeight: 1.7 }}>
+          <p style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)", lineHeight: 1.7 }}>
             {s.recommendation}
           </p>
         </div>
@@ -150,7 +150,7 @@ function ModeBreakdown() {
 
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 160,
-      fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+      fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
       LOADING ANALYTICS...
     </div>
   );
@@ -158,8 +158,8 @@ function ModeBreakdown() {
   if (error) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 160,
       flexDirection: "column", gap: 12 }}>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>FAILED TO LOAD ANALYTICS</span>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>FAILED TO LOAD ANALYTICS</span>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
         Could not reach the analytics API. Try reloading.
       </span>
     </div>
@@ -168,8 +168,8 @@ function ModeBreakdown() {
   if (!data || data.total_trades === 0) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 160,
       flexDirection: "column", gap: 12 }}>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--cyan)" }}>NO TRADE DATA</span>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--cyan)" }}>NO TRADE DATA</span>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
         Start paper trading. Every trade is tagged by mode automatically.
       </span>
     </div>
@@ -184,7 +184,7 @@ function ModeBreakdown() {
       {data.recommendation && (
         <div style={{ padding: "10px 14px", background: "var(--bg-2)", border: "1px solid color-mix(in srgb, var(--cyan) 19%, transparent)", borderLeft: "2px solid var(--cyan)" }}>
           <span className="panel-title" style={{ marginRight: 12 }}>SYSTEM RECOMMENDATION</span>
-          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)" }}>{data.recommendation}</span>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>{data.recommendation}</span>
         </div>
       )}
 
@@ -213,7 +213,7 @@ function ModeBreakdown() {
                       <span className="mono" style={{ color }}>
                         {s.display_name.toUpperCase()}
                       </span>
-                      {key === data.best_mode && <span style={{ color: "var(--cyan)", fontSize: 10 }}>★</span>}
+                      {key === data.best_mode && <span style={{ color: "var(--cyan)", fontSize: 11 }}>★</span>}
                     </div>
                   </td>
                   <td className="mono">{s.trade_count}</td>
@@ -237,7 +237,7 @@ function ModeBreakdown() {
           title="Signal Score → Outcome"
           action={
             <span style={{
-              fontFamily: "var(--mono)", fontSize: 10, padding: "2px 8px",
+              fontFamily: "var(--mono)", fontSize: 11, padding: "2px 8px",
               background: scoreData.overall_correlation > 0.2 ? "rgba(34,197,94,0.1)" : "rgba(245,158,11,0.1)",
               color: scoreData.overall_correlation > 0.2 ? "var(--green)" : "var(--amber)",
               border: `1px solid ${scoreData.overall_correlation > 0.2 ? "rgba(34,197,94,0.3)" : "rgba(245,158,11,0.3)"}`,
@@ -247,7 +247,7 @@ function ModeBreakdown() {
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {Object.entries(scoreData.by_score_bucket).map(([label, stats]: any) => (
               <div key={label} style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)", width: 180, flexShrink: 0 }}>{label}</span>
+                <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", width: 180, flexShrink: 0 }}>{label}</span>
                 <div style={{ flex: 1, height: 3, background: "var(--bg-4)" }}>
                   <div style={{
                     height: "100%",
@@ -255,8 +255,8 @@ function ModeBreakdown() {
                     width: `${Math.min(Math.abs(stats.avg_pnl) / 200 * 100, 100)}%`,
                   }} />
                 </div>
-                <span className="mono" style={{ fontSize: 10, color: "var(--ink-dim)", width: 50 }}>{stats.trade_count}t</span>
-                <span className="mono" style={{ fontSize: 11, width: 60, textAlign: "right", color: stats.avg_pnl >= 0 ? "var(--green)" : "var(--red)" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink-dim)", width: 50 }}>{stats.trade_count}t</span>
+                <span className="mono" style={{ fontSize: 12, width: 60, textAlign: "right", color: stats.avg_pnl >= 0 ? "var(--green)" : "var(--red)" }}>
                   {fmt(stats.avg_pnl)}
                 </span>
               </div>

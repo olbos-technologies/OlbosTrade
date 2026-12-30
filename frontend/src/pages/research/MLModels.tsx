@@ -40,7 +40,7 @@ const FEATURES = [
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--line-dim)" }}>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</span>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-dim)", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</span>
       <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>{children}</span>
     </div>
   );
@@ -69,7 +69,7 @@ export default function MLModels() {
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
         <span className="panel-title">ML Models</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
           {loading ? "checking…" : "signal scorer status · polls every 30s"}
         </span>
       </div>
@@ -84,7 +84,7 @@ export default function MLModels() {
           }}>
             {trained ? "trained" : "untrained"}
           </span>
-          <span style={{ marginLeft: "auto", fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+          <span style={{ marginLeft: "auto", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
             {perf?.model_version ?? "—"}
           </span>
         </div>
@@ -111,13 +111,13 @@ export default function MLModels() {
         {perf?.error && <Field label="Error"><span style={{ color: "var(--red)" }}>{perf.error}</span></Field>}
       </div>
 
-      <div style={{ fontFamily: "var(--mono)", fontSize: 10, letterSpacing: "0.1em", color: "var(--ink-dim)", marginBottom: 8, textTransform: "uppercase" }}>
+      <div style={{ fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-dim)", marginBottom: 8, textTransform: "uppercase" }}>
         Input features ({FEATURES.length})
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxWidth: 640 }}>
         {FEATURES.map(f => (
           <Badge key={f} kind="tag" tone="var(--cyan)" style={{
-            fontSize: 10.5, border: "1px solid var(--line-dim)", padding: "3px 8px", opacity: 1,
+            fontSize: 11, border: "1px solid var(--line-dim)", padding: "3px 8px", opacity: 1,
           }}>
             {f}
           </Badge>

@@ -41,7 +41,7 @@ export default class ErrorBoundary extends React.Component<Props, State> {
           <button
             onClick={() => this.setState({ error: null })}
             style={{
-              padding: "4px 12px", fontSize: 11, cursor: "pointer",
+              padding: "4px 12px", fontSize: 12, cursor: "pointer",
               background: "var(--bg-2, #11151c)", color: "#eef2f7",
               border: "1px solid var(--line-dim, #2a2f3a)", borderRadius: 4,
             }}

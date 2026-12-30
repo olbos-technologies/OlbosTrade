@@ -89,7 +89,7 @@ export default function OptionsSignalHistory() {
 
   if (loading && rows.length === 0 && !error) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 200,
-      fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+      fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
       LOADING OPTIONS SIGNAL HISTORY...
     </div>
   );
@@ -97,7 +97,7 @@ export default function OptionsSignalHistory() {
   if (error) return (
     <div className="workspace-page-root" style={{ padding: 16 }}>
       <div style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)",
-        padding: "10px 14px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+        padding: "10px 14px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
         {error}
       </div>
     </div>
@@ -107,7 +107,7 @@ export default function OptionsSignalHistory() {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ padding: "10px 14px", background: "var(--bg-2)", border: "1px solid color-mix(in srgb, var(--cyan) 19%, transparent)", borderLeft: "2px solid var(--cyan)" }}>
         <span className="panel-title" style={{ marginRight: 12 }}>OPTIONS SIGNAL HISTORY</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink)" }}>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>
           Every qualifying options spread signal is persisted here permanently, {total} tracked so far.
           Forward P&amp;L resolution against real spread outcomes at expiration isn't built yet — this is
           a signal log, not a win-rate study (see the Equities view for that model).
@@ -128,7 +128,7 @@ export default function OptionsSignalHistory() {
                     background: strategyFilter === s ? "var(--bg-4)" : "transparent",
                     color: strategyFilter === s ? "var(--ink)" : "var(--ink-faint)",
                     border: "1px solid var(--line-dim)", padding: "3px 10px",
-                    fontFamily: "var(--mono)", fontSize: 10, cursor: "pointer",
+                    fontFamily: "var(--mono)", fontSize: 12, cursor: "pointer",
                   }}
                 >
                   {s ? s.replace(/_/g, " ") : "ALL"}
@@ -139,7 +139,7 @@ export default function OptionsSignalHistory() {
         }
       >
         {rows.length === 0 ? (
-          <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+          <div style={{ padding: 20, textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
             No options signals persisted yet. They accumulate as the options scanner runs.
           </div>
         ) : (

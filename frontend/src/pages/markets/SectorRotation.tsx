@@ -92,11 +92,11 @@ export default function SectorRotation() {
       </MarketToolbar>
       <p style={{fontSize:12,color:"var(--ink-dim)",marginBottom:16}}>Rank change compares the server's {data?.rank_basis || "1M"} ranking with five trading days earlier. Shown only when that ranking period is selected. Return bars cap at 10%.</p>
       {fetchError || data?.error ? (
-        <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--red)" }}>
+        <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--red)" }}>
           {data?.error ? `Failed to load sector rotation: ${data.error}` : "Failed to load sector rotation."}
         </div>
       ) : !loading && sectors.length === 0 ? (
-        <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
+        <div style={{ padding: "14px 16px", fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-faint)" }}>
           No sector data available.
         </div>
       ) : (
@@ -104,14 +104,14 @@ export default function SectorRotation() {
           <table className="markets-table">
             <thead>
               <tr style={{ borderBottom: "1px solid var(--line-dim)" }}>
-                <th style={{ textAlign: "left", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 10, letterSpacing: "0.08em", textTransform: "uppercase" }}>Rank</th>
-                <th style={{ textAlign: "left", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 10, letterSpacing: "0.08em", textTransform: "uppercase" }}>Sector</th>
+                <th style={{ textAlign: "left", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase" }}>Rank</th>
+                <th style={{ textAlign: "left", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase" }}>Sector</th>
                 {TIMEFRAME_LABELS.map(tf => (
-                  <th key={tf} style={{ textAlign: "right", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 10, letterSpacing: "0.08em", textTransform: "uppercase" }}>
+                  <th key={tf} style={{ textAlign: "right", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase" }}>
                     {tf}
                   </th>
                 ))}
-                <th style={{ textAlign: "right", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 10, letterSpacing: "0.08em", textTransform: "uppercase" }}>Rank Δ</th>
+                <th style={{ textAlign: "right", padding: "8px 12px", color: "var(--ink-dim)", fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase" }}>Rank Δ</th>
               </tr>
             </thead>
             <tbody>
@@ -122,7 +122,7 @@ export default function SectorRotation() {
                   </td>
                   <td style={{ padding: "8px 12px" }}>
                     <a className="ticker-link" href={chartHref(s.ticker)}>{s.ticker}</a>{" "}
-                    <span style={{ fontSize: 10, color: "var(--ink-dim)" }}>{s.name}</span>
+                    <span style={{ fontSize: 11, color: "var(--ink-dim)" }}>{s.name}</span>
                   </td>
                   {TIMEFRAME_LABELS.map(tf => (
                     <td key={tf} style={{ padding: "8px 12px", textAlign: "right" }}>
@@ -143,7 +143,7 @@ export default function SectorRotation() {
       {excluded.length > 0 && (
         <div style={{ padding: "8px 4px", display: "flex", flexDirection: "column", gap: 3 }}>
           {excluded.map(x => (
-            <div key={x.ticker} className="mono" style={{ fontSize: 10, color: "var(--amber)" }}>
+            <div key={x.ticker} className="mono" style={{ fontSize: 11, color: "var(--amber)" }}>
               {x.ticker} ({x.name}) excluded — {x.reason}
             </div>
           ))}

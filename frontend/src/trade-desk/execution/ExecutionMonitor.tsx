@@ -76,7 +76,7 @@ export default function ExecutionMonitor() {
       <div className="desk-tool-rail" style={{ padding: "10px 16px", flexDirection: "column", alignItems: "stretch", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <span className="panel-title">Execution Monitor</span>
-          <span style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-faint)" }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-faint)" }}>
             {total} events persisted · showing last {log.length}
           </span>
           <div style={{ flex: 1 }} />
@@ -155,7 +155,7 @@ export default function ExecutionMonitor() {
                       justifySelf: "center",
                     }}
                   />
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--ink-dim)" }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)" }}>
                     {ts ? new Date(ts).toLocaleString() : "—"}
                   </div>
                   <div>
@@ -174,7 +174,7 @@ export default function ExecutionMonitor() {
                         style={{
                           marginTop: 4,
                           fontFamily: "var(--mono)",
-                          fontSize: 10,
+                          fontSize: 11,
                           color: "var(--ink-faint)",
                         }}
                       >
@@ -182,7 +182,7 @@ export default function ExecutionMonitor() {
                       </div>
                     )}
                   </div>
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 10, color: "var(--amber)", textAlign: "right" }}>
+                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--amber)", textAlign: "right" }}>
                     {e.executed_by || e.approved_by || e.rejected_by || "—"}
                     {typeof e.confidence === "number" && (
                       <div style={{ color: "var(--ink-faint)" }}>
