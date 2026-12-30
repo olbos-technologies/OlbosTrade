@@ -192,15 +192,26 @@ async def test_the_migration_refuses_to_drop_what_people_typed(db, caller):
 
 async def test_the_model_and_the_migration_agree(db):
     from alembic.autogenerate import compare_metadata
+    from sqlalchemy import Column, MetaData, Table
+    from sqlalchemy.dialects.postgresql import UUID
 
-    import app.models.journal_entry, app.models.organization, app.models.trade, app.models.user  # noqa: E401,F401
     from app.models.manual_trade import ManualTrade
+
+    # Only this table and the two it points at: the shared metadata holds whatever other tests happened to import.
+    alone = MetaData()
+    for name in ("organizations", "journal_entries"):
+        Table(name, alone, Column("id", UUID(as_uuid=True), primary_key=True))
+    ManualTrade.__table__.to_metadata(alone)
 
     def diff(connection):
         context = MigrationContext.configure(connection, opts={"include_object": lambda o, n, kind, r, c: (n if kind == "table" else o.table.name) == "manual_trades"})
-        return compare_metadata(context, ManualTrade.metadata)
+        return compare_metadata(context, alone)
     async with db.connect() as c:
         assert await c.run_sync(diff) == []
+        await c.rollback()
+        await c.execute(text("ALTER TABLE manual_trades DROP COLUMN fees"))
+        assert await c.run_sync(diff) != [], "the comparison sees nothing"
+        await c.rollback()
 
 
 async def test_saving_the_same_form_again_changes_the_trade_and_never_adds_a_second(db, caller):
