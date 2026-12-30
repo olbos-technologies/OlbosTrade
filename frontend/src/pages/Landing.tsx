@@ -1,16 +1,10 @@
 /**
- * Landing — public marketing page. Distinct layout from the terminal shell
- * (TerminalLayout.tsx), same design tokens (index.css). Fetches no trading
- * data and calls no authenticated endpoint — safe for unauthenticated
- * visitors, since this repository has no authentication system at all (see
- * CHANGELOG for that finding).
+ * Landing — the public page. Distinct layout from the terminal shell, same design
+ * tokens (index.css). It fetches nothing and calls no authenticated endpoint.
  *
- * Every claim below is grounded in repository evidence (README.md,
- * TRADING_POLICY.md, ARCHITECTURE_MEMO.md, and the routes/services they
- * describe) rather than the original task's specification defaults —
- * several spec-provided claims (Tradier, an XGBoost regime classifier) do
- * not match the codebase and are intentionally not repeated here. See the
- * implementation report for the full claim-verification table.
+ * It says what a customer can use today and labels everything else. Trading and
+ * signals run only for the operator and are closed to customers, so the page does
+ * not describe them as something a visitor gets.
  */
 import LanguageToggle from "../components/LanguageToggle";
 import { getBrand } from "../brand/brands";
@@ -53,100 +47,58 @@ function Metric({ label, value, placeholder = true }: { label: string; value: st
   );
 }
 
+/** "now": customers can use it. "building": not ready. "approval": closed until the legal and broker approvals it needs. */
+export type PlanStatus = "now" | "building" | "approval";
+
 export type Plan = {
   name: string;
   price: string;
-  period: string;
+  priceNote?: string;
   tagline: string;
-  capabilities: { label: string; included: boolean }[];
-  limits: { feature: string; limit: string }[];
-  cta: { label: string; href: string; internal?: boolean };
+  features: { label: string; feature: string; status: PlanStatus }[];
   featured?: boolean;
 };
 
-// Every plan CTA points at /request-access, not at /terminal.
-//
-// They used to open the terminal directly, which was the honest thing while
-// the terminal was open to anyone. With AUTH_ENABLED on it stopped being
-// honest: the button sent a visitor to a sign-in screen for an account they
-// have no way to obtain, which is a dead end dressed as a call to action.
-//
-// Tier is still assigned by the operator — there is no billing in this
-// repository — so all three cards lead to the same queue. The limits below
-// ARE enforced now: backend/app/services/tier_limits.py is the table the
-// API reads, and test_tier_limits_match_the_landing_page parses this file
-// and fails if the two disagree. Editing a number here without editing it
-// there breaks the build, which is the point — a pricing card that
-// overstates what the API grants is a product defect, not a typo.
-// EXPORTED so the account Profile screen renders these same rows rather than a
-// copy of them. A copy is what drifted: #79 shipped a hand-written summary
-// claiming Pro gets 25 watchlist symbols and Elite gets full history, when the
-// table below says Full watchlist and 5 years for both. Wrong about what
-// someone is paying for, in the one screen that exists to tell them.
-//
-// Keep the array HERE. backend/tests/test_tier_limits.py parses this file by
-// path and fails if these numbers disagree with tier_limits.py, so this stays
-// the single verified source and Profile inherits that guarantee.
+export const PLAN_GROUPS: { status: PlanStatus; title: string }[] = [
+  { status: "now", title: "Available now" },
+  { status: "building", title: "In development" },
+  { status: "approval", title: "Planned, needs legal and broker approval" },
+];
+
+// `feature` and `status` are checked against backend/app/services/features.py by
+// test_the_pricing_page_says_what_each_plan_really_opens, so a card cannot call
+// something available that the API refuses. The account Profile screen shows
+// these same rows. Every card leads to /request-access: there is no billing, and
+// the plan is set by hand.
 export const PLANS: Plan[] = [
   {
     name: "Free",
     price: "$0",
-    period: "/mo",
-    tagline: "Delayed signals and the trading journal — see what the system does before paying.",
-    capabilities: [
-      { label: "Delayed / limited signal feed", included: true },
-      { label: "Signal attribution (source, timeframe, confidence)", included: true },
-      { label: "Trading journal for your own manual trades", included: true },
-      { label: "Full live signal feed & backtesting", included: false },
-      { label: "Connect your broker (Copilot execution)", included: false },
+    tagline: "Study the market and keep a record of your own trades.",
+    features: [
+      { label: "Watchlists, heatmap and sector rotation", feature: "market_overview", status: "now" },
+      { label: "Price charts", feature: "charts", status: "now" },
+      { label: "News, company filings and insider activity", feature: "news", status: "now" },
+      { label: "Trading journal for your own trades", feature: "journal", status: "now" },
     ],
-    limits: [
-      { feature: "Watchlist coverage", limit: "1 ticker" },
-      { feature: "Signal delay", limit: "End of day" },
-      { feature: "Historical data", limit: "1 year" },
-      { feature: "Broker connections", limit: "None" },
-    ],
-    cta: { label: "Request access", href: "/request-access", internal: true },
   },
   {
     name: "Pro",
-    price: "$29",
-    period: "/mo",
-    tagline: "Full live signal feed, regime dashboard, backtesting, and performance analytics.",
-    capabilities: [
-      { label: "Full live equity + options signal feed", included: true },
-      { label: "Signal attribution (source, timeframe, confidence)", included: true },
-      { label: "Regime classification & backtesting / strategy comparison", included: true },
-      { label: "Trading journal & performance analytics", included: true },
-      { label: "Connect your broker (Copilot execution)", included: false },
-    ],
-    limits: [
-      { feature: "Watchlist coverage", limit: "Full watchlist" },
-      { feature: "Signal delay", limit: "Live" },
-      { feature: "Historical data", limit: "5 years" },
-      { feature: "Broker connections", limit: "None" },
-    ],
-    cta: { label: "Request access", href: "/request-access", internal: true },
+    price: "$29.99",
+    priceNote: "Planned price. Not on sale yet.",
+    tagline: "Everything in Free, plus deeper research tools as each one is ready.",
     featured: true,
-  },
-  {
-    name: "Elite",
-    price: "$99",
-    period: "/mo",
-    tagline: "Everything in Pro, plus connect your own broker — you approve every trade before it executes.",
-    capabilities: [
-      { label: "Everything in Pro", included: true },
-      { label: "Connect your own broker (IBKR or Alpaca)", included: true },
-      { label: "Copilot — approve every signal before it trades", included: true },
-      { label: "Fully unattended Autopilot execution", included: false },
+    features: [
+      { label: "Unusual options activity", feature: "unusual_options", status: "now" },
+      { label: "Your results compared with SPY", feature: "performance", status: "building" },
+      { label: "Strategy backtesting", feature: "backtesting", status: "building" },
+      { label: "Portfolio risk", feature: "portfolio_risk", status: "building" },
+      { label: "Quantitative signals", feature: "live_signals", status: "approval" },
+      { label: "Broker connection", feature: "broker", status: "approval" },
+      { label: "Manual trading", feature: "manual_trading", status: "approval" },
+      { label: "Copilot trading", feature: "copilot", status: "approval" },
+      { label: "Autopilot trading", feature: "autopilot", status: "approval" },
     ],
-    limits: [
-      { feature: "Watchlist coverage", limit: "Full watchlist" },
-      { feature: "Signal delay", limit: "Live" },
-      { feature: "Historical data", limit: "5 years" },
-      { feature: "Broker connections", limit: "Your own broker" },
-    ],
-    cta: { label: "Request access", href: "/request-access", internal: true },
   },
 ];
 
@@ -166,8 +118,7 @@ export default function Landing() {
           >
             <NavLink href="#product">Product</NavLink>
             {copy.community && <NavLink href="#community">Community</NavLink>}
-            <NavLink href="#how">How It Works</NavLink>
-            <NavLink href="#risk">Risk Controls</NavLink>
+            <NavLink href="#included">What You Can Use</NavLink>
             <NavLink href="#track-record">Track Record</NavLink>
             <NavLink href="#pricing">Pricing</NavLink>
             {/* On a phone the switch lives in this menu: beside the logo and the
@@ -177,8 +128,8 @@ export default function Landing() {
           <div className="landing-nav-actions">
             <LanguageToggle className="landing-lang-nav" />
             <Link className="landing-signin" to="/terminal">Sign In</Link>
-            {/* One label now. This carried two — "Start Paper Trading" and a
-                compact "Start Free" swapped by CSS — because the full label
+            {/* One label now. This carried two — a long label and a
+                compact one swapped by CSS — because the full label
                 measures 173px, most of the phone nav row's budget. "Sign Up"
                 is about a third of that, so the swap has nothing left to do
                 and the markup, the CSS and three tests that existed only to
@@ -208,48 +159,17 @@ export default function Landing() {
             <h1 className="landing-h1">
               {copy.h1}
             </h1>
-            {/* Crypto's claim changed in #84 and this sentence had to change
-                with it. It used to read "planned and not yet supported", which
-                was true when there was no venue, no data feed and no
-                instrument model. Phase 1 added a scanner: 12 symbols on daily
-                bars, signals recorded to signal_outcomes and resolved against
-                forward price. So "not supported" is now false — the app has a
-                Crypto Signals page a new user can open.
-
-                What did NOT change is the part that matters: there is no order
-                path. run_crypto_scan() never reaches handle_signal, no crypto
-                module imports an execution symbol, and two tests hold that
-                line. "Signals-only ... no order path" is the whole truth and
-                claims nothing beyond it — no track record is implied, because
-                none exists yet. Same rule the numbers follow: say what exists,
-                label what does not. */}
             <p className="landing-lede">{copy.lede}</p>
             <div className="landing-hero-ctas">
-              <Link className="landing-cta-btn" to="/request-access">Start Paper Trading</Link>
-              <a className="landing-cta-btn secondary" href="#risk">See risk controls</a>
+              <Link className="landing-cta-btn" to="/request-access">Start Free</Link>
+              <a className="landing-cta-btn secondary" href="#pricing">See the plans</a>
             </div>
 
-            <div className="pipeline" role="img" aria-label="Execution pipeline: market inputs, regime detection, risk-gated evaluation, controlled execution and audit">
-              <PipelineStage
-                n="01"
-                title="Market inputs"
-                detail="SPY/QQQ/IWM price/volatility data and account state, decoupled from execution."
-              />
-              <PipelineStage
-                n="02"
-                title="Regime detection"
-                detail="Rule-based VIX/ADX classification into four regimes; strategy eligibility follows the regime."
-              />
-              <PipelineStage
-                n="03"
-                title="Risk-gated evaluation"
-                detail="Trained signal model, POP/EV thresholds, Kelly-informed sizing, and hard loss limits — all must pass."
-              />
-              <PipelineStage
-                n="04"
-                title="Controlled execution & audit"
-                detail="Manual, Copilot, or Autopilot dispatch, with every decision written to a trade journal and execution log."
-              />
+            <div className="pipeline" role="img" aria-label="How it is used: read the market, study a stock, record your trades, review what happened">
+              <PipelineStage n="01" title="Read the market" detail="Watchlists, a market heatmap and sector rotation." />
+              <PipelineStage n="02" title="Study a stock" detail="Charts next to its news, company filings and insider activity." />
+              <PipelineStage n="03" title="Record your trades" detail="Add your own stock and option trades to a journal, with fees and notes." />
+              <PipelineStage n="04" title="Review what happened" detail="Results by month, tag and mistake, from what you recorded." />
             </div>
           </div>
         </section>
@@ -268,40 +188,24 @@ export default function Landing() {
           </section>
         )}
 
-        {/* ── How it works ─────────────────────────────────────────────── */}
-        <section className="landing-section" id="how">
+        {/* ── What a customer can use ──────────────────────────────────── */}
+        <section className="landing-section" id="included">
           <div className="landing-container">
-            <div className="landing-eyebrow">How It Works</div>
-            <h2 className="landing-h2">From market data to a gated decision</h2>
-            <p className="landing-lede">
-              Every step below exists in the running system today — described at the level the
-              codebase actually implements it, not aspirationally.
-            </p>
-            <div className="landing-grid-4">
-              <Cell title="1. Market inputs" body="SPY/QQQ/IWM and related market data feed the scanners and regime classifier, independent of the broker connection used for order execution." />
-              <Cell title="2. Regime detection" body="A VIX/ADX-based classifier buckets the market into four regimes every scan cycle; each regime allows or restricts specific strategies." />
-              <Cell title="3. Risk-gated evaluation" body="A trained scoring model ranks candidates; guardrails (daily/weekly/monthly loss limits, position caps, cooling-off periods) and Kelly-informed sizing run before anything is eligible." />
-              <Cell title="4. Controlled execution" body="Manual mode only generates signals. Copilot queues them for human approval. Autopilot executes only signals that clear every gate above — and a kill switch halts new orders at any time." />
-            </div>
-          </div>
-        </section>
-
-        {/* ── Risk controls ─────────────────────────────────────────────── */}
-        <section className="landing-section" id="risk">
-          <div className="landing-container">
-            <div className="landing-eyebrow">Risk Controls</div>
-            <h2 className="landing-h2">Automation should increase discipline, not remove oversight.</h2>
+            <div className="landing-eyebrow">What You Can Use</div>
+            <h2 className="landing-h2">Research tools, and an honest record of your own trades</h2>
             <div className="landing-grid-3">
-              <Cell title="Position sizing" body="Fractional-Kelly and volatility-based sizing, applied per trade before submission." />
-              <Cell title="Drawdown limits" body="Hard daily, weekly, and monthly loss limits, enforced by the guardrail service — not a UI suggestion." />
-              <Cell title="Kill switch" body="One control halts new order submission immediately and asks the broker layer to cancel open orders and flatten positions." />
-              <Cell title="Live vs. paper visibility" body="The operator terminal always shows which broker and environment (paper or live) is active — never inferred silently." />
-              <Cell title="Signal attribution" body="Every directional signal in the terminal shows its source, timeframe, confidence, and freshness — a bare BUY/SELL label is treated as a defect." />
-              <Cell title="Divergence disclosure" body="On the equity scan panel, when the scan engine and the background scanner disagree for the same symbol, the terminal shows the disagreement explicitly instead of resolving it visually." />
-              <Cell title="Manual oversight" body="Autopilot can be turned off at any time; Manual and Copilot modes keep a human in the approval loop." />
-              <Cell title="Explainability" body="The signal model's training pipeline runs a SHAP-based economic-direction check at train time and on live signals, to catch backwards feature logic." />
-              <Cell title="No validated track record yet" body={`${getBrand().systemName} has not completed a validated paper-trading evaluation period. We say so plainly instead of implying otherwise.`} />
+              <Cell title="Market overview" body="Watchlists, a market heatmap and sector rotation. Data can be delayed or missing." />
+              <Cell title="Charts" body="Price charts for a symbol, or several timeframes of it side by side." />
+              <Cell title="News and filings" body="Headlines, company filings and insider activity for the symbol you are studying." />
+              <Cell title="Trading journal" body="Enter your own trades by hand. The result after fees is worked out for you, and other customers cannot open your journal." />
+              <Cell title="Monthly review" body="Your numbers for the month, stated plainly. It does not tell you what to buy or sell." />
+              <Cell title="Unusual options activity" body="Options contracts with unusually high volume for the number already open. Part of the Pro plan." />
             </div>
+            <p className="landing-lede" style={{ margin: "28px 0 0" }}>
+              Trading signals, broker connections and automated trading are not offered to
+              customers. They need legal and broker approval first, and we will not give a date
+              for them.
+            </p>
           </div>
         </section>
 
@@ -328,12 +232,11 @@ export default function Landing() {
         <section className="landing-section" id="pricing">
           <div className="landing-container">
             <div className="landing-eyebrow">Pricing</div>
-            <h2 className="landing-h2">Free to explore. Pro and Elite when billing ships.</h2>
+            <h2 className="landing-h2">Free now. One paid plan when it is ready.</h2>
             <p className="landing-lede">
-              The limits below are enforced by the API today. What is not wired up is
-              billing: there is no card to enter, and your tier is set by hand when your
-              access request is approved. The Pro ($29) and Elite ($99) prices are the
-              intended future pricing, and nothing charges you for anything yet.
+              There is no billing yet: no card to enter, and nothing charges you. Pro will be a
+              single plan with every paid tool in it. Its price is what we plan to charge, and
+              each card says what works today and what does not.
             </p>
             <div className="pricing-grid">
               {PLANS.map((plan) => (
@@ -342,36 +245,27 @@ export default function Landing() {
                     <div className="pricing-card-name">{plan.name}</div>
                     <div className="pricing-card-price">
                       <span className="pricing-card-amount">{plan.price}</span>
-                      <span className="pricing-card-period">{plan.period}</span>
+                      <span className="pricing-card-period">/mo</span>
                     </div>
                   </div>
-                  <p className="pricing-card-tagline">{plan.tagline}</p>
-                  <div className="pricing-card-capabilities">
-                    {plan.capabilities.map((c) => (
-                      <div
-                        className={`pricing-card-capability${c.included ? "" : " excluded"}`}
-                        key={c.label}
-                      >
-                        <span className="pricing-card-capability-mark" aria-hidden="true">
-                          {c.included ? "✓" : "—"}
-                        </span>
-                        {c.label}
+                  <p className="pricing-card-tagline">{plan.tagline}{plan.priceNote && <> <strong>{plan.priceNote}</strong></>}</p>
+                  {PLAN_GROUPS.map(({ status, title }) => {
+                    const rows = plan.features.filter((f) => f.status === status);
+                    return rows.length > 0 && (
+                      <div className="pricing-card-group" key={status}>
+                        <h3 className="pricing-card-group-title">{title}</h3>
+                        <ul className="pricing-card-capabilities">
+                          {rows.map((f) => (
+                            <li className={`pricing-card-capability${status === "now" ? "" : " excluded"}`} key={f.feature}>
+                              <span className="pricing-card-capability-mark" aria-hidden="true">{status === "now" ? "✓" : "—"}</span>
+                              {f.label}
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-                    ))}
-                  </div>
-                  <div className="pricing-card-limits">
-                    {plan.limits.map((l) => (
-                      <div className="pricing-card-limit" key={l.feature}>
-                        <span className="landing-cell-body">{l.feature}</span>
-                        <span className="pricing-card-limit-value">{l.limit}</span>
-                      </div>
-                    ))}
-                  </div>
-                  {plan.cta.internal ? (
-                    <Link className="landing-cta-btn" to={plan.cta.href}>{plan.cta.label}</Link>
-                  ) : (
-                    <a className="landing-cta-btn" href={plan.cta.href}>{plan.cta.label}</a>
-                  )}
+                    );
+                  })}
+                  <Link className="landing-cta-btn" to="/request-access">Request access</Link>
                 </div>
               ))}
             </div>
@@ -382,31 +276,23 @@ export default function Landing() {
         <section className="landing-section">
           <div className="landing-container">
             <div className="landing-eyebrow">Trust &amp; Transparency</div>
-            <h2 className="landing-h2">What the terminal always shows you</h2>
+            <h2 className="landing-h2">What you can expect from us</h2>
             <div className="landing-trust-list">
               <div className="landing-trust-item">
                 <span className="landing-trust-mark">&rarr;</span>
-                <span className="landing-cell-body">Every signal's source system, timeframe, and confidence — or an explicit "unknown" if the frontend can't verify it.</span>
+                <span className="landing-cell-body">Data we could not read is shown as unknown. It is never replaced with a value that looks safe.</span>
               </div>
               <div className="landing-trust-item">
                 <span className="landing-trust-mark">&rarr;</span>
-                <span className="landing-cell-body">On the equity scan results, when the scan engine and the background scanner disagree for the same symbol, that disagreement is surfaced — never silently resolved.</span>
+                <span className="landing-cell-body">Your journal holds your trades only. Other customers cannot open it, and it is not mixed with ours.</span>
               </div>
               <div className="landing-trust-item">
                 <span className="landing-trust-mark">&rarr;</span>
-                <span className="landing-cell-body">Live vs. paper environment, broker connection, AUTOPILOT state, kill-switch state, and drawdown — visible from any screen in the terminal.</span>
+                <span className="landing-cell-body">Performance is published only once it is verified and clearly sourced. Backtest, paper and live results are never mixed.</span>
               </div>
               <div className="landing-trust-item">
                 <span className="landing-trust-mark">&rarr;</span>
-                <span className="landing-cell-body">Unknown risk state is shown as unknown. It is never replaced with a default that looks safe.</span>
-              </div>
-              <div className="landing-trust-item">
-                <span className="landing-trust-mark">&rarr;</span>
-                <span className="landing-cell-body">Performance is only published once it is verified and clearly sourced — backtest, paper, and live results are never mixed.</span>
-              </div>
-              <div className="landing-trust-item">
-                <span className="landing-trust-mark">&rarr;</span>
-                <span className="landing-cell-body">Automation can be turned off at any time — Manual mode and the kill switch always take priority over Autopilot.</span>
+                <span className="landing-cell-body">This is a research tool. It does not know your situation and does not give investment advice.</span>
               </div>
             </div>
           </div>
@@ -417,11 +303,10 @@ export default function Landing() {
           <div className="landing-container">
             <h2 className="landing-h2">{copy.finalHeading}</h2>
             <p className="landing-lede" style={{ margin: "0 auto 28px" }}>
-              Accounts open in paper trading — no live order can be placed until the account and
-              environment are explicitly switched to live. Access is invite-only; a person reviews
-              every request.
+              Access is by invitation, and a person reviews every request. Customer accounts
+              cannot place orders.
             </p>
-            <Link className="landing-cta-btn" to="/request-access">Start Paper Trading</Link>
+            <Link className="landing-cta-btn" to="/request-access">Start Free</Link>
           </div>
         </section>
       </main>

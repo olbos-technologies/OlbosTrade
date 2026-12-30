@@ -60,7 +60,7 @@ def require_broker_access(conn: HTTPConnection) -> None:
         return
     raise HTTPException(
         status_code=403,
-        detail="Connecting a broker requires the Elite plan.",
+        detail="Connecting a broker requires the Pro plan.",
     )
 
 

@@ -64,7 +64,7 @@ and backtest series into one unlabeled chart.
 ## Experience-level boundary
 
 Beginner, Intermediate, and Pro are **presentation preferences**, separate
-from paid Free/Pro/Elite entitlements and separate from Manual/Copilot/Autopilot
+from paid Free/Pro entitlements and separate from Manual/Copilot/Autopilot
 execution mode. A preference change must not grant broker access, turn on live
 trading, change risk limits, or submit orders. The separate local, uncommitted
 `ProDesktopDashboard.tsx` prototype is selected by `auth.user.tier === "pro"`;

@@ -9,28 +9,19 @@
  */
 import React, { useEffect, useState } from "react";
 import { api, ApiError, type AccountUser } from "../../api/client";
-import { PLANS } from "../Landing";
+import { PLANS, type PlanStatus } from "../Landing";
 
 const MONO = "var(--mono)";
 
+const STATUS: Record<PlanStatus, string> = { now: "Available", building: "In development", approval: "Planned, needs approval" };
+
 /**
- * The published plan table, imported rather than copied.
- *
- * This screen originally carried its own hand-written summary with a comment
- * claiming it mirrored tier_limits.py. It did not: it told Pro users they had
- * 25 watchlist symbols when the real limit is uncapped, and Elite users they
- * had full history when the real limit is 5 years. Both wrong, in the one
- * screen whose job is to say what you are paying for, and the comment made it
- * look checked.
- *
- * Reading Landing.tsx's PLANS closes that for good: backend
- * test_tier_limits.py parses that same array and fails if it disagrees with
- * tier_limits.py, so the chain is enforced end to end — API, marketing page
- * and this screen cannot drift apart without a red build.
+ * The pricing page's own rows, not a copy: a copy here once told people the wrong limits. Pro includes Free, so it lists both. A backend
+ * test checks the rows against what the API opens.
  */
-function limitsForTier(tier: string): Array<{ feature: string; limit: string }> {
-  const plan = PLANS.find(p => p.name.toLowerCase() === tier);
-  return plan ? plan.limits : [];
+function planRows(tier: string) {
+  const at = PLANS.findIndex(p => p.name.toLowerCase() === tier);
+  return PLANS.slice(0, at + 1).flatMap(p => p.features);
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -61,7 +52,7 @@ export default function AccountProfile() {
   }, []);
 
   const tier = (user?.tier || "").toLowerCase();
-  const limits = limitsForTier(tier);
+  const rows = planRows(tier);
 
   return (
     <div style={{ padding: 16, height: "100%", overflowY: "auto" }}>
@@ -82,12 +73,12 @@ export default function AccountProfile() {
             </Row>
           </div>
 
-          {limits.length > 0 && (
+          {rows.length > 0 && (
             <div style={{ maxWidth: 520, marginTop: 16 }}>
               <div className="panel-title" style={{ marginBottom: 8 }}>Your plan includes</div>
               <div className="instrument-card" style={{ padding: "2px 16px" }}>
-                {limits.map(row => (
-                  <Row key={row.feature} label={row.feature}>{row.limit}</Row>
+                {rows.map(row => (
+                  <Row key={row.feature} label={row.label}>{STATUS[row.status]}</Row>
                 ))}
               </div>
               <div style={{ marginTop: 10, fontFamily: MONO, fontSize: 11,

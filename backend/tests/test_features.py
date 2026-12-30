@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib
+import pathlib
+import re
 from dataclasses import replace
 
 import httpx
@@ -12,6 +14,7 @@ import app.api.auth_deps as auth_deps
 import app.main as main
 import app.services.features as features
 from app.core.config import settings
+from app.models.user import TIERS
 from app.services.features import APPROVED, FEATURES, LATER, OPEN, states
 from test_access import _example, _routes
 
@@ -35,11 +38,11 @@ def test_the_catalogue_is_consistent():
 
 
 def test_each_plan_opens_more_than_the_one_below_and_never_an_unapproved_feature():
-    opened = {tier: {k for k, v in states(tier).items() if v == OPEN} for tier in ("free", "pro", "elite")}
+    opened = {tier: {k for k, v in states(tier).items() if v == OPEN} for tier in ("free", "pro")}
     assert opened["free"] == {"account", "market_overview", "charts", "news", "journal"}
     assert opened["pro"] == opened["free"] | {"performance", "unusual_options"}
-    assert opened["elite"] == opened["pro"]                              # everything Elite adds is still waiting
-    assert states("free")["performance"] == "pro" and states("elite")["broker"] == LATER == states("elite")["backtesting"]
+    assert states("free")["performance"] == "pro" and states("pro")["broker"] == LATER == states("pro")["backtesting"]
+    assert states("elite") == states("pro")                              # the retired label
 
 
 @pytest.mark.parametrize("tier", [None, "", "Elite", "platinum", "elite "])
@@ -92,17 +95,17 @@ async def test_no_plan_and_no_operator_key_opens_what_is_not_approved(signed_in,
 
 def test_approval_opens_only_that_feature_only_on_its_plan_and_never_one_that_is_not_built(monkeypatch):
     monkeypatch.setattr(features, "APPROVED", frozenset({"broker", "copilot", "live_signals"}))
-    assert [states(t)["broker"] for t in ("free", "pro", "elite")] == ["elite", "elite", OPEN]
-    assert states("elite")["copilot"] == states("elite")["live_signals"] == LATER                   # no customer version exists
-    assert states("elite")["scanners"] == states("elite")["daily_signals"] == LATER
+    assert [states(t)["broker"] for t in ("free", "pro", "elite")] == ["pro", OPEN, OPEN]
+    assert states("pro")["copilot"] == states("pro")["live_signals"] == LATER                   # no customer version exists
+    assert states("pro")["scanners"] == states("pro")["daily_signals"] == LATER
 
 
 def test_the_route_check_follows_the_catalogue(monkeypatch):
     monkeypatch.setattr(features, "APPROVED", frozenset({"daily_signals"}))
     try:
         fresh = importlib.reload(access)
-        assert fresh.customer_state("GET", "/api/signals/calendar", "free") == OPEN
-        assert fresh.customer_state("GET", "/api/chart/scanner", "elite") is None
+        assert fresh.customer_state("GET", "/api/signals/calendar", "pro") == OPEN
+        assert fresh.customer_state("GET", "/api/chart/scanner", "pro") is None
         assert fresh.customer_state("GET", "/api/options-flow", "free") == "pro"
     finally:
         monkeypatch.undo()
@@ -114,3 +117,29 @@ def test_the_plan_a_feature_needs_is_a_plan_that_exists():
         features.state(replace(BY_KEY["charts"], plan="gold"), "free")
     for feature in FEATURES:
         features.state(feature, "free")
+
+
+LANDING = pathlib.Path(__file__).parents[2] / "frontend/src/pages/Landing.tsx"
+
+
+def _published() -> dict[str, dict[str, str]]:
+    source = LANDING.read_text().split("export const PLANS")[1].split("\n];")[0]
+    cards = re.split(r'\n    name: "', source)[1:]
+    return {c.split('"')[0].lower(): dict(re.findall(r'feature: "([a-z_]+)", status: "([a-z]+)"', c)) for c in cards}
+
+
+def test_the_pricing_page_says_what_each_plan_really_opens():
+    """Saying "included" about something closed sells what cannot be delivered; saying "in development" about something waiting on a lawyer
+    hides the reason."""
+    cards = _published()
+    assert set(cards) == set(TIERS)
+    for tier, rows in cards.items():
+        assert rows
+        for key, status in rows.items():
+            feature = BY_KEY[key]
+            assert feature.plan == tier, (tier, key)
+            if status == "now":
+                assert states(tier)[key] == OPEN, (tier, key)
+            else:
+                assert status == ("approval" if feature.needs_approval else "building"), (tier, key, status)
+    assert {k for k, s in cards["free"].items() if s == "now"} == {k for k, v in states("free").items() if v == OPEN} - {"account"}

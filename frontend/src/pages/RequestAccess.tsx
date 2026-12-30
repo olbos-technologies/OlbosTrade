@@ -38,9 +38,9 @@ const PITCH = (
       + "you trade, and what you want the system to do for you."
     }
     points={[
-      "Every account opens in paper trading — no live order until you switch it",
+      "Market research and a trading journal. Customer accounts cannot place orders",
       "Reviewed by the operator, not by an automated filter",
-      "No card, no billing: tiers are assigned by hand while pricing is unsettled",
+      "No card, no billing: every account starts on the free plan",
     ]}
   />
 );

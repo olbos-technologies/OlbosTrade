@@ -13,7 +13,7 @@ every order still go to the right account".
 So a connection made here is inert until that second change lands. The
 response says so rather than implying an order will use it.
 
-ELITE ONLY, via require_broker_access — the same gate the rest of the
+PRO ONLY, via require_broker_access — the same gate the rest of the
 broker-connected surface uses, so the plan boundary is defined in one place
 (tier_deps) rather than restated here.
 
