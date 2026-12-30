@@ -51,8 +51,13 @@ async def test_closing_values_and_trades_are_read_as_the_market_and_the_owner_se
                                              (ME, "closed", "equity", before), (None, "closed", "equity", late)):
         await session.execute(text("INSERT INTO trades VALUES (:i, :o, :s, :t, :x)"), dict(i=uuid.uuid4(), o=org, s=status, t=strategy, x=exit_date))
     spy = AsyncMock(return_value=dict(zip(DAYS, (100.0, 101.0, 102.0))))
-    with patch.object(sc, "fetch_spy", spy), patch.object(settings, "trading_capital_base_equity", 100_000.0), \
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 3, 17, tzinfo=ET).astimezone(tz)
+    with patch.object(sc, "fetch_spy", spy), patch.object(sc, "datetime", Clock), patch.object(settings, "trading_capital_base_equity", 100_000.0), \
          patch.object(settings, "trading_capital_base_options", 25_000.0):
         out = await sc.load(session, ME)
     assert [p["desk"] for p in out["curve"]] == [0.0, 400.0, 900.0] and out["base"] == 125_000.0
     assert out["spy"]["profit"] == 2500.0 and out["closed_trades"] == 1
+    assert out["status"] == "too_early" and out["sessions_behind"] == 0 and out["interest_up_to"] > 0

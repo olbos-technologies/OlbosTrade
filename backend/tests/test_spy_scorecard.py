@@ -30,10 +30,11 @@ def sessions(n, start=date(2026, 11, 2)):
     return out
 
 
-def card(desk, spy, trades=100, **kw):
-    """From daily profits in dollars and SPY prices."""
+def card(desk, spy, trades=100, start=BASE, late=0, **kw):
+    """From daily profits in dollars and SPY prices, asked for `late` calendar days after the last one."""
     days = sessions(len(desk))
-    return sc.build({d: 1_000_000.0 + p for d, p in zip(days, desk)}, dict(zip(days, spy)), BASE, trades, **kw)
+    now = datetime.combine(days[-1] + timedelta(days=late), datetime.min.time(), tzinfo=ET) + timedelta(hours=17)
+    return sc.build({d: start + p for d, p in zip(days, desk)}, dict(zip(days, spy)), BASE, trades, **{"paper": True, "now": now, **kw})
 
 
 # ── which value is a day's value ─────────────────────────────────────────────
@@ -67,6 +68,9 @@ def test_dividends_are_included_and_an_unfinished_day_is_not():
     days = sessions(3)
     data = payload(days, [100.0, None, 102.0])
     assert sc.parse_spy(data, at(4, 15)) == {days[0]: 100.0}                                     # adjusted close, not the quote's
+    with pytest.raises(ValueError, match="ends on 2026-11-04"):                                  # a stale answer is not today's comparison
+        sc.parse_spy(data, at(9, 17))
+    assert max(sc.parse_spy(data, at(5, 17))) == days[2]                                         # the newest bar may be late once
     assert sc.parse_spy(data, at(4, 16, 30)) == {days[0]: 100.0, days[2]: 102.0}
 
 
@@ -89,7 +93,7 @@ def test_both_sides_start_with_the_same_money():
 
 def test_missing_days_are_counted_not_filled():
     days = sessions(4)
-    out = sc.build({days[0]: 1e6, days[2]: 1e6 + 10}, dict(zip(days, [100, 101, 102, 103])), BASE, 0)
+    out = sc.build({days[0]: 1e6, days[2]: 1e6 + 10}, dict(zip(days, [100, 101, 102, 103])), BASE, 0, paper=True, now=at(5, 17))
     assert (out["sessions"], out["sessions_missing"], out["sessions_behind"]) == (2, 1, 1)
     assert [p["day"] for p in out["curve"]] == [days[0].isoformat(), days[2].isoformat()]
 
@@ -112,8 +116,34 @@ def test_the_verdict_needs_time_trades_and_more_than_luck(n, trades, daily, swin
     assert card(wavy(n, daily, swing), FLAT[:n], trades)["status"] == status
 
 
-@pytest.mark.parametrize("move", [30_000, -30_000])
-def test_a_deposit_or_reset_withholds_the_verdict_and_is_named(move):
+def test_interest_on_unused_money_cannot_win_the_comparison():
+    growth = [8 * i for i in range(80)]                      # steady and small: could all be interest on the other 875,000
+    noisy = [g + (3 if i % 2 else -3) for i, g in enumerate(growth)]
+    assert card(noisy, FLAT)["status"] == "ahead"            # an account no larger than the desk has no such money
+    big = card(noisy, FLAT, start=1_000_000.0)
+    assert big["status"] == "not_proven" and big["interest_up_to"] == pytest.approx(875_000 * 0.05 * 109 / 365, abs=1)
+    assert "could be interest" in sc.as_text(big)
+    assert card(wavy(80, 600, 50), FLAT, start=1_000_000.0)["status"] == "ahead"                 # more than interest explains
+    assert card(wavy(80, -300, 50), FLAT, start=1_000_000.0)["status"] == "behind"
+
+
+def test_a_live_account_gets_no_verdict_because_cash_movements_are_not_recorded():
+    deposits = [100 * i + (1 if i % 2 else 0) for i in range(80)]
+    assert card(deposits, FLAT, paper=False)["status"] == "cash_flows_unknown"
+
+
+def test_an_old_record_is_not_a_current_result():
+    assert card(wavy(80, 300, 50), FLAT, late=3)["status"] == "ahead"
+    out = card(wavy(80, 300, 50), FLAT, late=14)
+    assert out["status"] == "out_of_date" and out["sessions_behind"] > 3 and "stopped too long ago" in sc.as_text(out)
+
+
+def test_the_calendar_knows_weekends_and_holidays():
+    assert sc.finished_sessions(date(2026, 12, 23), datetime(2026, 12, 28, 17, tzinfo=ET)) == [date(2026, 12, 24), date(2026, 12, 28)]
+
+
+@pytest.mark.parametrize("move", [15_000, -15_000])
+def test_a_reset_withholds_the_verdict_and_is_named(move):
     profits = wavy(80, 300, 50)
     profits = profits[:40] + [p + move for p in profits[40:]]
     out = card(profits, FLAT)
@@ -125,11 +155,11 @@ def test_one_measured_day_is_not_a_result():
     out = card([0], [100])
     assert out["status"] == "not_started" and "desk" not in out and "Not enough" in sc.as_text(out)
     with pytest.raises(ValueError):
-        sc.build({}, {}, 0, 0)
+        sc.build({}, {}, 0, 0, paper=True, now=at(2, 17))
 
 
 def test_the_printed_version_never_shows_the_account_value():
-    text = sc.as_text(card([0, 500, 1250], [100, 110, 102]))
+    text = sc.as_text(card([0, 500, 1250], [100, 110, 102], start=1_000_000.0))
     assert "+$1,250.00" in text and "TOO EARLY" in text and "1,001,250" not in text and "1,000,000" not in text
 
 

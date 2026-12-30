@@ -11,7 +11,7 @@ const curve = Array.from({ length: 38 }, (_, i) => ({
 const CARD = {
   status: "too_early", base: 125000, first_day: curve[0].day, last_day: curve[37].day, sessions: 38, sessions_missing: 2, sessions_behind: 0,
   frozen_days: [], jump_days: [], closed_trades: 41, min_sessions: 60, min_closed_trades: 30,
-  desk: { profit: -755, return_pct: -0.6, worst_fall_pct: 1.9 }, spy: { profit: 3480, return_pct: 2.78, worst_fall_pct: 1.1 }, lead: -4235, curve,
+  desk: { profit: -755, return_pct: -0.6, worst_fall_pct: 1.9 }, spy: { profit: 3480, return_pct: 2.78, worst_fall_pct: 1.1 }, lead: -4235, interest_up_to: 4315, curve,
 };
 
 async function open(page: Page, width: number, body: unknown, status = 200) {
@@ -31,6 +31,7 @@ for (const width of [320, 390, 1280]) {
     await expect(page.getByText("+$3,480", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("behind SPY", { exact: true })).toBeVisible();
     await expect(page.getByText(/2 trading day\(s\) were not measured/)).toBeVisible();
+    await expect(page.getByText(/Up to \$4,315 of the .* result could be interest/)).toBeVisible();
     await expect(page.locator(".recharts-line-curve")).toHaveCount(2);
     await expectNoHorizontalOverflow(page, width);
   });

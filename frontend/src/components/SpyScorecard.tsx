@@ -10,11 +10,11 @@ import { Panel, StatTile } from "./ui";
 
 interface Side { profit: number; return_pct: number; worst_fall_pct: number }
 export interface Scorecard {
-  status: "not_started" | "unreliable" | "too_early" | "not_proven" | "ahead" | "behind";
+  status: "not_started" | "cash_flows_unknown" | "out_of_date" | "unreliable" | "too_early" | "not_proven" | "ahead" | "behind";
   base: number; sessions: number; closed_trades: number;
   first_day?: string; last_day?: string; sessions_missing?: number; sessions_behind?: number;
   frozen_days?: string[]; jump_days?: string[]; min_sessions?: number; min_closed_trades?: number;
-  desk?: Side; spy?: Side; lead?: number;
+  desk?: Side; spy?: Side; lead?: number; interest_up_to?: number;
   curve?: { day: string; desk: number; spy: number }[];
 }
 
@@ -24,14 +24,16 @@ const money = (n: number) => `${n < 0 ? "-" : n > 0 ? "+" : ""}$${Math.abs(n).to
 const percent = (n: number) => `${n < 0 ? "" : "+"}${n.toFixed(2)}%`;
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-const STATUSES = ["not_started", "unreliable", "too_early", "not_proven", "ahead", "behind"];
+const STATUSES = ["not_started", "cash_flows_unknown", "out_of_date", "unreliable", "too_early", "not_proven", "ahead", "behind"];
 
 export function verdict(c: Scorecard): { title: string; why: string } {
   switch (c.status) {
     case "not_started": return { title: "Not started", why: "At least two measured trading days are needed." };
-    case "unreliable": return { title: "No verdict", why: `The account value jumped on ${c.jump_days?.map(day).join(", ")}. A deposit, withdrawal or account reset looks like this.` };
+    case "unreliable": return { title: "No verdict", why: `The account value jumped on ${c.jump_days?.map(day).join(", ")}. An account reset looks like this.` };
+    case "cash_flows_unknown": return { title: "No verdict", why: "This is a live account, and deposits and withdrawals are not recorded." };
+    case "out_of_date": return { title: "No verdict", why: `The account history stopped ${c.sessions_behind} trading days ago.` };
     case "too_early": return { title: "Too early to tell", why: `So far ${c.sessions} trading days (${c.min_sessions} needed) and ${c.closed_trades} closed trades (${c.min_closed_trades} needed).` };
-    case "not_proven": return { title: "Not proven", why: "The difference is no larger than ordinary luck." };
+    case "not_proven": return { title: "Not proven", why: "The difference could be ordinary luck, or interest on unused money." };
     case "ahead": return { title: "Ahead of SPY", why: "The difference is larger than ordinary luck explains so far. It does not promise future results." };
     case "behind": return { title: "Behind SPY", why: "The difference is larger than ordinary luck explains so far." };
   }
@@ -71,7 +73,7 @@ export default function SpyScorecard() {
   return (
     <Panel title={title}>
       <div role="status" style={{ marginBottom: 12 }}>
-        <div style={{ fontSize: 18, fontWeight: 600, color: card.status === "unreliable" ? "var(--amber)" : "var(--ink)" }}>{v.title}</div>
+        <div style={{ fontSize: 18, fontWeight: 600, color: v.title === "No verdict" ? "var(--amber)" : "var(--ink)" }}>{v.title}</div>
         <p style={note}>{v.why}</p>
       </div>
       {card.desk && card.spy && card.curve && (
@@ -97,7 +99,8 @@ export default function SpyScorecard() {
           </div>
           <p style={{ ...note, marginTop: 10 }}>
             {day(card.first_day!)} to {day(card.last_day!)}. Both sides start with ${card.base.toLocaleString("en-US")}. {name} is the change in the measured
-            account value, so open positions and costs are included, and so is any interest on idle cash. SPY includes dividends.
+            account value, so open positions and costs are included. SPY includes dividends.
+            {card.interest_up_to ? ` Up to $${Math.round(card.interest_up_to).toLocaleString("en-US")} of the ${name} result could be interest on money it does not use.` : ""}
             {gaps && ` Gaps: ${gaps}.`}
           </p>
           <details style={{ marginTop: 6 }}>
