@@ -21,10 +21,12 @@ export type Exit = {
 
 const NONE: Exit = { stop: null, target: null, stopDistance: null };
 
+/** Orders that can still close this stock position: same stock (never an option on it), closing side, with shares left to fill. */
 function closingOrders(p: Position, book: OrderBook | null | undefined): RestingOrder[] {
   if (p.asset_type !== "equity" || !finite(p.quantity) || p.quantity === 0 || !coverageIsReliable(book)) return [];
   const side = p.quantity > 0 ? "SELL" : "BUY";
-  return (book!.orders ?? []).filter((o) => upper(o.symbol) === upper(p.symbol || p.underlying) && upper(o.action) === side);
+  return (book!.orders ?? []).filter((o) => upper(o.sec_type) === "STK"
+    && upper(o.symbol) === upper(p.symbol || p.underlying) && upper(o.action) === side && finite(o.remaining) && o.remaining > 0);
 }
 
 const stopsOf = (orders: RestingOrder[]) => orders.filter((o) => o.is_protective && finite(o.stop_price));
@@ -48,10 +50,10 @@ export function resultIfAllStopped(positions: Position[], book: OrderBook | null
   for (const p of positions) {
     const entry = finite(p.avg_cost) && p.avg_cost > 0 ? p.avg_cost : p.credit_received;
     const stops = stopsOf(closingOrders(p, book));
-    const covered = stops.reduce((sum, o) => sum + (finite(o.quantity) ? o.quantity : NaN), 0);
+    const covered = stops.reduce((sum, o) => sum + o.remaining!, 0);
     if (!finite(entry) || entry <= 0 || !stops.length || covered !== Math.abs(p.quantity!)) return null;
     const side = p.quantity! > 0 ? 1 : -1;
-    for (const o of stops) total += side * (o.stop_price! - entry) * o.quantity!;
+    for (const o of stops) total += side * (o.stop_price! - entry) * o.remaining!;
   }
   return total;
 }

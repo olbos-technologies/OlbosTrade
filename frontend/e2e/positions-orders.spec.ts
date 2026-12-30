@@ -14,8 +14,8 @@ const BOOK = {
   available: true, source: "refreshed", unprotected_is_reliable: true,
   positions_without_stop: [{ ticker: "FER" }], app_client_id: 2,
   orders: [
-    { order_id: 1, symbol: "AMZN", action: "SELL", order_type: "STP", quantity: 12, stop_price: 243.82, status: "PreSubmitted", is_protective: true, placed_by: "this_app", client_id: 2 },
-    { order_id: 2, symbol: "XYZ", action: "BUY", order_type: "LMT", quantity: 5, limit_price: 10, status: "Submitted", placed_by: "other_api_client", client_id: 7 },
+    { order_id: 1, symbol: "AMZN", sec_type: "STK", action: "SELL", order_type: "STP", quantity: 12, remaining: 12, stop_price: 243.82, status: "PreSubmitted", is_protective: true, placed_by: "this_app", client_id: 2 },
+    { order_id: 2, symbol: "XYZ", sec_type: "STK", action: "BUY", order_type: "LMT", quantity: 5, remaining: 5, limit_price: 10, status: "Submitted", placed_by: "other_api_client", client_id: 7 },
   ],
 };
 
@@ -63,10 +63,10 @@ const HELD = [
 const HELD_BOOK = {
   available: true, source: "refreshed", unprotected_is_reliable: true, positions_without_stop: [], app_client_id: 2,
   orders: [
-    { order_id: 1, symbol: "MU", action: "SELL", order_type: "STP", quantity: 12, stop_price: 665, status: "PreSubmitted", is_protective: true, placed_by: "this_app" },
-    { order_id: 2, symbol: "MU", action: "SELL", order_type: "LMT", quantity: 12, limit_price: 1000, status: "Submitted", placed_by: "this_app" },
-    { order_id: 3, symbol: "ASML", action: "BUY", order_type: "STP", quantity: 7, stop_price: 1400, status: "PreSubmitted", is_protective: true, placed_by: "this_app" },
-    { order_id: 4, symbol: "ASML", action: "BUY", order_type: "LMT", quantity: 7, limit_price: 1000, status: "Submitted", placed_by: "this_app" },
+    { order_id: 1, symbol: "MU", sec_type: "STK", action: "SELL", order_type: "STP", quantity: 12, remaining: 12, stop_price: 665, status: "PreSubmitted", is_protective: true, placed_by: "this_app" },
+    { order_id: 2, symbol: "MU", sec_type: "STK", action: "SELL", order_type: "LMT", quantity: 12, remaining: 12, limit_price: 1000, status: "Submitted", placed_by: "this_app" },
+    { order_id: 3, symbol: "ASML", sec_type: "STK", action: "BUY", order_type: "STP", quantity: 7, remaining: 7, stop_price: 1400, status: "PreSubmitted", is_protective: true, placed_by: "this_app" },
+    { order_id: 4, symbol: "ASML", sec_type: "STK", action: "BUY", order_type: "LMT", quantity: 7, remaining: 7, limit_price: 1000, status: "Submitted", placed_by: "this_app" },
   ],
 };
 

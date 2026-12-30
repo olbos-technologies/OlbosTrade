@@ -12,9 +12,13 @@
 export type RestingOrder = {
   order_id: number;
   symbol: string;
+  /** The broker's instrument type: STK, OPT, BAG... `symbol` is the underlying for options too. */
+  sec_type?: string | null;
   action?: string;
   order_type?: string;
+  /** Original size. `remaining` is what can still fill. */
   quantity?: number;
+  remaining?: number;
   limit_price?: number | null;
   stop_price?: number | null;
   status?: string;
