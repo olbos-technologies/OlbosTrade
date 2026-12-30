@@ -85,13 +85,19 @@ def main():
         runtime=None
         runtime_socket=p/"containerd.sock"
         sink=None
+        def answers(command):
+            """Whether a starting daemon replies yet. A slow reply means not yet: the caller asks again, and gives up by itself."""
+            try:
+                return subprocess.run(command,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0
+            except subprocess.TimeoutExpired:
+                return False
         def start():
             nonlocal daemon, runtime
             runtime=subprocess.Popen(["containerd","--address",str(runtime_socket),"--root",str(p/"containerd-root"),"--state",str(p/"containerd-state"),"--config","/dev/null"],stdout=daemonlog,stderr=subprocess.STDOUT,env=env)
             for _ in range(60):
                 if runtime.poll() is not None:
                     raise RuntimeError("private containerd failed")
-                if runtime_socket.exists() and subprocess.run(["ctr","--address",str(runtime_socket),"version"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0:
+                if runtime_socket.exists() and answers(["ctr","--address",str(runtime_socket),"version"]):
                     break
                 time.sleep(.5)
             else:
@@ -102,7 +108,7 @@ def main():
             for _ in range(60):
                 if daemon.poll() is not None:
                     raise RuntimeError("isolated daemon failed")
-                if sock.exists() and subprocess.run(["docker","--host","unix://"+str(sock),"info"],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0:
+                if sock.exists() and answers(["docker","--host","unix://"+str(sock),"info"]):
                     return
                 time.sleep(.5)
             raise RuntimeError("isolated daemon not ready")
