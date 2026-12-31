@@ -21,6 +21,8 @@ VIS = dict(paper_visibility_max_daily_loss_pct=0.02, paper_visibility_max_weekly
 
 
 class _FakeDB:
+    pnl = 0
+
     async def __aenter__(self):
         return self
 
@@ -29,7 +31,7 @@ class _FakeDB:
 
     async def execute(self, *_a, **_k):
         r = MagicMock()
-        r.scalar.return_value = 0
+        r.scalar.return_value = self.pnl
         r.scalars.return_value.all.return_value = []
         return r
 
@@ -85,3 +87,14 @@ async def test_the_strip_and_the_engine_never_disagree(visibility):
         engine = GuardrailEngine()
     assert state["max_daily_loss_pct"] == engine.max_daily_loss_pct
     assert state["max_weekly_loss_pct"] == engine.max_weekly_loss_pct
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pnl, used", [(-500, 0.02), (500, 0.0), (0, 0.0)])
+async def test_the_daily_loss_is_a_size_never_a_signed_ratio(pnl, used, monkeypatch):
+    """The dashboard's status strip reads this as the size of the loss. The guardrail status uses the same name for a signed
+    ratio; the strip once assumed that sign here too, and showed a full risk budget on every losing day."""
+    monkeypatch.setattr(_FakeDB, "pnl", pnl)
+    monkeypatch.setattr(settings, "starting_capital", 25_000.0)
+    state = await _state(visibility=False)
+    assert state["daily_loss_pct"] == used and state["daily_pnl"] == pnl

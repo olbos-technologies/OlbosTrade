@@ -20,7 +20,7 @@ async function mockWorkspace(page: Page, populatedRisk = false, journalFailure =
     '/api/analytics/signal-score-impact': {},
   };
   if(populatedRisk) Object.assign(data, {
-    '/api/risk/portfolio-state': {state:{account_value:25000,daily_pnl:-125,open_positions:2,daily_loss_pct:-.005,max_daily_loss_pct:.02}},
+    '/api/risk/portfolio-state': {state:{account_value:25000,daily_pnl:-125,open_positions:2,daily_loss_pct:.005,max_daily_loss_pct:.02}},
     '/api/guardrails/status': {trading_allowed:false,daily_loss_pct:-.005,weekly_loss_pct:-.01,monthly_loss_pct:-.015,drawdown_pct:.02,trades_today:1,consecutive_losses:1},
   });
   await page.route('**/api/**', route => {

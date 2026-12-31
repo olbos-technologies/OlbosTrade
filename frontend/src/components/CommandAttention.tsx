@@ -5,7 +5,9 @@ import "../pages/markets/Markets.css";
 export function riskWarnings(guard: any, state: any): string[] {
   const result:string[]=[];
   for(const period of ["daily","weekly"]) {
-    const raw=guard?.[period+"_loss_pct"] ?? state?.[period+"_loss_pct"];
+    // Signed from the guardrails (a loss is negative); the size of the loss from portfolio-state.
+    const size=state?.[period+"_loss_pct"];
+    const raw=guard?.[period+"_loss_pct"] ?? (typeof size==="number" ? -Math.abs(size) : size);
     const limit=guard?.["max_"+period+"_loss_pct"] ?? state?.["max_"+period+"_loss_pct"];
     if(typeof raw==="number" && Number.isFinite(raw) && typeof limit==="number" && limit>0 &&
        Math.max(0,-raw)>=limit) result.push(`${period==="daily"?"Daily":"Weekly"} loss limit exceeded: ${(Math.max(0,-raw)*100).toFixed(1)}% / ${(limit*100).toFixed(1)}%.`);

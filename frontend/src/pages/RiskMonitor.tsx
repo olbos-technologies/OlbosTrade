@@ -6,6 +6,8 @@ import { api, getOperatorApiKey, setOperatorApiKey } from "../api/client";
 import HoldToConfirmButton from "../components/HoldToConfirmButton";
 import RotationReviewPanel, { RotationReviewEntry } from "../components/RotationReviewPanel";
 import { Panel, Button, StatTile } from "../components/ui";
+import PortfolioGreeks from "../components/PortfolioGreeks";
+import { accountFigure, wholeDollars } from "../utils/accountState";
 import { guardrailCap, guardrailCapPct } from "../utils/guardrailCap";
 
 interface MarginInfo {
@@ -351,8 +353,8 @@ export default function RiskMonitor() {
     );
   };
 
-  const Stat = ({ label, value, color }: any) => (
-    <StatTile variant="divider" size="default" label={label} value={value} tone={color} />
+  const Stat = ({ label, value, color, sub }: any) => (
+    <StatTile variant="divider" size="default" label={label} value={value} tone={color} sub={sub} />
   );
 
   // daily/weekly/monthly_loss_pct are signed P&L ratios (positive on a gain
@@ -364,12 +366,9 @@ export default function RiskMonitor() {
   const daily_loss = lossPercent(guardrailStatus?.daily_loss_pct);
   const weekly_loss = lossPercent(guardrailStatus?.weekly_loss_pct);
   const monthly_loss = lossPercent(guardrailStatus?.monthly_loss_pct);
-  // riskState comes from /api/risk/portfolio-state → response.state (IBKR account + DB P&L windows).
-  // Never fall back to a fabricated value — see Dashboard.tsx's pvDisplay
-  // for the same principle applied to the same underlying data.
-  const pvAvailable = finite(riskState?.state?.account_value) || finite(riskState?.portfolio_value);
-  const pv          = riskState?.state?.account_value ?? riskState?.portfolio_value ?? 0;
-  const pvDisplay   = pvAvailable ? `$${(pv/1000).toFixed(2)}k` : (portfolioStateError ? "UNAVAILABLE" : "—");
+  // Never show the server's stand-in (the configured starting capital) as if it were the account.
+  const account = accountFigure(riskState?.state);
+  const accountText = account ? wholeDollars(account.desk) : riskState || portfolioStateError ? "UNAVAILABLE" : "—";
   const daily_pnl = riskState?.state?.daily_pnl;
 
   return (
@@ -377,7 +376,9 @@ export default function RiskMonitor() {
 
       {/* Header stats */}
       <div className="instrument-stat-strip workspace-stat-grid" style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", marginBottom: 16 }}>
-        <Stat label="Portfolio Value" value={pvDisplay} color="var(--cyan)" />
+        <Stat label={account?.capped ? "Trading capital (limited)" : "Portfolio Value"} value={accountText}
+          color={account ? "var(--cyan)" : "var(--amber)"}
+          sub={account?.capped ? `IBKR account: ${wholeDollars(account.live!)}` : account || !riskState ? undefined : "The broker could not be read"} />
         <Stat label="Daily P&L"
           value={finite(daily_pnl) ? `${daily_pnl < 0 ? "−" : gainSign(daily_pnl, 0)}$${Math.abs(daily_pnl).toFixed(0)}` : "Unavailable"}
           color={!finite(daily_pnl) ? "var(--amber)" : pnlColor(daily_pnl)} />
@@ -430,23 +431,7 @@ export default function RiskMonitor() {
           </Section>
         </div>
         <div>
-          <Section title="Portfolio Greeks">
-            {[
-              { label: "Net Delta",  val: (riskState?.net_delta || 0).toFixed(4), warn: 0.30 },
-              { label: "Net Gamma",  val: (riskState?.net_gamma || 0).toFixed(4), warn: null },
-              { label: "Net Vega",   val: (riskState?.net_vega  || 0).toFixed(4), warn: null },
-              { label: "Net Theta",  val: (riskState?.net_theta || 0).toFixed(4), warn: null },
-            ].map(g => (
-              <div key={g.label} style={{
-                padding: "14px 16px",
-                borderBottom: "1px solid var(--line-dim)",
-                display: "flex", justifyContent: "space-between", alignItems: "center",
-              }}>
-                <span className="kicker">{g.label}</span>
-                <span style={{ fontFamily: "var(--mono)", fontSize: 14, color: "var(--ink)" }}>{g.val}</span>
-              </div>
-            ))}
-          </Section>
+          <div style={{ marginBottom: 16 }}><PortfolioGreeks /></div>
           <Section title="Reconciliation">
             {recon ? (
               <div style={{ padding: "12px 16px", fontFamily: "var(--mono)", fontSize: 12 }}>

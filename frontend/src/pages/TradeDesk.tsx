@@ -381,26 +381,32 @@ function ApprovalsQueue() {
 function PnLBreakdown() {
   const [trades, setTrades]   = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sort, setSort]       = useState<"date"|"pnl"|"commission">("date");
+  const [total, setTotal]     = useState<number | null>(null);
+  const [failed, setFailed]   = useState(false);
+  const [sort, setSort]       = useState<"date"|"pnl">("date");
 
   useEffect(() => {
     setLoading(true);
-    (api.getTradeHistory() as any)
-      .then((h: any) => setTrades(h.trades || []))
+    (api.getTradeHistory({ limit: 500 }) as any)
+      .then((h: any) => {
+        setFailed(Boolean(h.error) || !Array.isArray(h.trades));
+        setTrades(h.trades || []);
+        setTotal(typeof h.total === "number" ? h.total : null);
+      })
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, []);
 
   const closed    = trades.filter((t: any) => t.status === "closed");
-  const totalPnl  = closed.reduce((s: number, t: any) => s + (t.pnl || 0), 0);
-  const totalComm = closed.reduce((s: number, t: any) => s + (t.commission_paid || 1.30), 0);
-  const totalSlip = closed.reduce((s: number, t: any) => s + Math.abs((t.credit_received || 0) * 100 * 0.15), 0);
-  const grossPnl  = totalPnl + totalComm + totalSlip;
-  const wins      = closed.filter((t: any) => (t.pnl || 0) > 0);
-  const losses    = closed.filter((t: any) => (t.pnl || 0) < 0);
+  // A close with no known exit price has no P&L. It is counted, never added as $0.
+  const known     = closed.filter((t: any) => typeof t.pnl === "number");
+  const unknown   = closed.length - known.length;
+  const totalPnl  = known.length ? known.reduce((s: number, t: any) => s + t.pnl, 0) : null;
+  const wins      = known.filter((t: any) => t.pnl > 0);
+  const losses    = known.filter((t: any) => t.pnl < 0);
 
   const sorted = [...trades].sort((a: any, b: any) => {
-    if (sort === "pnl")        return (b.pnl || 0) - (a.pnl || 0);
-    if (sort === "commission") return (b.commission_paid || 0) - (a.commission_paid || 0);
+    if (sort === "pnl") return (b.pnl ?? -Infinity) === (a.pnl ?? -Infinity) ? 0 : (b.pnl ?? -Infinity) - (a.pnl ?? -Infinity);
     return new Date(b.entry_date || 0).getTime() - new Date(a.entry_date || 0).getTime();
   });
 
@@ -415,33 +421,25 @@ function PnLBreakdown() {
     <div style={{ padding: 16, overflowY: "auto", height: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
         <span className="panel-title">Trade Execution Summary</span>
-        <Badge text="COMMISSIONS + SLIPPAGE INCLUDED" color="var(--amber)" />
       </div>
 
       <div className="instrument-stat-strip" style={{ display: "flex", gap: 0, marginBottom: 16 }}>
-        <StatBox label="Net P&L"         value={`${gainSign(totalPnl)}$${totalPnl.toFixed(2)}`}  color={pnlColor(totalPnl)} />
-        <StatBox label="Gross P&L"       value={`$${grossPnl.toFixed(2)}`}    color="var(--ink)" />
-        <StatBox label="Commission Drag" value={`-$${totalComm.toFixed(2)}`}  color="var(--amber)" />
-        <StatBox label="Est. Slippage"   value={`-$${totalSlip.toFixed(2)}`}  color="var(--amber)" />
-        <StatBox label="Closed Trades"   value={String(closed.length)}        color="var(--ink)" />
-        <StatBox label="Win / Loss"      value={`${wins.length} / ${losses.length}`} color="var(--ink)" />
+        <StatBox label="P&L"           value={failed ? "Unavailable" : fmtDollars(totalPnl, 2)} color={pnlColor(totalPnl)} />
+        <StatBox label="Closed Trades" value={failed ? "—" : String(closed.length)} />
+        <StatBox label="Win / Loss"    value={failed ? "—" : `${wins.length} / ${losses.length}`} />
       </div>
 
-      <div className="instrument-card" style={{
-        fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-dim)",
-        padding: "8px 12px", marginBottom: 14,
-        lineHeight: 1.7,
-      }}>
-        Commission: $0.65/contract · $1.30 per spread (IBKR standard) ·
-        Slippage: VIX-adjusted est. ~15% of bid-ask spread at VIX 17, widens at higher VIX ·
-        Switch broker to LIVE when ready to trade real capital.
+      <div className="instrument-card" style={{ fontSize: 12, color: "var(--ink-dim)", padding: "8px 12px", marginBottom: 14, lineHeight: 1.6 }}>
+        Commission and slippage are not recorded for these trades, so they are not shown.
+        {unknown > 0 && ` ${unknown} closed trade${unknown === 1 ? " has" : "s have"} no known P&L and ${unknown === 1 ? "is" : "are"} left out of the total.`}
+        {total !== null && total > trades.length && ` Showing the latest ${trades.length} of ${total} trades.`}
       </div>
 
       <div style={{ display: "flex", gap: 1, marginBottom: 12 }}>
-        {(["date","pnl","commission"] as const).map(s => (
+        {(["date","pnl"] as const).map(s => (
           <Button selector key={s} active={sort === s}
             style={{ borderRadius: 0, fontSize: 12 }} onClick={() => setSort(s)}>
-            SORT: {s === "commission" ? "COMMISSION" : s.toUpperCase()}
+            SORT: {s === "pnl" ? "P&L" : "DATE"}
           </Button>
         ))}
       </div>
@@ -450,20 +448,18 @@ function PnLBreakdown() {
         <div style={{ textAlign: "center", padding: 40, fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 12 }}>LOADING...</div>
       ) : sorted.length === 0 ? (
         <div style={{ textAlign: "center", padding: 40, fontFamily: "var(--mono)", color: "var(--ink-faint)", fontSize: 12 }}>
-          No closed trades yet — P&L breakdown appears after the first trade closes
+          {failed ? "Trade history unavailable" : "No closed trades yet — P&L breakdown appears after the first trade closes"}
         </div>
       ) : (
         <table className="t-table">
           <thead><tr>
-            {["Symbol","Strategy","Entry","Exit","Hold","Credit","Net P&L","MFE","MAE","Capture","Commission","Slip Est.","Exit Reason"].map(h => (
+            {["Symbol","Strategy","Entry","Exit","Hold","Entry Price","P&L","MFE","MAE","Capture","Exit Reason"].map(h => (
               <HintedTh key={h} label={h} />
             ))}
           </tr></thead>
           <tbody>
             {sorted.map((t: any, i: number) => {
-              const pnl  = t.pnl || 0;
-              const comm = t.commission_paid || 1.30;
-              const slip = Math.abs((t.credit_received || 0) * 100 * 0.15);
+              const pnl = t.status === "closed" ? t.pnl : null;
               return (
                 <tr key={i}>
                   <td className="mono" style={{ color: "var(--ink)" }}>{t.underlying || t.symbol || "—"}</td>
@@ -473,13 +469,11 @@ function PnLBreakdown() {
                   <td className="mono">{t.hold_days != null ? `${t.hold_days}d` : "—"}</td>
                   <td className="mono">${(t.credit_received || 0).toFixed(2)}</td>
                   <td className="mono" style={{ color: pnlColor(pnl), fontWeight: 600 }}>
-                    {gainSign(pnl)}${pnl.toFixed(2)}
+                    {fmtDollars(pnl, 2)}
                   </td>
                   <td className="mono" style={{ color: "var(--green)" }}>{fmtDollars(t.mfe_pnl, 2)}</td>
                   <td className="mono" style={{ color: "var(--red)" }}>{fmtDollars(t.mae_pnl, 2)}</td>
                   <td className="mono" style={{ color: "var(--amber)" }}>{fmtCapture(t.pnl_capture_pct)}</td>
-                  <td className="mono" style={{ color: "var(--amber)" }}>-${comm.toFixed(2)}</td>
-                  <td className="mono" style={{ color: "var(--amber)" }}>~-${slip.toFixed(2)}</td>
                   <td className="mono" style={{ color: "var(--ink-dim)", fontSize: 12 }}>{t.exit_reason?.replace(/_/g," ").toUpperCase() || "—"}</td>
                 </tr>
               );
@@ -751,7 +745,6 @@ export default function TradeDesk({
                     No trade history — run a cycle or wait for the next scan
                   </td></tr>
                 ) : trades.map((t: any, i: number) => {
-                  const pnl  = t.pnl || 0;
                   const days = holdDays(t.entry_date, t.exit_date);
                   return (
                     <tr key={i}>
@@ -767,8 +760,8 @@ export default function TradeDesk({
                       <td><Badge text={t.status?.toUpperCase() || "OPEN"}
                         color={t.status === "closed" ? "var(--green)" : "var(--cyan)"} /></td>
                       <td className="mono">${(t.credit_received || t.short_strike || 0).toFixed(2)}</td>
-                      <td className="mono" style={{ color: t.status === "open" ? "var(--ink-dim)" : pnlColor(pnl), fontWeight: pnl !== 0 ? 600 : 400 }}>
-                        {t.status === "open" ? "—" : pnl !== 0 ? `${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}` : "$0.00"}
+                      <td className="mono" style={{ color: t.status === "open" ? "var(--ink-dim)" : pnlColor(t.pnl), fontWeight: t.pnl ? 600 : 400 }}>
+                        {t.status === "open" ? "—" : fmtDollars(t.pnl, 2)}
                       </td>
                       <td className="mono" style={{ color: "var(--green)" }}>{fmtDollars(t.mfe_pnl, t.status === "open" ? 0 : 2)}</td>
                       <td className="mono" style={{ color: "var(--red)" }}>{fmtDollars(t.mae_pnl, t.status === "open" ? 0 : 2)}</td>

@@ -5,7 +5,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { pnlColor } from "../../utils/pnlTone";
+import { gainSign, pnlColor } from "../../utils/pnlTone";
 import { api } from "../../api/client";
 import { Badge } from "../../components/ui";
 
@@ -20,8 +20,8 @@ interface ReplayTrade {
   exit_date?: string | null;
   quantity?: number;
   credit_received?: number;
-  pnl?: number;
-  pnl_pct?: number;
+  pnl?: number | null;
+  pnl_pct?: number | null;
   mfe?: number | null;
   mae?: number | null;
   exit_reason?: string | null;
@@ -36,8 +36,7 @@ interface ReplayTrade {
 
 function fmtPnl(n: number | null | undefined) {
   if (n == null) return "—";
-  const sign = n >= 0 ? "+" : "";
-  return `${sign}$${n.toFixed(2)}`;
+  return `${n < 0 ? "-" : gainSign(n)}$${Math.abs(n).toFixed(2)}`;
 }
 
 function envLabel(trade: ReplayTrade, accountEnv: string): { text: string; color: string } {
@@ -193,7 +192,6 @@ export default function TradeReplay() {
               <tbody>
                 {trades.map((t) => {
                   const on = t.id === selectedId;
-                  const pnl = t.pnl ?? 0;
                   return (
                     <tr
                       key={t.id}
@@ -230,7 +228,7 @@ export default function TradeReplay() {
                       <td
                         className="mono"
                         style={{
-                          color: t.status === "open" ? "var(--ink-dim)" : pnlColor(pnl),
+                          color: t.status === "open" ? "var(--ink-dim)" : pnlColor(t.pnl),
                           fontWeight: 600,
                         }}
                       >

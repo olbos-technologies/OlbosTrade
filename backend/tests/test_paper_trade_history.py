@@ -123,3 +123,14 @@ async def test_history_empty_result_returns_cleanly():
         result = await get_trade_history(_CONN, limit=50, offset=0, status=None)
 
     assert result == {"trades": [], "total": 0, "offset": 0, "limit": 50}
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_pnl_is_null_and_a_flat_one_is_zero():
+    """NULL means no reliable exit price was found. Sent as 0 it read as a trade that broke even."""
+    when = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    unknown, flat = (_trade(status="closed", entry_date=when, exit_date=when) for _ in range(2))
+    flat.pnl = flat.pnl_pct = Decimal("0")
+    with patch("app.api.routes.paper_trade.AsyncSessionLocal", return_value=_session_for([unknown, flat])):
+        out = await get_trade_history(_CONN, limit=50, offset=0, status=None)
+    assert [(t["pnl"], t["pnl_pct"]) for t in out["trades"]] == [(None, None), (0.0, 0.0)]

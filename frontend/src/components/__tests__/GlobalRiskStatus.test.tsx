@@ -147,21 +147,20 @@ describe("GlobalRiskStatus", () => {
     mockBroker({ broker: "ibkr", paper_mode: true, status: "connected" });
     mockedApi.getExecutionMode.mockResolvedValue({ mode: "manual" });
     mockedApi.getTradeDeskKillSwitch.mockResolvedValue({ engaged: false });
-    // daily_loss_pct is a signed P&L ratio — negative here means an actual
-    // 0.5% loss, consuming half a percent of the 2% budget.
-    mockedApi.getPortfolioState.mockResolvedValue({ state: { daily_loss_pct: -0.005, max_daily_loss_pct: 0.02 } });
+    // This route sends the size of the loss: 0.005 is a 0.5% loss, half a percent of the 2% budget.
+    mockedApi.getPortfolioState.mockResolvedValue({ state: { daily_loss_pct: 0.005, max_daily_loss_pct: 0.02 } });
 
     render(<GlobalRiskStatus />);
     await waitFor(() => expect(screen.getByText("1.5%")).toBeInTheDocument());
+    expect(screen.getByText("0.5% / 2.0%")).toBeInTheDocument();
   });
 
   it("shows the full risk budget on a gain day, not a reduced one", async () => {
     mockBroker({ broker: "ibkr", paper_mode: true, status: "connected" });
     mockedApi.getExecutionMode.mockResolvedValue({ mode: "manual" });
     mockedApi.getTradeDeskKillSwitch.mockResolvedValue({ engaged: false });
-    // A positive daily_loss_pct is a gain — it must not eat into the
-    // displayed loss budget (the bug this fix addresses).
-    mockedApi.getPortfolioState.mockResolvedValue({ state: { daily_loss_pct: 0.005, max_daily_loss_pct: 0.02 } });
+    // On a gain the server sends 0 (pinned in test_risk_state_reports_enforced_limits.py).
+    mockedApi.getPortfolioState.mockResolvedValue({ state: { daily_pnl: 125, daily_loss_pct: 0, max_daily_loss_pct: 0.02 } });
 
     render(<GlobalRiskStatus />);
     await waitFor(() => expect(screen.getByText("2.0%")).toBeInTheDocument());

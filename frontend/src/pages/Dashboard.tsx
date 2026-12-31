@@ -241,15 +241,9 @@ function DesktopDashboard() {
   const managedPositions   = positions.filter((p: any) => p.tracked !== false);
   const untrackedPositions = positions.filter((p: any) => p.tracked === false);
 
-  // Never fall back to a fabricated portfolio value — a fake number here
-  // is indistinguishable from a real one and directly contradicts this
-  // app's own "never show a default that looks safe" principle. "—" means
-  // no data yet (still loading); "UNAVAILABLE" means the fetch actually
-  // failed and there's still no real value to show.
-  const pvAvailable = portfolio?.account_value != null || portfolio?.net_liquidation != null;
-  const pv = portfolio?.account_value ?? portfolio?.net_liquidation ?? 0;
-  const pvDisplay = pvAvailable ? `$${(pv / 1000).toFixed(2)}k` : (portfolioError ? "UNAVAILABLE" : "—");
-  const daily   = guardrailStatus?.daily_pnl   ?? portfolioState?.state?.daily_pnl   ?? portfolio?.total_pnl ?? 0;
+  // Without a position count the server had no Greeks to total and sent zeros.
+  const greeksKnown = typeof greeks?.position_count === "number" && !greeks.error;
+  const greek = (v: unknown, digits: number) => (greeksKnown && typeof v === "number" ? v.toFixed(digits) : "—");
   const weekly  = guardrailStatus?.weekly_pnl;
   const monthly = guardrailStatus?.monthly_pnl;
 
@@ -407,9 +401,9 @@ function DesktopDashboard() {
         <StatTile variant="divider" size="default" label="Buying Power" hint={hintFor("Buying Power")}
           value={portfolio?.buying_power != null ? `$${(portfolio.buying_power / 1000).toFixed(1)}k` : "—"} />
         <StatTile variant="divider" size="default" label="Net Delta" hint={hintFor("Net Delta")}
-          value={typeof greeks?.net_delta === "number" ? greeks.net_delta.toFixed(3) : "—"} />
+          value={greek(greeks?.net_delta, 3)} />
         <StatTile variant="divider" size="default" label="Net Theta (daily)" hint={hintFor("Net Theta (daily)")}
-          value={typeof greeks?.net_theta === "number" ? greeks.net_theta.toFixed(3) : "—"} tone="var(--cyan)" />
+          value={greek(greeks?.net_theta, 3)} tone="var(--cyan)" />
         <StatTile
           variant="divider" size="default"
           label="Managed positions" hint={hintFor("Open Positions")}
@@ -531,10 +525,9 @@ function DesktopDashboard() {
             </div>
             <div style={{ padding: "12px 14px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               {[
-                { label: "Δ DELTA", val: (greeks?.net_delta || 0).toFixed(4) },
-                { label: "Γ GAMMA", val: (greeks?.net_gamma || 0).toFixed(4) },
-                { label: "Θ THETA", val: (greeks?.net_theta || 0).toFixed(4) },
-                { label: "ν VEGA",  val: (greeks?.net_vega  || 0).toFixed(4) },
+                { label: "Δ DELTA", val: greek(greeks?.net_delta, 4) },
+                { label: "Θ THETA", val: greek(greeks?.net_theta, 4) },
+                { label: "ν VEGA",  val: greek(greeks?.net_vega, 4) },
               ].map(g => (
                 <div key={g.label} style={{ background: "var(--bg-3)", borderRadius: 4, padding: "8px 10px" }}>
                   <div className="kicker" style={{ marginBottom: 4 }}>{g.label}</div>

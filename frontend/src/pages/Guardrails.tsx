@@ -10,7 +10,8 @@ import { tint } from "../utils/tint";
 // on a gain day, negative on a loss day) — not always a loss despite the field
 // name. Format with an explicit sign and color so a gain doesn't read as red.
 function pnlPct(value: number | null | undefined): { text: string; color: string } {
-  const v = (value || 0) * 100;
+  if (typeof value !== "number") return { text: "—", color: pnlColor(value) };
+  const v = value * 100;
   const sign = v >= 0 ? "+" : "";
   return { text: `${sign}${v.toFixed(2)}%`, color: pnlColor(v) };
 }
@@ -99,15 +100,7 @@ export default function Guardrails() {
     ? activeMode.signal_threshold.toFixed(2)
     : guardrailStatus?.signal_threshold?.toFixed(2) ?? "0.65";
 
-  const activeLimits = {
-    dailyLoss: guardrailStatus?.max_daily_loss_pct ?? 0.02,
-    weeklyLoss: guardrailStatus?.max_weekly_loss_pct ?? 0.05,
-    monthlyLoss: guardrailStatus?.max_monthly_loss_pct ?? 0.10,
-    drawdown: guardrailStatus?.max_drawdown_pct ?? 0.15,
-    tradesPerDay: guardrailStatus?.max_trades_per_day ?? 3,
-    consecutiveLosses: guardrailStatus?.max_consecutive_losses ?? 3,
-    capitalThreshold: guardrailStatus?.capital_preservation_threshold ?? 0.85,
-  };
+  const limitPct = (v: unknown, digits: number) => (typeof v === "number" ? `${(v * 100).toFixed(digits)}%` : "—");
 
   // Color the mode badge
   const modeColor: Record<string, string> = {
@@ -144,41 +137,50 @@ export default function Guardrails() {
     }
   };
 
+  // The ratio is signed: only a loss counts against a loss limit. A value the server did not send is unverified, never OK.
+  const under = (value: unknown, limit: unknown, used: (v: number) => number = (v) => v) => {
+    const ok = typeof value === "number" && typeof limit === "number";
+    return { status: ok && used(value) < limit, unverified: !ok };
+  };
+  const loss = (v: number) => Math.max(0, -v);
+  const capital = guardrailStatus?.capital_pct_remaining, floor = guardrailStatus?.capital_preservation_threshold;
+
   const rules = [
     {
       label: "Max Daily Loss",
-      val: `${(activeLimits.dailyLoss * 100).toFixed(1)}%`,
-      status: Math.abs(guardrailStatus?.daily_loss_pct || 0) < activeLimits.dailyLoss,
+      val: limitPct(guardrailStatus?.max_daily_loss_pct, 1),
+      ...under(guardrailStatus?.daily_loss_pct, guardrailStatus?.max_daily_loss_pct, loss),
     },
     {
       label: "Max Weekly Loss",
-      val: `${(activeLimits.weeklyLoss * 100).toFixed(1)}%`,
-      status: Math.abs(guardrailStatus?.weekly_loss_pct || 0) < activeLimits.weeklyLoss,
+      val: limitPct(guardrailStatus?.max_weekly_loss_pct, 1),
+      ...under(guardrailStatus?.weekly_loss_pct, guardrailStatus?.max_weekly_loss_pct, loss),
     },
     {
       label: "Max Monthly Loss",
-      val: `${(activeLimits.monthlyLoss * 100).toFixed(1)}%`,
-      status: Math.abs(guardrailStatus?.monthly_loss_pct || 0) < activeLimits.monthlyLoss,
+      val: limitPct(guardrailStatus?.max_monthly_loss_pct, 1),
+      ...under(guardrailStatus?.monthly_loss_pct, guardrailStatus?.max_monthly_loss_pct, loss),
     },
     {
       label: "Max Drawdown",
-      val: `${(activeLimits.drawdown * 100).toFixed(1)}%`,
-      status: (guardrailStatus?.drawdown_pct || 0) < activeLimits.drawdown,
+      val: limitPct(guardrailStatus?.max_drawdown_pct, 1),
+      ...under(guardrailStatus?.drawdown_pct, guardrailStatus?.max_drawdown_pct),
     },
     {
       label: "Max Trades Per Day",
-      val: String(activeLimits.tradesPerDay),
-      status: (guardrailStatus?.trades_today || 0) < activeLimits.tradesPerDay,
+      val: String(guardrailStatus?.max_trades_per_day ?? "—"),
+      ...under(guardrailStatus?.trades_today, guardrailStatus?.max_trades_per_day),
     },
     {
       label: "Consecutive Losses",
-      val: String(activeLimits.consecutiveLosses),
-      status: (guardrailStatus?.consecutive_losses || 0) < activeLimits.consecutiveLosses,
+      val: String(guardrailStatus?.max_consecutive_losses ?? "—"),
+      ...under(guardrailStatus?.consecutive_losses, guardrailStatus?.max_consecutive_losses),
     },
     {
       label: "Capital Threshold",
-      val: `${(activeLimits.capitalThreshold * 100).toFixed(0)}%`,
-      status: (guardrailStatus?.capital_pct_remaining ?? 1) > activeLimits.capitalThreshold,
+      val: limitPct(guardrailStatus?.capital_preservation_threshold, 0),
+      status: typeof capital === "number" && typeof floor === "number" && capital > floor,
+      unverified: typeof capital !== "number" || typeof floor !== "number",
     },
     { label: "Kill Switch", val: killSwitchWord(killEngaged) ?? "UNVERIFIED", status: killEngaged === false, unverified: killEngaged === null },
   ];
@@ -272,10 +274,10 @@ export default function Guardrails() {
               <Panel padding={12} title="Current State">
                 <div className="workspace-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px 12px" }}>
                   {[
-                    { label: "Trades Today",       val: String(guardrailStatus?.trades_today || 0) },
-                    { label: "Consecutive Losses", val: String(guardrailStatus?.consecutive_losses || 0) },
+                    { label: "Trades Today",       val: String(guardrailStatus?.trades_today ?? "—") },
+                    { label: "Consecutive Losses", val: String(guardrailStatus?.consecutive_losses ?? "—") },
                     { label: "Cooling Off Until",  val: guardrailStatus?.cooling_off_until || "—" },
-                    { label: "Capital Remaining",  val: `${((guardrailStatus?.capital_pct_remaining || 1) * 100).toFixed(1)}%` },
+                    { label: "Capital Remaining",  val: limitPct(capital, 1) },
                     // Signed P&L %, not always a loss — label and color follow the
                     // actual sign instead of always reading "Loss" on a gain day.
                     { label: "Daily P&L",  val: pnlPct(guardrailStatus?.daily_loss_pct) },
