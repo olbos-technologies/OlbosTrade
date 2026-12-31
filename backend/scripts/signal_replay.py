@@ -208,6 +208,12 @@ def _repeat(k: dict, seen: dict, first: date, sessions: list[date]) -> str:
     return "repeat" if any(before <= d < k["day"] for d in seen[(k["ticker"], k["side"])]) else "new"
 
 
+def move(series: list[tuple], side: int, begin: int = 0, n: int = HOLD, price: float | None = None) -> float:
+    """From the open of session `begin` to `price` or the close of session n, dividends included, for someone on this side."""
+    (o, _, _, c, a), (_, _, _, cn, an) = series[begin], series[n - 1]
+    return side * (((cn if price is None else price) * an / cn) / (o * a / c) - 1)
+
+
 def follow(k: dict, snap: dict, seen: dict, first: date) -> dict | str:
     """Every version of one signal, or the reason it cannot be replayed."""
     sessions, bars, spy = snap["sessions"], snap["bars"].get(k["ticker"]), snap["bars"]["SPY"]
@@ -230,11 +236,7 @@ def follow(k: dict, snap: dict, seen: dict, first: date) -> dict | str:
     path, market = [bars[d] for d in window], [spy[d] for d in window]
 
     def result(n: int, price: float | None = None, begin: int = 0) -> dict:
-        """From the open of session `begin` to `price` or the close of session n, dividends included, for the stock and for SPY."""
-        def total(series: list[tuple], out: float) -> float:
-            (o, _, _, c, a), (_, _, _, cn, an) = series[begin], series[n - 1]
-            return side * ((out * an / cn) / (o * a / c) - 1)
-        stock, spy_move = total(path, path[n - 1][3] if price is None else price), total(market, market[n - 1][3])
+        stock, spy_move = move(path, side, begin, n, price), move(market, side, begin, n)
         return {"stock": stock, "market": spy_move, "excess": stock - spy_move - COST}
 
     entry, recorded = path[0][0], float(k["row"]["entry_price"])
