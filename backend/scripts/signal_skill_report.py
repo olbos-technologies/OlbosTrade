@@ -75,6 +75,8 @@ def results(rows: list[dict], spy: dict[date, float]) -> tuple[list[dict], Count
             dropped["no result recorded"] += 1
         elif r["exit_price"] is None or r["resolved_at"] is None or not float(r["entry_price"]) > 0 or _day(r["resolved_at"]) not in index:
             dropped["result incomplete"] += 1
+        elif not math.isfinite(float(r["exit_price"])):       # a blank bar from the price source, stored as NaN; one spoils every average
+            dropped["exit price is not a number"] += 1
         else:
             side = 1 if r["action"] == "BUY" else -1
             own = side * (float(r["exit_price"]) / float(r["entry_price"]) - 1) - COST
@@ -134,7 +136,7 @@ def report(rows: list[dict], spy: dict[date, float]) -> list[str]:
     say("left out: " + (", ".join(f"{k} {v}" for k, v in sorted(dropped.items())) or "none"))
     if not kept:
         return out + ["No signal old enough has a result, so there is nothing to measure."]
-    missing = dropped["no result recorded"] + dropped["result incomplete"]
+    missing = dropped["no result recorded"] + dropped["result incomplete"] + dropped["exit price is not a number"]
     unresolved = missing / (missing + len(kept))
     days = {k["day"] for k in kept}
     say(f"measured: {len(kept)} signals on {len(days)} days, {min(days)} to {max(days)}, {len({k['ticker'] for k in kept})} tickers")

@@ -53,6 +53,7 @@ clean.
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -378,8 +379,12 @@ def _resolve_one(row, hist, max_hold_days: int):
         bar_date = ts.date() if hasattr(ts, "date") else ts
         if bar_date <= entry_date:
             continue
-        days_elapsed += 1
         high, low, close = float(bar["High"]), float(bar["Low"]), float(bar["Close"])
+        # A blank bar from the price source is not a session: it cannot touch a stop or target, and expiring on one recorded an
+        # exit price of NaN. Skipped, the signal is judged on the next real bar, or stays open until there is one.
+        if not all(math.isfinite(v) for v in (high, low, close)):
+            continue
+        days_elapsed += 1
 
         if action == "BUY":
             fav, adv = (high - entry) / entry, (low - entry) / entry

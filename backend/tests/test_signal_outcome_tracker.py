@@ -637,3 +637,14 @@ async def test_a_duplicate_is_still_skipped_without_writing():
     assert result == "already-there"
     assert session.add.call_count == 0
     assert session.commit.await_count == 0
+
+
+def test_a_blank_bar_is_not_a_session_and_never_an_exit_price():
+    """Yahoo sometimes sends a day with no prices. Expiring on it stored an exit price of NaN."""
+    nan = float("nan")
+    row = _row(action="BUY", entry=100, stop=90, target=120)
+    blank_last = _bars([("2026-01-06", 102, 99, 101), ("2026-01-07", nan, nan, nan)])
+    assert _resolve_one(row, blank_last, max_hold_days=2) is None                       # stays open until there is a real bar
+    later = _bars([("2026-01-06", 102, 99, 101), ("2026-01-07", 103, 99, nan), ("2026-01-08", 104, 100, 103)])
+    status, exit_price, _at, days, *_exc = _resolve_one(row, later, max_hold_days=2)
+    assert (status, exit_price, days) == ("expired", 103, 2)
