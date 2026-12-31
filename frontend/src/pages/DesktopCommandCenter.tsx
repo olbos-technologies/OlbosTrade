@@ -12,8 +12,11 @@ import CapacityPanel, {readCapacity} from "../components/CapacityPanel";
 import "./DesktopCommandCenter.css";
 
 export const finiteNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
-type ClosedTrade = {status?: string; exit_date?: string; pnl?: number};
-export function closedPnlPoints(trades: ClosedTrade[]) {
+type ClosedTrade = {status?: string; exit_date?: string; pnl?: number | null};
+// The server sends null when no reliable exit price was found: a closed trade whose result is unknown, not a broken history.
+const unrecorded = (t: ClosedTrade) => t.pnl === null;
+export function closedPnlPoints(history: ClosedTrade[]) {
+  const trades=history.filter(t=>!unrecorded(t));
   if(trades.some(t => t.status !== "closed" || !finiteNumber(t.pnl) || !Number.isFinite(Date.parse(t.exit_date || "")))) throw new Error("Incomplete trade history");
   let cumulative=0;
   return [...trades].sort((a,b)=>Date.parse(a.exit_date!)-Date.parse(b.exit_date!)).map(t=>{
@@ -25,7 +28,7 @@ export function closedPnlPoints(trades: ClosedTrade[]) {
 const readHistory = async()=>{
   const d=await api.getTradeHistory({limit:500,status:"closed"}) as {trades:ClosedTrade[]};
   if(!Array.isArray(d?.trades)) throw new Error("History unavailable");
-  return closedPnlPoints(d.trades);
+  return {points:closedPnlPoints(d.trades),unrecorded:d.trades.filter(unrecorded).length};
 };
 const readBuyingPower = async()=>{
   const d=await json<{portfolio?:{buying_power?:number}}>("/api/paper-trade/portfolio");
@@ -63,9 +66,10 @@ export default function DesktopCommandCenter() {
   const loss=state?.daily_loss_pct, limit=state?.max_daily_loss_pct;
   const used=!state?.broker_error && finiteNumber(loss)&&loss>=0&&finiteNumber(limit)&&limit>0 ? loss/limit*100 : null;
   const warnings=riskWarnings(guard.value,state);
-  const latest=history.value?.[history.value.length-1]?.at;
+  const latest=history.value?.points[history.value.points.length-1]?.at;
   const days:Record<string,number>={"1W":7,"1M":30,"3M":90};
-  const points=history.value?.filter(p=>range==="ALL" || (latest!==undefined&&p.at>=latest-days[range]*86400000))??[];
+  const points=history.value?.points.filter(p=>range==="ALL" || (latest!==undefined&&p.at>=latest-days[range]*86400000))??[];
+  const leftOut=history.value?.unrecorded??0;
   const halted=kill.value?.engaged===true;
   const checked=(at:number|null,fresh:boolean)=>at&&fresh?`Read ${Math.max(0,Math.floor((now-at)/1000))}s ago`:"Unavailable or stale";
   const modeText=halted?"HALTED":mode.value?.mode.toUpperCase()||"UNVERIFIED";
@@ -84,8 +88,8 @@ export default function DesktopCommandCenter() {
       <section className="dc-panel dc-chart" aria-label={`${getBrand().shortName} closed-trade performance`}>
         <header><h2><i>01</i> {getBrand().shortName} closed-trade P&L</h2><div className="dc-ranges" role="group" aria-label="Performance range">{["1W","1M","3M","ALL"].map(r=><button key={r} aria-pressed={range===r} onClick={()=>setRange(r)}>{r}</button>)}</div></header>
         <div className="dc-chart-caption"><span>Cumulative realized P&L · up to 500 returned trades</span><strong style={{color:pnlTone(points[points.length-1]?.value)}}>{money(points[points.length-1]?.value,true)}</strong></div>
-        <div className="dc-chart-body">{history.value===null?<div className="dc-empty" role="status">{history.loading?"Loading trade history…":"Trade performance unavailable. Refresh to retry."}</div>:points.length===0?<div className="dc-empty">No closed trades in this range.</div>:<ResponsiveContainer width="100%" height="100%"><AreaChart data={points} margin={{top:16,right:24,bottom:8,left:16}}><CartesianGrid stroke="#23374e" strokeDasharray="3 5"/><XAxis dataKey="at" type="number" domain={["dataMin","dataMax"]} tickFormatter={n=>new Date(n).toLocaleDateString(undefined,{month:"short",day:"numeric"})} tick={{fill:"#adbed4",fontSize:12}}/><YAxis tick={{fill:"#adbed4",fontSize:12}} tickFormatter={n=>`$${n}`} width={70}/><Tooltip labelFormatter={n=>new Date(Number(n)).toLocaleString()} formatter={(v:number)=>[money(v,true),"Cumulative realized P&L"]} contentStyle={{background:"#101b29",border:"1px solid #2b4059",color:"#eef3fa"}}/><Area type="linear" dataKey="value" stroke="#39ce9a" fill="#39ce9a" fillOpacity={.1} isAnimationActive={false} dot={points.length===1}/></AreaChart></ResponsiveContainer>}</div>
-        <p className="dc-footnote">Trade history reconstruction, not broker account equity or intraday marks. Range buttons show recent dates within the returned history; cumulative values retain their history baseline.</p>
+        <div className="dc-chart-body">{history.value===null?<div className="dc-empty" role="status">{history.loading?"Loading trade history…":"Trade performance unavailable. Refresh to retry."}</div>:points.length===0?<div className="dc-empty">{leftOut?"No closed trades with a recorded P&L in this range.":"No closed trades in this range."}</div>:<ResponsiveContainer width="100%" height="100%"><AreaChart data={points} margin={{top:16,right:24,bottom:8,left:16}}><CartesianGrid stroke="#23374e" strokeDasharray="3 5"/><XAxis dataKey="at" type="number" domain={["dataMin","dataMax"]} tickFormatter={n=>new Date(n).toLocaleDateString(undefined,{month:"short",day:"numeric"})} tick={{fill:"#adbed4",fontSize:12}}/><YAxis tick={{fill:"#adbed4",fontSize:12}} tickFormatter={n=>`$${n}`} width={70}/><Tooltip labelFormatter={n=>new Date(Number(n)).toLocaleString()} formatter={(v:number)=>[money(v,true),"Cumulative realized P&L"]} contentStyle={{background:"#101b29",border:"1px solid #2b4059",color:"#eef3fa"}}/><Area type="linear" dataKey="value" stroke="#39ce9a" fill="#39ce9a" fillOpacity={.1} isAnimationActive={false} dot={points.length===1}/></AreaChart></ResponsiveContainer>}</div>
+        <p className="dc-footnote">{leftOut>0&&`${leftOut} closed ${leftOut===1?"trade has no recorded P&L and is":"trades have no recorded P&L and are"} left out. `}Trade history reconstruction, not broker account equity or intraday marks. Range buttons show recent dates within the returned history; cumulative values retain their history baseline.</p>
       </section>
       <section className="dc-panel dc-execution" aria-label="Execution status"><header><h2><i>02</i> Execution status</h2></header><div className="dc-execution-body"><small>ACTIVE MODE</small><div className="dc-mode"><strong>{modeText}</strong><span>{broker.value?`${broker.value.broker.toUpperCase()} · ${broker.value.paper_mode?"PAPER":"LIVE"}`:"BROKER UNAVAILABLE"}</span></div><p>{halted?"Trading halted. Verify broker positions and working orders.":!mode.value?"Execution mode could not be confirmed.":mode.value.mode==="manual"?"Signals only. No automated entries.":mode.value.mode==="copilot"?"Trades require approval before submission.":"Automatic execution enabled within existing controls."}</p><dl>
         <div><dt>Broker connection</dt><dd>{broker.value?.status.toUpperCase()||"UNVERIFIED"}</dd></div>

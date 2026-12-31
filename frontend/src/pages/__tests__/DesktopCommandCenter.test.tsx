@@ -26,6 +26,22 @@ describe('Desktop performance truth',()=>{
   expect(()=>closedPnlPoints([{status:'open',exit_date:'2026-10-01',pnl:0}])).toThrow();
   expect(closedPnlPoints([])).toEqual([]);
  });
+ it('draws the chart without a closed trade whose result was never recorded, and says so',async()=>{
+  vi.stubGlobal('ResizeObserver',class{observe(){}unobserve(){}disconnect(){}});     // the chart needs it and jsdom has none
+  const closed=(exit_date:string,pnl:number|null)=>({status:'closed',exit_date,pnl});
+  expect(closedPnlPoints([closed('2026-10-01',50),closed('2026-10-02',null),closed('2026-10-03',-80)]).map(p=>p.value)).toEqual([50,-30]);
+  vi.mocked(api.getTradeHistory).mockResolvedValue({trades:[closed('2026-10-01',50),closed('2026-10-02',null),closed('2026-10-03',-80)]});
+  render(<DesktopCommandCenter/>);
+  expect(await screen.findByText(/1 closed trade has no recorded P&L and is left out/)).toBeInTheDocument();
+  expect(screen.queryByText('Trade performance unavailable. Refresh to retry.')).not.toBeInTheDocument();
+  expect(screen.getByText('−$30.00')).toBeInTheDocument();
+ });
+ it('does not say there were no closed trades when none has a recorded result',async()=>{
+  vi.mocked(api.getTradeHistory).mockResolvedValue({trades:[{status:'closed',exit_date:'2026-10-01',pnl:null},{status:'closed',exit_date:'2026-10-02',pnl:null}]});
+  render(<DesktopCommandCenter/>);
+  expect(await screen.findByText('No closed trades with a recorded P&L in this range.')).toBeInTheDocument();
+  expect(screen.getByText(/2 closed trades have no recorded P&L and are left out/)).toBeInTheDocument();
+ });
  it('shows unavailable coverage and risk budget without a false zero meter',async()=>{
   const {container}=render(<DesktopCommandCenter/>);
   expect(await screen.findByText('$124,532.88')).toBeInTheDocument();
