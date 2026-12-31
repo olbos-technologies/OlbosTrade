@@ -27,12 +27,14 @@ Why it came out that way (ML-1, exploratory)
 
   Prints the report above unchanged, then splits its number by direction, outcome, confidence and so on. Every split uses the report's own
   weights (signals into days, days into periods, periods into the result), so each one adds up to the result, and the script fails if not.
+  The fingerprints identify the rows and prices used. They cannot bring them back: outcomes are still being filled in.
   It describes the past. It tests nothing: many groups are shown, some will look good or bad by luck, and no verdict changes because of them.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import sys
@@ -62,7 +64,7 @@ SQL = """
 """
 # The same signals, with what is known about each one.
 DIAGNOSTIC_SQL = SQL.replace("generated_at, resolved_at\n", """generated_at, resolved_at,
-           stop_price, target_price, days_to_resolve, max_favorable_pct, max_adverse_pct, mfe_full_pct, mae_full_pct, full_window_days,
+           id, stop_price, target_price, days_to_resolve, max_favorable_pct, max_adverse_pct, mfe_full_pct, mae_full_pct, full_window_days,
            rsi, macd, bb_pct_b, volume_ratio, atr, regime, signal_engine_version
 """)
 COUNT_SQL = "SELECT count(*) FROM signal_outcomes WHERE asset_type = 'equity' AND action IN ('BUY', 'SELL')"
@@ -204,6 +206,17 @@ def report(rows: list[dict], spy: dict[date, float]) -> list[str]:
 NY = ZoneInfo("America/New_York")
 UNKNOWN = "not recorded"
 METADATA = ("regime", "signal_engine_version", "rsi", "macd", "bb_pct_b", "volume_ratio", "atr")
+ESTIMATOR_VERSION = "1"            # raise when the sample, the weights, the cost, the benchmark or the verdict rules change
+UNITS = {"return, benchmark, excess, gap, result bands": "fraction, 0.01 is 1%", "*_bps": "basis points of the reported average", "weight, share, coverage, rate": "fraction of 1",
+         "*_in_atr": "multiples of ATR", "*_in_r, result_in_r": "multiples of the stop distance", "days_to_outcome": "sessions", "mfe, mae": "fraction of the entry price"}
+UNANSWERED = (
+    "Whether the stocks chosen, the moment of entry or the exit rules cause the result. That needs the same signals replayed on frozen prices (PR 2).",
+    "Whether a wider stop or another target would have done better. The best and worst moves do not say which came first.",
+    "How signals below the recording threshold, or HOLD, would have done. They were never recorded.",
+    "What a real order would have got. Barrier prices are recorded, not fills, and gaps, borrow fees and real costs are not known.",
+    "What yesterday's report would say about today's rows. Outcomes keep being filled in, so an older result needs its own saved rows to repeat.",
+)
+AUTHORITY = "Every group here is exploratory. A good result grants no permission to trade, change a setting or make a claim."
 COST_SCENARIOS = (0.0, 0.0005, 0.0010, 0.0020, 0.0030)
 PRICED_EARLY = ("evening before", "before the open")
 TOLERANCE_BPS = 1e-6
@@ -287,18 +300,24 @@ def _group(name: str, part: list[dict]) -> dict:
 
     def average(field: str) -> float | None:
         return math.fsum(k["w"] * k[field] for k in part) / total if total else None
+
+    def bps(value) -> float:
+        return 1e4 * math.fsum(k["w"] * value(k) for k in part)
     return {"group": name, "signals": len(part), "trading_days": len({k["day"] for k in part}), "periods": len(periods), "periods_behind": behind,
             "weight": total, "return": average("own"), "benchmark": average("market"), "excess": average("excess"),
-            "contribution_bps": 1e4 * math.fsum(k["w"] * k["excess"] for k in part), "per_signal_excess": _mean([k["excess"] for k in part])}
+            "contribution_bps": bps(lambda k: k["excess"]), "stock_bps": bps(lambda k: k["own"] + COST), "spy_bps": bps(lambda k: k["market"]), "cost_bps": bps(lambda k: COST),
+            "per_signal_excess": _mean([k["excess"] for k in part])}
 
 
 def _confidence_group(k: dict, cuts: tuple[float, float]) -> str:
     return "1 low" if k["confidence"] <= cuts[0] else "3 high" if k["confidence"] > cuts[1] else "2 middle"
 
 
-def attribution(kept: list[dict], cuts: tuple[float, float]) -> dict:
-    splits = {
-        "direction": lambda k: k["side"], "outcome": lambda k: k["status"], "confidence": lambda k: _confidence_group(k, cuts),
+def attribution(kept: list[dict], cuts: tuple[float, float] | None) -> dict:
+    splits = {"direction_and_outcome": lambda k: f"{k['side']} {k['status']}", "direction": lambda k: k["side"], "outcome": lambda k: k["status"]}
+    if cuts:
+        splits["confidence"] = lambda k: _confidence_group(k, cuts)
+    splits |= {
         "regime": lambda k: k["row"]["regime"] or UNKNOWN, "month": lambda k: k["day"].strftime("%Y-%m"),
         "engine_version": lambda k: k["row"]["signal_engine_version"] or UNKNOWN,
         "stop_distance": lambda k: _atr_band(k["geometry"]["stop_atr"]), "target_distance": lambda k: _atr_band(k["geometry"]["target_atr"]),
@@ -306,16 +325,13 @@ def attribution(kept: list[dict], cuts: tuple[float, float]) -> dict:
     }
     overall = _group("all", kept)
     official = interval(daily(kept)[0])
-
-    def part_bps(value) -> float | None:
-        return 1e4 * math.fsum(k["w"] * value(k) for k in kept) if overall["weight"] else None
     return {
         "overall": overall,
         "signals_without_weight": sum(not k["w"] for k in kept),
-        "components_bps": {"stock_move": part_bps(lambda k: k["own"] + COST), "cost": part_bps(lambda k: COST), "benchmark": part_bps(lambda k: k["market"])},
+        "components_bps": {"stock_move": overall["stock_bps"], "cost": overall["cost_bps"], "benchmark": overall["spy_bps"]} if overall["weight"] else dict.fromkeys(("stock_move", "cost", "benchmark")),
         "cost_scenarios": [{"round_trip_bps": c * 1e4, "assumed_in_report": c == COST, "excess": official["mean"] + COST - c,
                             "low": official["low"] + COST - c, "high": official["high"] + COST - c} for c in COST_SCENARIOS],
-        "breakdowns": {name: [_group(g, part) for g, part in _grouped(kept, key).items()] for name, key in splits.items()},
+        "tables": {name: [_group(g, part) for g, part in _grouped(kept, key).items()] for name, key in splits.items()},
     }
 
 
@@ -324,11 +340,11 @@ def reconcile(kept: list[dict], found: dict) -> dict:
     official = interval(daily(kept)[0])["mean"]
     if not math.isfinite(official):
         return {"ok": None, "official_excess": None, "largest_gap_bps": None, "tolerance_bps": TOLERANCE_BPS}
-    sums = [math.fsum(g["contribution_bps"] for g in groups) for groups in found["breakdowns"].values()]
-    parts = found["components_bps"]
-    sums += [found["overall"]["contribution_bps"], parts["stock_move"] - parts["cost"] - parts["benchmark"]]
+    sums = [math.fsum(g["contribution_bps"] for g in groups) for groups in found["tables"].values()]
+    sums += [math.fsum(g["stock_bps"] - g["spy_bps"] - g["cost_bps"] for g in groups) for groups in found["tables"].values()]
+    sums.append(found["overall"]["contribution_bps"])
     gap = max(abs(x - official * 1e4) for x in sums)
-    counted = all(sum(g["signals"] for g in groups) == len(kept) for groups in found["breakdowns"].values())
+    counted = all(sum(g["signals"] for g in groups) == len(kept) for groups in found["tables"].values())
     return {"ok": gap <= TOLERANCE_BPS and counted, "official_excess": official, "largest_gap_bps": gap, "tolerance_bps": TOLERANCE_BPS}
 
 
@@ -478,36 +494,110 @@ def timing_view(kept: list[dict], spy: dict[date, float]) -> dict:
             "aligned_low": aligned["low"], "aligned_high": aligned["high"]}
 
 
-def data_view(rows: list[dict], spy: dict[date, float], kept: list[dict], dropped: Counter, total_recorded: int) -> dict:
+def _problems(rows: list[dict], kept: list[dict], now: datetime | None) -> dict:
+    """Values the report would use as they are although they cannot be true. They are never cleaned away, because that would be another result."""
+    def utc(moment: datetime) -> datetime:
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+    found = Counter()
+    for r in rows:
+        found["unknown direction"] += r["action"] not in ("BUY", "SELL")
+        found["unknown outcome"] += r["status"] not in (*DECIDED, "pending")
+        found["made after the cutoff"] += now is not None and utc(r["generated_at"]) > utc(now)
+    for k in kept:
+        found["exit price not positive"] += float(k["row"]["exit_price"]) <= 0
+        found["entry price not finite"] += _number(k["row"]["entry_price"]) is None
+        found["resolved before it was made"] += _day(k["row"]["resolved_at"]) < k["day"]
+    return {name: n for name, n in sorted(found.items()) if n}
+
+
+def _missing_by(judged: list[tuple[dict, bool]], key) -> list[dict]:
+    return [{"group": g, "missing": (n := sum(gone for _, gone in part)), "finished": len(part), "share": n / len(part), "over_limit": n / len(part) > MAX_UNRESOLVED}
+            for g, part in _grouped(judged, lambda x: key(x[0])).items()]
+
+
+def coverage_view(rows: list[dict], spy: dict[date, float], kept: list[dict], dropped: Counter, total_recorded: int, calendar: list[date] | None) -> dict:
     index = {d: i for i, d in enumerate(sorted(spy))}
     mature = mature_days(sorted(spy))
-    off = [_day(r["generated_at"]) for r in rows if _day(r["generated_at"]) not in index]
-    first, last = min(_day(r["generated_at"]) for r in rows), max(spy)
-    weekdays = (first + timedelta(days=i) for i in range((last - first).days + 1))
+    off = [d for r in rows if (d := _day(r["generated_at"])) not in index]
+    exchange = set(calendar) if calendar is not None else None
     judged = [(r, excluded(r, index, mature)) for r in rows]
+    due = [(r, why is not None) for r, why in judged if why not in ("not on a trading day", "too recent")]
     blank = [r for r, why in judged if why == "exit price is not a number"]
-    finished = [r for r, why in judged if why in (None, "exit price is not a number")]
+    priced = [(r, why is not None) for r, why in judged if why in (None, "exit price is not a number")]
+    first = min((index[k["day"]] for k in kept), default=0)
 
-    def where(key) -> list[dict]:
-        return [{"group": g, "blank": (n := sum(not math.isfinite(float(r["exit_price"])) for r in part)), "finished": len(part), "share": n / len(part)}
-                for g, part in _grouped(finished, key).items()]
+    def month(r: dict) -> str:
+        return _day(r["generated_at"]).strftime("%Y-%m")
+
+    def period(r: dict) -> str:
+        return str((index[_day(r["generated_at"])] - first) // HOLD + 1)
     landed = Counter(_day(r["resolved_at"]) for r in blank)
+    gone = sum(missing for _, missing in due)
     return {
-        "recorded": total_recorded, "unique": len(rows), "duplicates_excluded": total_recorded - len(rows), "excluded": dict(sorted(dropped.items())), "usable": len(kept),
-        "on_a_weekend": sum(d.weekday() >= 5 for d in off), "on_a_weekday_without_spy": sum(d.weekday() < 5 and d <= last for d in off),
-        "newer_than_spy": sum(d.weekday() < 5 and d > last for d in off),
-        "weekdays_without_spy": [d.isoformat() for d in weekdays if d.weekday() < 5 and d not in index],
+        "recorded": total_recorded, "unique": len(rows), "duplicates_excluded": total_recorded - len(rows), "excluded": dict(sorted(dropped.items())),
+        "usable": len(kept), "usable_in_full_periods": sum(k["w"] > 0 for k in kept),
+        "missing_rate": {"missing": gone, "measured": len(kept), "rate": gone / len(due) if due else None, "limit": MAX_UNRESOLVED,
+                         "by_month": _missing_by(due, month), "by_direction": _missing_by(due, lambda r: r["action"]), "by_period": _missing_by(due, period)},
+        "on_a_weekend": sum(d.weekday() >= 5 for d in off),
+        "on_a_holiday": sum(d.weekday() < 5 and d <= max(spy) and d not in exchange for d in off) if exchange is not None else None,
+        "on_a_session_without_spy": sum(d <= max(spy) and d in exchange for d in off) if exchange is not None else None,
+        "newer_than_spy": sum(d.weekday() < 5 and d > max(spy) for d in off),
+        "sessions_without_spy": [d.isoformat() for d in sorted(exchange) if min(_day(r["generated_at"]) for r in rows) <= d <= max(spy) and d not in index]
+        if exchange is not None and rows else None,
+        "sessions_after_the_last_spy": sum(d > max(spy) for d in exchange) if exchange is not None else None,      # the price source can be a day late
         "missing_in_usable": {f: sum((not k["row"][f]) if f in ("regime", "signal_engine_version") else _number(k["row"][f]) is None for k in kept) for f in METADATA},
         "stop_or_target_missing": sum(k["geometry"]["risk"] is None or k["geometry"]["reward"] is None for k in kept) - sum(k["geometry"]["wrong_side"] for k in kept),
         "stop_or_target_on_the_wrong_side": sum(k["geometry"]["wrong_side"] for k in kept),
-        "exit_price_not_positive": sum(float(k["row"]["exit_price"]) <= 0 for k in kept),
-        "resolved_before_made": sum(_day(k["row"]["resolved_at"]) < k["day"] for k in kept),
         "blank_prices": {
             "signals": len(blank), "tickers": len({r["ticker"] for r in blank}), "signal_days": len({_day(r["generated_at"]) for r in blank}),
             "resolution_days": len(landed), "largest_share_on_one_resolution_day": max(landed.values()) / len(blank) if blank else None,
-            "by_month": where(lambda r: _day(r["generated_at"]).strftime("%Y-%m")), "by_direction": where(lambda r: r["action"]), "by_outcome": where(lambda r: r["status"]),
+            "by_month": _missing_by(priced, month), "by_direction": _missing_by(priced, lambda r: r["action"]), "by_outcome": _missing_by(priced, lambda r: r["status"]),
+            "by_period": [g for g in _missing_by(priced, period) if g["missing"]],
         },
     }
+
+
+def provenance(rows: list[dict], spy: dict[date, float], kept: list[dict], total_recorded: int, now: datetime | None) -> dict:
+    def plain(value) -> str:
+        if isinstance(value, datetime):
+            return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat()
+        return "" if value is None else str(value)
+    lines = sorted("|".join(f"{name}={plain(r[name])}" for name in sorted(r)) for r in rows)
+    made, used = [_day(r["generated_at"]) for r in rows], [k["day"] for k in kept]
+    return {
+        "cutoff": now.isoformat() if now else None, "source_revision": None, "estimator_version": ESTIMATOR_VERSION,
+        "rows_sha256": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
+        "spy_sha256": hashlib.sha256("\n".join(f"{d.isoformat()}={spy[d]!r}" for d in sorted(spy)).encode()).hexdigest(),
+        "rows": {"recorded": total_recorded, "unique": len(rows), "usable": len(kept)}, "spy_sessions": len(spy),
+        "signals_made": [min(made).isoformat(), max(made).isoformat()] if made else None, "signals_measured": [min(used).isoformat(), max(used).isoformat()] if used else None,
+        "spy_dates": [min(spy).isoformat(), max(spy).isoformat()],
+        "parameters": {"hold_sessions": HOLD, "round_trip_cost_bps": COST * 1e4, "min_periods": MIN_BLOCKS, "min_days_in_period": MIN_DAYS_IN_BLOCK,
+                       "min_signals_to_rank_a_day": MIN_SIGNALS_TO_RANK, "max_missing_rate": MAX_UNRESOLVED},
+    }
+
+
+def _warnings(d: dict) -> list[str]:
+    """What a reader must know before the findings. Each is a fact about this sample, not a judgement."""
+    out, c, beat = [], d["coverage"], d["baseline"]["beat_spy"]
+    if beat["blocks"] < MIN_BLOCKS:
+        out.append(f"Only {beat['blocks']} of {MIN_BLOCKS} periods. Nothing below is settled.")
+    for kind in ("by_month", "by_direction", "by_period"):
+        bad = [g["group"] for g in c["missing_rate"][kind] if g["over_limit"]]
+        if bad:
+            out.append(f"More than {MAX_UNRESOLVED:.0%} of results are missing in {'period ' if kind == 'by_period' else ''}{', '.join(bad)}.")
+    if c["sessions_without_spy"]:
+        out.append(f"SPY has no price for {len(c['sessions_without_spy'])} exchange sessions, so signals made then are left out.")
+    if c["usable"] and c["missing_in_usable"]["regime"] / c["usable"] > 0.05:
+        out.append(f"The market regime is not recorded for {c['missing_in_usable']['regime'] / c['usable']:.0%} of usable signals.")
+    if c["stop_or_target_on_the_wrong_side"]:
+        out.append(f"{c['stop_or_target_on_the_wrong_side']} signals have a stop or target on the wrong side of the entry.")
+    full = d["geometry"]["excursions_full_window"]
+    share = sum(g["measured"] for g in full) / sum(g["signals"] for g in full)
+    if share < 0.8:
+        out.append(f"Complete {HOLD}-session moves exist for only {share:.0%} of usable signals.")
+    if d["benchmark_timing"]["share"] > 0.05:
+        out.append(f"{d['benchmark_timing']['share']:.0%} of signals are priced at the previous close, a session before SPY starts.")
+    return out
 
 
 def _clean(x):
@@ -521,26 +611,34 @@ def _clean(x):
     return x
 
 
-def diagnose(rows: list[dict], spy: dict[date, float], total_recorded: int) -> dict:
+def diagnose(rows: list[dict], spy: dict[date, float], total_recorded: int, now: datetime | None = None, calendar: list[date] | None = None) -> dict:
+    """Everything, from inputs already read. `calendar` is the exchange's sessions, so a missing quote is not taken for a holiday."""
+    rows = sorted(rows, key=lambda r: (_day(r["generated_at"]), r["ticker"], r["action"], str(r["generated_at"]), str(r.get("id"))))
     kept, dropped = results(rows, spy)
     for k, w in zip(kept, weights(kept)):
         k |= {"w": w, "geometry": geometry(k["row"])}
-    out = {"schema": "signal-diagnostics/1", "exploratory": True,
-           "method": {"hold_sessions": HOLD, "round_trip_cost_bps": COST * 1e4, "min_periods": MIN_BLOCKS, "min_days_in_period": MIN_DAYS_IN_BLOCK,
-                      "max_unresolved": MAX_UNRESOLVED, "spy_last_session": max(spy).isoformat()},
-           "data_quality": data_view(rows, spy, kept, dropped, total_recorded) if rows else {"recorded": total_recorded, "unique": 0, "usable": 0}}
+    problems = _problems(rows, kept, now)
+    out = {"schema": "signal-diagnostics/1", "exploratory": True, "trusted": not problems, "units": UNITS, "limitations": [AUTHORITY, *UNANSWERED], "warnings": [],
+           "provenance": provenance(rows, spy, kept, total_recorded, now), "coverage": coverage_view(rows, spy, kept, dropped, total_recorded, calendar),
+           "baseline": {"report": report(rows, spy), "problems": problems}, "partitions": None, "ranking": None, "geometry": None, "benchmark_timing": None}
     if not kept:
-        return _clean(out | {"original": {"report": report(rows, spy)}, "attribution": None, "reconciliation": {"ok": None}})
+        return _clean(out)
     missing = dropped["no result recorded"] + dropped["result incomplete"] + dropped["exit price is not a number"]
     unresolved = missing / (missing + len(kept))
     excess, agreement = (interval(x) for x in daily(kept))
-    cuts = confidence_cuts(kept)
+    out["baseline"] |= {"beat_spy": excess | {"answer": answer(excess, unresolved)}, "confidence_ranks_results": agreement | {"answer": answer(agreement, unresolved)}}
+    if problems:
+        return _clean(out)
+    cuts = confidence_cuts(kept) if all(0 <= k["confidence"] <= 1 for k in kept) else None
     found = attribution(kept, cuts)
-    return _clean(out | {
-        "original": {"report": report(rows, spy), "beat_spy": excess | {"answer": answer(excess, unresolved)},
-                     "confidence_ranks_results": agreement | {"answer": answer(agreement, unresolved)}},
-        "attribution": found, "reconciliation": reconcile(kept, found), "confidence": confidence_view(kept, cuts), "exits": exits_view(kept),
-        "benchmark_timing": timing_view(kept, spy)})
+    found["reconciliation"] = reconcile(kept, found)
+    if found["reconciliation"]["ok"] is False:                # a table that does not add up explains nothing, so none is shown
+        out["trusted"] = False
+        out["partitions"] = {"reconciliation": found["reconciliation"]}
+        return _clean(out)
+    out |= {"partitions": found, "ranking": confidence_view(kept, cuts) if cuts else None, "geometry": exits_view(kept), "benchmark_timing": timing_view(kept, spy)}
+    out["warnings"] = _warnings(out)
+    return _clean(out)
 
 
 def diagnostics_json(d: dict) -> str:
@@ -554,41 +652,76 @@ def _show(value, kind: str = "%") -> str:
 
 
 def diagnostics_text(d: dict) -> str:
-    out = list(d["original"]["report"])
+    out = list(d["baseline"]["report"])
     say = out.append
-    q, a = d["data_quality"], d["attribution"]
+    c, p = d["coverage"], d["partitions"]
     say("")
     say("== EXPLORATORY DIAGNOSTICS: where the result comes from. Not a verdict, and not a reason to trade ==")
-    if a is None:
+    source = d["provenance"]
+    say(f"inputs: signals {source['rows_sha256'][:12]}, SPY {source['spy_sha256'][:12]} to {source['spy_dates'][1]}, read at {source['cutoff'] or 'an unrecorded time'}, estimator {source['estimator_version']}")
+    if d["baseline"]["problems"]:
+        say("WITHHELD. The report above used values that cannot be true, so its findings are withheld: " + ", ".join(f"{k} {n}" for k, n in d["baseline"]["problems"].items()))
+    elif p is None:
         say("There is nothing to attribute: no signal can be measured yet.")
+    elif not d["trusted"]:
+        say(f"WITHHELD. The tables do not add up to the report's number (largest gap {p['reconciliation']['largest_gap_bps']:.1e} bps). This is a fault in the diagnostics.")
+    if p is None or not d["trusted"]:
+        _coverage_text(c, say)
         return "\n".join(out)
-    r = d["reconciliation"]
+    for w in d["warnings"]:
+        say(f"WARNING: {w}")
+
+    r, total = p["reconciliation"], p["overall"]
     say("Reconciliation: " + ("not possible, no period has enough days" if r["ok"] is None else
-                              f"{'OK' if r['ok'] else 'FAILED'}, every breakdown rebuilds {_show(r['official_excess'])} (largest gap {r['largest_gap_bps']:.1e} bps)"))
-    say(f"{a['signals_without_weight']} signals are in periods with under {MIN_DAYS_IN_BLOCK} days. They are counted but carry no weight, as in the report.")
-
-    p = a["components_bps"]
+                              f"OK. Every table rebuilds {_show(r['official_excess'])} (largest gap {r['largest_gap_bps']:.1e} bps)"))
+    say(f"{p['signals_without_weight']} signals are in periods with under {MIN_DAYS_IN_BLOCK} days. They are counted but carry no weight, as in the report.")
     say("-- What the result is made of, in bps --")
-    say(f"   the stocks' moves {_show(p['stock_move'], 'bps')}, less assumed cost {_show(p['cost'], 'bps')}, less SPY {_show(p['benchmark'], 'bps')} = {_show(a['overall']['contribution_bps'], 'bps')}")
+    made = p["components_bps"]
+    say(f"   the stocks' moves {_show(made['stock_move'], 'bps')}, less SPY {_show(made['benchmark'], 'bps')}, less assumed cost {_show(made['cost'], 'bps')} = "
+        f"{_show(total['contribution_bps'] if total['weight'] else None, 'bps')}")
+    say("-- Direction and outcome, in bps. Each line adds up across, and the column adds up to the result --")
+    lead = p["tables"]["direction_and_outcome"]
+    say(f"   {'':<18}{'signals':>8}{'stocks':>9}{'SPY':>9}{'cost':>7}{'result':>9}")
+    for g in lead + [total]:
+        say(f"   {g['group']:<18}{g['signals']:>8}{_show(g['stock_bps'], 'bps'):>9}{_show(-g['spy_bps'], 'bps'):>9}{_show(-g['cost_bps'], 'bps'):>7}{_show(g['contribution_bps'], 'bps'):>9}")
+    if total["weight"]:
+        worst, best = (f(lead, key=lambda g: g["contribution_bps"]) for f in (min, max))
+        say(f"   Largest drag: {worst['group']} {_show(worst['contribution_bps'], 'bps')}. Largest help: {best['group']} {_show(best['contribution_bps'], 'bps')}. "
+            "Stops always cost and targets always pay, so this shows the balance, not a cause.")
     say("-- If a round trip cost something else --")
-    for c in a["cost_scenarios"]:
-        say(f"   {c['round_trip_bps']:>4.0f} bps: {_show(c['excess'])}, range {_show(c['low'])} to {_show(c['high'])}{'  (assumed in the report)' if c['assumed_in_report'] else ''}")
-
-    say("-- Breakdowns. Averages use the report's weights; bps add up to the total; 'plain' is the unweighted average per signal --")
+    for x in p["cost_scenarios"]:
+        say(f"   {x['round_trip_bps']:>4.0f} bps: {_show(x['excess'])}, range {_show(x['low'])} to {_show(x['high'])}{'  (assumed in the report)' if x['assumed_in_report'] else ''}")
+    say("-- Each table on its own. Averages use the report's weights; bps add up to the result; 'plain' is the unweighted average per signal --")
     say(f"   {'':<22}{'signals':>8}{'days':>6}{'periods':>8}{'behind':>7}{'weight':>8}{'return':>9}{'SPY':>9}{'excess':>9}{'bps':>8}{'plain':>9}")
-    for name, groups in a["breakdowns"].items():
+    for name, groups in p["tables"].items():
         say(f"  {name.replace('_', ' ')}")
         for g in groups:
             say(f"   {g['group']:<22}{g['signals']:>8}{g['trading_days']:>6}{g['periods']:>8}{g['periods_behind']:>7}{_show(g['weight'], 'share'):>8}{_show(g['return']):>9}"
                 f"{_show(g['benchmark']):>9}{_show(g['excess']):>9}{_show(g['contribution_bps'], 'bps'):>8}{_show(g['per_signal_excess']):>9}")
+    _ranking_text(d["ranking"], say)
+    _geometry_text(d["geometry"], say)
+    t = d["benchmark_timing"]
+    say("-- When the signal was made, and where SPY starts --")
+    say(f"   {t['signals_priced_a_session_early']} signals ({_show(t['share'], 'share')}) were made before the open and are priced at the previous close, while the report starts SPY a session later.")
+    say(f"   Starting SPY at the previous close for those: {_show(t['aligned_excess'])}, range {_show(t['aligned_low'])} to {_show(t['aligned_high'])}. The report says {_show(t['official_excess'])}, and that stays the official number.")
+    say("   For those signals the first session's move is in the price but was never checked against the stop or target, so some stops were really passed a day earlier.")
+    _coverage_text(c, say)
+    say("-- Not answered here --")
+    out.extend(f"   {note}" for note in UNANSWERED)
+    say("Many groups are shown, so some will look good or bad by luck. Anything found here has to be tested on signals made after today. " + AUTHORITY)
+    return "\n".join(out)
 
-    c = d["confidence"]
+
+def _ranking_text(c: dict | None, say) -> None:
+    if c is None:
+        say("-- Confidence: withheld, because at least one score is not between 0 and 1 --")
+        return
     say(f"-- Confidence: low is up to {c['cuts']['low_up_to']:.2f}, high is above {c['cuts']['high_above']:.2f} --")
     for g in c["groups"]:
         say(f"   {g['group']:<9}{g['signals']:>6} signals on {g['trading_days']} days, BUY {_show(g['buy_share'], 'share')}, stop hit {_show(g['stop_hit'], 'share')}, target hit "
             f"{_show(g['target_hit'], 'share')}, stop distance {_show(g['stop_distance_median'])}, average {_show(g['result_in_r'], 'x')} R, against SPY {_show(g['per_signal_excess'])}")
     first = c["high_minus_low"][0]
-    say(f"   High less low, against SPY. High was behind in {first['periods_behind']} of {first['periods']} periods: {', '.join(_show(x) for x in first['by_period'])}")
+    say(f"   High less low, against SPY. High was behind in {first['periods_behind']} of {first['periods']} periods: {', '.join(_show(x) for x in first['by_period']) or '-'}")
     for g in c["high_minus_low"]:
         say(f"     compared within {g['within']:<24}{_show(g['gap']):>8}  ({_show(g['share_left'], 'share')} of the gap left, uses {_show(g['coverage'], 'share')} of the signals)")
     for name, x in c["rank_agreement"].items():
@@ -602,9 +735,11 @@ def diagnostics_text(d: dict) -> str:
         for g in c[key]:
             say(f"     {g['group']:<22}{g['signals']:>6}  lowest {g['lowest']:.2f}  p10 {g['p10']:.2f}  median {g['median']:.2f}  p90 {g['p90']:.2f}  highest {g['highest']:.2f}  "
                 f"low group {_show(g['low_share'], 'share')}, high group {_show(g['high_share'], 'share')}")
-    out.extend(f"   limit: {note}" for note in c["limits"])
+    for note in c["limits"]:
+        say(f"   limit: {note}")
 
-    e = d["exits"]
+
+def _geometry_text(e: dict, say) -> None:
     say("-- Stops and targets --")
     for g in e["days_to_outcome"]:
         say(f"   {g['group']:<11}{g['signals']:>6} signals, sessions to get there: median {_show(g['median'], 'n')}, p10 {_show(g['p10'], 'n')}, p90 {_show(g['p90'], 'n')} ({g['missing']} not recorded)")
@@ -623,27 +758,46 @@ def diagnostics_text(d: dict) -> str:
                 f"({_show(g['mae_in_r_median'], 'x')} R){extra}")
     say("   These are the best and worst points. They do not say which came first, so they cannot show that a wider stop would have done better: that needs a replay.")
 
-    t = d["benchmark_timing"]
-    say("-- When the signal was made, and where SPY starts --")
-    say(f"   {t['signals_priced_a_session_early']} signals ({_show(t['share'], 'share')}) were made before the open and are priced at the previous close, while the report starts SPY a session later.")
-    say(f"   Starting SPY at the previous close for those: {_show(t['aligned_excess'])}, range {_show(t['aligned_low'])} to {_show(t['aligned_high'])}. The report says {_show(t['official_excess'])}, and that stays the official number.")
-    say("   For those signals the first session's move is in the price but was never checked against the stop or target, so some stops were really passed a day earlier.")
 
+def _coverage_text(q: dict, say) -> None:
+    def shares(groups: list[dict]) -> str:
+        return ", ".join(f"{g['group']} {g['missing']} of {g['finished']} ({g['share']:.1%})" for g in groups) or "none"
     say("-- Data --")
-    say(f"   recorded {q['recorded']}, repeats of the same stock, direction and day {q['duplicates_excluded']}, unique {q['unique']}, usable {q['usable']}")
+    say(f"   recorded {q['recorded']}, repeats of the same stock, direction and day {q['duplicates_excluded']}, unique {q['unique']}, usable {q['usable']}, in full periods {q['usable_in_full_periods']}")
     say("   left out: " + (", ".join(f"{k} {v}" for k, v in q["excluded"].items()) or "none"))
-    say(f"   made on a weekend {q['on_a_weekend']}, on a weekday without SPY {q['on_a_weekday_without_spy']}, newer than the last SPY session {q['newer_than_spy']}; "
-        f"weekdays without SPY: {', '.join(q['weekdays_without_spy']) or 'none'}")
+    m = q["missing_rate"]
+    say(f"   old enough but without a usable result: {m['missing']} of {m['missing'] + m['measured']} ({'-' if m['rate'] is None else format(m['rate'], '.1%')}; no verdict above {m['limit']:.0%})")
+    for key in ("by_month", "by_direction", "by_period"):
+        say(f"     {key.replace('_', ' ')}: {shares(m[key])}")
+    gaps = q["sessions_without_spy"]
+    calendar = "not checked" if gaps is None else ", ".join(gaps[:10]) + (f" and {len(gaps) - 10} more" if len(gaps) > 10 else "") or "none"
+    say(f"   made on a weekend {q['on_a_weekend']}, on a holiday {_show(q['on_a_holiday'], 'n')}, on a session without SPY {_show(q['on_a_session_without_spy'], 'n')}, newer than the last SPY session "
+        f"{q['newer_than_spy']}; exchange sessions without SPY: {calendar}")
     say("   missing in usable signals: " + ", ".join(f"{k} {v}" for k, v in q["missing_in_usable"].items()))
-    say(f"   stop or target missing {q['stop_or_target_missing']}, on the wrong side {q['stop_or_target_on_the_wrong_side']}; exit price not positive {q['exit_price_not_positive']}; "
-        f"resolved before it was made {q['resolved_before_made']}")
+    say(f"   stop or target missing {q['stop_or_target_missing']}, on the wrong side {q['stop_or_target_on_the_wrong_side']}")
     b = q["blank_prices"]
     say(f"   blank exit prices: {b['signals']} signals in {b['tickers']} stocks, made on {b['signal_days']} days, ending on {b['resolution_days']} days; "
         f"the busiest of those holds {_show(b['largest_share_on_one_resolution_day'], 'share')}")
-    for key in ("by_month", "by_direction", "by_outcome"):
-        say("     " + ", ".join(f"{g['group']} {g['blank']} of {g['finished']} ({g['share']:.1%})" for g in b[key]))
-    say("Many groups are shown, so some will look good or bad by luck. Anything found here has to be tested on signals made after today.")
-    return "\n".join(out)
+    for key in ("by_month", "by_direction", "by_outcome", "by_period"):
+        say(f"     {key.replace('_', ' ')}: {shares(b[key])}")
+
+
+async def _read(diagnostics: bool, now: datetime) -> tuple[list[dict], int, dict[date, float]]:
+    """One read-only transaction, always rolled back, then SPY once outside it."""
+    from sqlalchemy import text
+
+    from app.core.database import AsyncSessionLocal
+    from app.services.spy_scorecard import fetch_spy
+
+    async with AsyncSessionLocal() as session:
+        try:
+            await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if diagnostics else "SET TRANSACTION READ ONLY"))
+            await session.execute(text("SET LOCAL statement_timeout = 60000"))
+            rows = [dict(r._mapping) for r in await session.execute(text(DIAGNOSTIC_SQL if diagnostics else SQL))]
+            recorded = int((await session.execute(text(COUNT_SQL))).scalar()) if diagnostics else len(rows)
+        finally:
+            await session.rollback()
+    return rows, recorded, await fetch_spy(now)
 
 
 async def main(argv: list[str] | None = None) -> int:
@@ -653,25 +807,22 @@ async def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.format == "json" and not args.diagnostics:
         parser.error("--format json needs --diagnostics")
-
-    from sqlalchemy import text
-
-    from app.core.database import AsyncSessionLocal
-    from app.services.spy_scorecard import fetch_spy
-
-    async with AsyncSessionLocal() as session:
-        await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if args.diagnostics else "SET TRANSACTION READ ONLY"))
-        await session.execute(text("SET LOCAL statement_timeout = 60000"))
-        rows = [dict(r._mapping) for r in await session.execute(text(DIAGNOSTIC_SQL if args.diagnostics else SQL))]
-        recorded = int((await session.execute(text(COUNT_SQL))).scalar()) if args.diagnostics else 0
-        await session.rollback()
-    spy = await fetch_spy(datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
     if not args.diagnostics:
+        rows, _, spy = await _read(False, now)
         print("\n".join(report(rows, spy)))
         return 0
-    found = diagnose(rows, spy, recorded)
+    try:
+        from app.services.spy_scorecard import finished_sessions
+
+        rows, recorded, spy = await _read(True, now)
+        start = min((_day(r["generated_at"]) for r in rows), default=max(spy))
+        found = diagnose(rows, spy, recorded, now=now, calendar=finished_sessions(start - timedelta(days=1), now))
+    except Exception as exc:                                  # the kind only: a database error can carry the address it was given
+        print(f"signal diagnostics failed: {type(exc).__name__}. Nothing was reported and nothing was changed.", file=sys.stderr)
+        return 1
     print(diagnostics_json(found) if args.format == "json" else diagnostics_text(found))
-    return 1 if found["reconciliation"]["ok"] is False else 0
+    return 0 if found["trusted"] else 1
 
 
 if __name__ == "__main__":
