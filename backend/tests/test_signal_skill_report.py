@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -100,3 +101,14 @@ def test_it_reads_one_signal_a_day_and_writes_nothing():
     assert not any(word in skill.SQL.upper() for word in ("INSERT", "UPDATE", "DELETE", "DROP"))
     from app.services.signal_outcome_tracker import DEFAULT_MAX_HOLD_DAYS
     assert skill.HOLD == DEFAULT_MAX_HOLD_DAYS
+
+
+def test_a_result_with_a_blank_price_is_left_out_and_counted():
+    """One NaN exit price turned every average into nan on the first real run."""
+    rows, spy = _world(1)
+    clean, _ = skill.results(rows, spy)
+    rows[5] = rows[5] | {"exit_price": Decimal("NaN"), "status": "expired"}
+    kept, dropped = skill.results(rows, spy)
+    assert dropped["exit price is not a number"] == 1 and len(kept) == len(clean) - 1
+    text = "\n".join(skill.report(rows, spy))
+    assert "nan" not in text and "exit price is not a number 1" in text
