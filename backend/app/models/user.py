@@ -31,13 +31,21 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
-# Tiers the landing page advertises. Enforcement of what each one actually
-# grants is Phase 3 and deliberately not in this model beyond the label —
-# storing a tier is not the same as serving different data for it.
+# The plans. What each includes is in services/features.py; its caps are in
+# services/tier_limits.py.
 TIER_FREE = "free"
 TIER_PRO = "pro"
-TIER_ELITE = "elite"
-TIERS = (TIER_FREE, TIER_PRO, TIER_ELITE)
+TIERS = (TIER_FREE, TIER_PRO)
+
+#: Labels still stored on accounts from before there was one paid plan. Read
+#: as the plan that replaced them rather than rewritten in the database, so an
+#: older version put back in place still finds the label it knows.
+_RETIRED = {"elite": TIER_PRO}
+
+
+def current_plan(tier: Optional[str]) -> Optional[str]:
+    """The plan a stored label means today. Any other label is returned as it is: whoever reads it decides that unknown means Free."""
+    return _RETIRED.get(tier, tier) if tier else tier
 
 
 class User(Base):

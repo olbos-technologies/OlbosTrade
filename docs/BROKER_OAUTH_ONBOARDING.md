@@ -1,7 +1,7 @@
 # Broker sign-in onboarding — SaaS-1 / R2 prerequisite
 
 This proposal implements customer broker-hosted sign-in, not automated execution.
-An existing Olbos login and Elite broker access are required. Users can skip
+An existing Olbos login and Pro broker access are required. Users can skip
 connecting and keep using their existing Olbos account.
 
 ## Implemented

@@ -54,7 +54,7 @@ Deploy the callback-redacting nginx configuration with the backend, and verify
 upstream ingress/APM redaction before sign-in. Never capture raw callback URLs,
 authorization codes, tokens, request bodies or full account identifiers.
 
-With an authorized test user who has Elite broker access and an isolated Alpaca
+With an authorized test user who has Pro broker access and an isolated Alpaca
 paper account:
 
 | Check | Expected result |

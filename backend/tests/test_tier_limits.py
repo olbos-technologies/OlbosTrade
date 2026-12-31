@@ -1,23 +1,12 @@
 """
-Tier limits, and the promise they make to the landing page.
+Tier limits: the caps inside a feature. What a plan includes, and what the
+pricing page may therefore say, is test_features.py.
 
-The single most important test here is the last one: it reads Landing.tsx and
-checks that what the pricing cards advertise is what the API enforces. Those
-numbers lived in the TSX alone, labelled "(planned)", with nothing behind
-them. Now that something IS behind them, the failure mode changes shape — a
-limit edited on one side and not the other is no longer a cosmetic mismatch,
-it is the product charging for something it does not deliver, or withholding
-something it sold.
-
-Everything above it is the fail-safe direction, which is the part that is easy
-to get subtly backwards: two different "we don't know" cases that must resolve
-in OPPOSITE directions.
+The part that is easy to get subtly backwards is the fail-safe direction: two
+different "we don't know" cases that must resolve in OPPOSITE directions.
 """
 
 from __future__ import annotations
-
-import pathlib
-import re
 
 import pytest
 
@@ -26,14 +15,10 @@ from app.api.tier_deps import (
     clamp_start_date, earliest_start, require_broker_access,
 )
 from app.core.config import settings
-from app.models.user import TIER_ELITE, TIER_FREE, TIER_PRO
+from app.models.user import TIER_FREE, TIER_PRO
 from app.services.tier_limits import (
-    BY_TIER, DELAY_EOD, DELAY_LIVE, ELITE, FREE, PRO, UNLIMITED, limits_for,
+    BY_TIER, DELAY_EOD, DELAY_LIVE, FREE, PRO, UNLIMITED, limits_for,
 )
-
-LANDING = (pathlib.Path(__file__).parent.parent.parent
-           / "frontend/src/pages/Landing.tsx")
-
 
 class _Conn:
     """Stands in for an HTTPConnection carrying a resolved user."""
@@ -65,7 +50,7 @@ def test_a_signed_in_caller_with_no_tier_gets_the_least_access(monkeypatch):
     Auth is ON and somebody is signed in, but their tier did not come through
     — a broken read, a half-written row, a user created by a path that forgot
     the column. Resolving that to "no tier, therefore unlimited" would turn
-    every such row into free Elite access.
+    every such row into free paid access.
     """
     monkeypatch.setattr(settings, "auth_enabled", True)
 
@@ -86,7 +71,7 @@ def test_an_unrecognised_tier_is_not_trusted(monkeypatch):
 
 
 def test_every_known_tier_has_a_row():
-    assert set(BY_TIER) == {TIER_FREE, TIER_PRO, TIER_ELITE}
+    assert set(BY_TIER) == {TIER_FREE, TIER_PRO}
     for tier, row in BY_TIER.items():
         assert limits_for(tier) is row
 
@@ -98,24 +83,23 @@ def test_free_is_the_most_restrictive_row_on_every_axis():
     cannot accidentally make Free more generous than Pro on one axis while
     every value-based test still passes."""
     assert FREE.watchlist_symbols is not None
-    assert PRO.watchlist_symbols is None and ELITE.watchlist_symbols is None
-    assert FREE.history_years <= PRO.history_years <= ELITE.history_years
+    assert PRO.watchlist_symbols is None
+    assert FREE.history_years <= PRO.history_years
     assert not FREE.sees_live_signals
-    assert PRO.sees_live_signals and ELITE.sees_live_signals
-    assert not FREE.broker_access and not PRO.broker_access
-    assert ELITE.broker_access
+    assert PRO.sees_live_signals
+    assert not FREE.broker_access and PRO.broker_access
 
 
-def test_broker_access_is_elite_alone():
-    """The one capability that separates Elite from Pro. If this ever becomes
-    true for Pro, Elite has nothing left to sell."""
-    assert [t for t, r in BY_TIER.items() if r.broker_access] == [TIER_ELITE]
+def test_an_account_still_labelled_elite_has_pro():
+    """The operator's own account is one. Reading the retired label as unknown would drop it to Free and close the desk to its owner."""
+    assert limits_for("elite") is PRO
+    assert limits_for("elite ") is limits_for("ELITE") is FREE
 
 
 # ── enforcement helpers ─────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("tier,allowed", [
-    (TIER_FREE, False), (TIER_PRO, False), (TIER_ELITE, True),
+    (TIER_FREE, False), (TIER_PRO, True), ("elite", True),
 ])
 def test_require_broker_access_follows_the_table(monkeypatch, tier, allowed):
     monkeypatch.setattr(settings, "auth_enabled", True)
@@ -140,7 +124,7 @@ def test_a_refused_broker_call_says_why(monkeypatch):
         require_broker_access(_Conn({"tier": TIER_FREE}))
 
     assert exc.value.status_code == 403
-    assert "Elite" in exc.value.detail
+    assert "Pro" in exc.value.detail
 
 
 def test_an_operator_install_keeps_broker_access(monkeypatch):
@@ -157,7 +141,7 @@ def test_an_operator_install_keeps_broker_access(monkeypatch):
     (TIER_PRO, 5, 5),
     (TIER_PRO, 10, 5),          # clamped to the tier, not the request
     (TIER_PRO, 2, 2),           # asking for less than allowed is honoured
-    (TIER_ELITE, 99, 5),
+    ("elite", 99, 5),
 ])
 def test_history_is_clamped_not_refused(monkeypatch, tier, asked, expected):
     """Someone on Free asking for five years should get one year, not an
@@ -170,7 +154,7 @@ def test_history_is_clamped_not_refused(monkeypatch, tier, asked, expected):
 def test_history_is_unclamped_with_auth_off(monkeypatch):
     """An install with no accounts keeps every year it already had.
 
-    UNLIMITED.history_years used to be ELITE.history_years, which reads as
+    UNLIMITED.history_years used to be PRO.history_years, which reads as
     "the most any tier gets" and is not the same thing as "no limit": it
     clamped an auth-disabled install to five years of history it had always
     been able to reach. Found by checking the clamp's actual output rather
@@ -192,87 +176,11 @@ def test_symbols_are_capped_in_the_callers_order(monkeypatch):
 
     assert cap_symbols(_Conn({"tier": TIER_FREE}), ranked) == ["NVDA"]
     assert cap_symbols(_Conn({"tier": TIER_PRO}), ranked) == ranked
-    assert cap_symbols(_Conn({"tier": TIER_ELITE}), ranked) == ranked
 
 
 def test_symbols_are_uncapped_with_auth_off(monkeypatch):
     monkeypatch.setattr(settings, "auth_enabled", False)
     assert cap_symbols(_Conn(), ["A", "B", "C"]) == ["A", "B", "C"]
-
-
-# ── the contract with the landing page ──────────────────────────────────────
-
-def _landing_plans() -> dict:
-    """Parse the PLANS table out of Landing.tsx.
-
-    Reading the TSX rather than duplicating its numbers here, because a copy
-    is exactly the thing that drifts — and drift is now a product defect, not
-    a cosmetic mismatch.
-    """
-    src = LANDING.read_text()
-    plans = {}
-    for block in re.finditer(
-        r'name:\s*"(Free|Pro|Elite)".*?limits:\s*\[(.*?)\]', src, re.S
-    ):
-        name, body = block.group(1), block.group(2)
-        plans[name.lower()] = {
-            f: lim for f, lim in
-            re.findall(r'feature:\s*"([^"]+)",\s*limit:\s*"([^"]+)"', body)
-        }
-    return plans
-
-
-def test_the_landing_page_still_publishes_three_plans():
-    """Guards the parser above: if it silently matched nothing, every
-    assertion below would pass over an empty dict."""
-    plans = _landing_plans()
-    assert set(plans) == {"free", "pro", "elite"}
-    for name, limits in plans.items():
-        assert limits, f"{name} parsed with no limits — the parser is broken"
-
-
-@pytest.mark.parametrize("plan,tier", [
-    ("free", TIER_FREE), ("pro", TIER_PRO), ("elite", TIER_ELITE),
-])
-def test_tier_limits_match_the_landing_page(plan, tier):
-    """What the pricing card sells is what the API enforces.
-
-    Deliberately matched loosely on the copy ("1 ticker", "End of day") rather
-    than on an exact string, so the marketing wording can be edited without
-    breaking the build — but the NUMBER and the KIND cannot change on one side
-    alone.
-    """
-    published = _landing_plans()[plan]
-    enforced = BY_TIER[tier]
-
-    watchlist = published["Watchlist coverage"].lower()
-    if enforced.watchlist_symbols is None:
-        assert "full" in watchlist, (
-            f"{plan} is enforced as the full watchlist but advertises "
-            f"{watchlist!r}")
-    else:
-        assert str(enforced.watchlist_symbols) in watchlist, (
-            f"{plan} is enforced at {enforced.watchlist_symbols} symbols but "
-            f"advertises {watchlist!r}")
-
-    delay = published["Signal delay"].lower()
-    expected_word = "live" if enforced.signal_delay == DELAY_LIVE else "end of day"
-    assert expected_word in delay, (
-        f"{plan} is enforced as {enforced.signal_delay!r} but advertises "
-        f"{delay!r}")
-
-    history = published["Historical data"].lower()
-    assert str(enforced.history_years) in history, (
-        f"{plan} is enforced at {enforced.history_years} years but advertises "
-        f"{history!r}")
-
-    broker = published["Broker connections"].lower()
-    if enforced.broker_access:
-        assert "none" not in broker, (
-            f"{plan} grants broker access but advertises {broker!r}")
-    else:
-        assert "none" in broker, (
-            f"{plan} has no broker access but advertises {broker!r}")
 
 
 # ── watchlist capping ───────────────────────────────────────────────────────
@@ -299,7 +207,7 @@ def test_a_capped_watchlist_says_it_was_capped(monkeypatch):
 
 
 def test_an_uncapped_watchlist_is_not_labelled_capped(monkeypatch):
-    """Pro and Elite must not get a `capped` flag they would have to explain."""
+    """Pro must not get a `capped` flag they would have to explain."""
     monkeypatch.setattr(settings, "auth_enabled", True)
 
     out = cap_watchlist(_Conn({"tier": TIER_PRO}), _WL)
@@ -346,7 +254,6 @@ _NOW = __import__("datetime").date(2026, 9, 20)
 @pytest.mark.parametrize("tier,expected", [
     (TIER_FREE, "2025-09-20"),
     (TIER_PRO, "2021-09-20"),
-    (TIER_ELITE, "2021-09-20"),
 ])
 def test_a_too_early_start_date_is_moved_forward(monkeypatch, tier, expected):
     monkeypatch.setattr(settings, "auth_enabled", True)

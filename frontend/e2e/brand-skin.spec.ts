@@ -141,8 +141,8 @@ test.describe("Cimphawng landing page", () => {
     await stubBackend(page);
     await page.goto("/?brand=cimphawng");
     const text = await page.locator("main").innerText();
-    expect(text).toMatch(/paper-trading evaluation/i);
-    expect(text).toMatch(/no order path/i);
+    expect(text).toMatch(/does not give investment advice/i);
+    expect(text).toMatch(/customer accounts cannot place orders/i);
     expect(text).not.toMatch(/guarantee|risk[- ]free|passive income/i);
     await expect(page.locator("#community")).toContainText("still English");
   });

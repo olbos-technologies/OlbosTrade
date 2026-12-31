@@ -223,7 +223,7 @@ a.landing-signin:hover { color: var(--ink); }
 /* ── Pricing ─────────────────────────────────────────────────────────── */
 .pricing-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 320px));
+  grid-template-columns: repeat(2, minmax(0, 400px));
   gap: 20px;
 }
 .pricing-card {
@@ -268,13 +268,21 @@ a.landing-signin:hover { color: var(--ink); }
   margin-bottom: 18px;
   min-height: 36px;
 }
+.pricing-card-group { margin-bottom: 20px; }
+.pricing-card-group-title {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-dim);
+  margin: 0 0 9px;
+}
 .pricing-card-capabilities {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  margin-bottom: 20px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--line-dim);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 .pricing-card-capability {
   display: flex;
@@ -295,15 +303,6 @@ a.landing-signin:hover { color: var(--ink); }
   margin-top: 1px;
 }
 .pricing-card-capability.excluded .pricing-card-capability-mark { color: var(--ink-faint); }
-.pricing-card-limits { display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px; }
-.pricing-card-limit { display: flex; justify-content: space-between; align-items: center; }
-.pricing-card-limit-value {
-  font-family: var(--sans);
-  font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
 .pricing-card .landing-cta-btn { width: 100%; justify-content: center; margin-top: auto; }
 
 .landing-trust-list { display: flex; flex-direction: column; gap: 18px; max-width: 720px; }

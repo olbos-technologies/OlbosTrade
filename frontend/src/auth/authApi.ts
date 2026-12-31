@@ -7,7 +7,7 @@
  * form for control of the screen.
  */
 
-export type Tier = "free" | "pro" | "elite";
+export type Tier = "free" | "pro";
 
 export interface AuthUser {
   id: string;

@@ -136,7 +136,7 @@ async def resolve_session_user(conn: HTTPConnection) -> Optional[dict]:
     from sqlalchemy import select
 
     from app.core.database import AsyncSessionLocal
-    from app.models.user import User, UserSession
+    from app.models.user import User, UserSession, current_plan
 
     try:
         async with AsyncSessionLocal() as db:
@@ -159,7 +159,7 @@ async def resolve_session_user(conn: HTTPConnection) -> Optional[dict]:
             resolved = {
                 "id": str(user.id),
                 "email": user.email,
-                "tier": user.tier,
+                "tier": current_plan(user.tier),
                 "session_id": str(session.id),
             }
 

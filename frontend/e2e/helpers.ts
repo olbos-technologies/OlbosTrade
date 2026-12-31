@@ -95,7 +95,7 @@ export async function expectNoHorizontalOverflow(page: Page, width: number) {
 export const SIGNED_IN = {
   auth_enabled: true,
   authenticated: true,
-  user: { id: "11111111-1111-4111-8111-111111111111", email: "operator@example.test", tier: "elite" },
+  user: { id: "11111111-1111-4111-8111-111111111111", email: "operator@example.test", tier: "pro" },
 };
 
 /** The default single-operator install: no login, terminal renders straight through. */

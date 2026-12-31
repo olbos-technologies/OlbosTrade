@@ -78,7 +78,7 @@ Optional, but set it now if you want users connecting their own brokers:
 | `BROKER_ENCRYPTION_KEY` | `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 
 `BROKER_ENCRYPTION_KEY` encrypts each user's own Alpaca API keys at rest
-(System → My Brokers, Elite). Unlike the three above, the stack starts without
+(System → My Brokers, Pro). Unlike the three above, the stack starts without
 it: an empty value means that one feature is unavailable and its routes answer
 503, which is a safe meaning, where a missing `AUTH_ENABLED` or
 `TRUSTED_PROXY_SECRET` would be indistinguishable from a security control
@@ -136,7 +136,7 @@ Set one of these first:
 * `DASH_USER`/`DASH_PASS` put nginx Basic Auth in front of everything,
   including `/api` (see `frontend/docker-entrypoint.sh`). Simplest.
 * `AUTH_ENABLED=true` uses real accounts from `scripts/create_user.py` or the
-  access-request queue, with sessions and Free/Pro/Elite tier limits.
+  access-request queue, with sessions and Free/Pro tier limits.
 
 `AUTH_ENABLED` has no default in `docker-compose.hetzner.yml` — the stack
 refuses to start without it, and that is on purpose. The application's own
