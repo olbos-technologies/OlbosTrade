@@ -369,6 +369,7 @@ jobs:
             tests/test_postgres_broker_fill_concurrency.py \
             tests/test_postgres_execution_recovery.py \
             tests/test_postgres_ops45_commissioning.py \
+            tests/test_signal_diagnostics_pg.py \
             tests/test_postgres_ops47_brokerage_evidence.py \
             tests/test_postgres_ops48_financial_ledger.py \
             tests/test_postgres_ops49_order_evidence.py
