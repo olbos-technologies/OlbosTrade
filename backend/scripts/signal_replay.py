@@ -263,7 +263,7 @@ def estimate(items: list[dict], due: int, level: bool = False) -> dict:
     out = {"signals": len(items), "days": len({k["day"] for k in items}), "periods": found["blocks"], "mean": found["mean"], "low": found["low"], "high": found["high"]}
     whole = [b for b in sorted({k["block"] for k in items}) if len({k["day"] for k in items if k["block"] == b}) >= skill.MIN_DAYS_IN_BLOCK]
     rest = [skill.interval(skill.daily([k for k in items if k["block"] != b])[0])["mean"] for b in whole] if len(whole) > 1 else []
-    out |= {"without_each_period": rest, "fragile": any(x * found["mean"] <= 0 for x in rest), "answer": skill.answer(found, (due - len(items)) / due)}
+    out |= {"without_each_period": rest, "fragile": any(x * found["mean"] <= 0 for x in rest), "answer": skill.answer(found, (due - len(items)) / due if due else 0.0)}
     if level:
         out["at_20_bps"] = found["mean"] + COST - 0.0020
     return out

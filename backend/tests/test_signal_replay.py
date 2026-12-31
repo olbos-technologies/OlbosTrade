@@ -333,6 +333,13 @@ def test_the_official_number_is_the_reports_own():
     assert replay.study(snap)["observed"]["official"]["mean"] == pytest.approx(skill.interval(skill.daily(kept)[0])["mean"])
 
 
+def test_signals_that_are_all_too_recent_are_said_to_be_so():
+    late = _signal(1, generated_at=datetime(DAYS[-2].year, DAYS[-2].month, DAYS[-2].day, 15, tzinfo=timezone.utc).isoformat(), status="pending", resolved_at=None, exit_price=None)
+    d = _run([late], {"A": _flat(100.0)})
+    assert d["coverage"]["measured"] == 0 and d["coverage"]["excluded_by_the_report"] == {"too recent": 1}
+    assert "NO VERDICT" not in replay.text(d) and "nothing to replay" in replay.text(d).lower() and replay.as_json(d)
+
+
 def test_missing_results_withhold_the_verdict_as_the_report_does():
     signals, bars = _noisy()
     for r in signals[::5]:
