@@ -333,6 +333,25 @@ def test_the_official_number_is_the_reports_own():
     assert replay.study(snap)["observed"]["official"]["mean"] == pytest.approx(skill.interval(skill.daily(kept)[0])["mean"])
 
 
+def test_missing_results_withhold_the_verdict_as_the_report_does():
+    signals, bars = _noisy()
+    for r in signals[::5]:
+        r["status"] = "pending"
+    snap = replay.check(_snapshot(signals, bars))
+    d = replay.study(snap)
+    official = d["observed"]["official"]["answer"]
+    assert official.startswith("NO VERDICT") and any(line.endswith(official) for line in skill.report(snap["rows"], snap["spy_close"]) if line.startswith("-- 1."))
+    assert d["simulated"]["hold"]["20"]["answer"].startswith("NO VERDICT") and d["comparisons"]["exit_rules"]["difference"]["answer"].startswith("NO VERDICT")
+
+
+def test_signals_that_cannot_be_replayed_withhold_the_replays_verdict_only():
+    signals, bars = _noisy()
+    bars = {t: b for t, b in bars.items() if t not in ("T0", "T1", "T2")}
+    d = _run(signals, bars, failed=["T0", "T1", "T2"])
+    assert d["observed"]["official"]["answer"].startswith("TOO EARLY") and d["simulated"]["hold"]["20"]["answer"].startswith("NO VERDICT")
+    assert "NO VERDICT: too many signals are missing from the replay" in replay.text(d)
+
+
 def test_periods_stay_where_the_report_put_them_when_signals_are_left_out():
     signals, bars = _noisy()
     first = {s["ticker"] for s in signals if s["generated_at"][:10] == DAYS[1].isoformat()}
@@ -342,8 +361,8 @@ def test_periods_stay_where_the_report_put_them_when_signals_are_left_out():
 
 
 def test_a_result_that_flips_without_one_period_is_called_fragile():
-    assert replay.estimate([{"day": DAYS[b * 20 + i], "block": b, "confidence": 0.5, "excess": v} for b, v in enumerate((0.05, -0.01, -0.01, -0.01)) for i in range(5)])["fragile"]
-    steady = replay.estimate([{"day": DAYS[b * 20 + i], "block": b, "confidence": 0.5, "excess": 0.01} for b in range(4) for i in range(5)])
+    assert replay.estimate([{"day": DAYS[b * 20 + i], "block": b, "confidence": 0.5, "excess": v} for b, v in enumerate((0.05, -0.01, -0.01, -0.01)) for i in range(5)], 20)["fragile"]
+    steady = replay.estimate([{"day": DAYS[b * 20 + i], "block": b, "confidence": 0.5, "excess": 0.01} for b in range(4) for i in range(5)], 20)
     assert not steady["fragile"] and steady["answer"].startswith("TOO EARLY") and len(steady["without_each_period"]) == 4
 
 

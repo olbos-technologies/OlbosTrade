@@ -179,6 +179,7 @@ def _against_record(k: dict, bars: dict, side: int, plan: dict) -> str:
     return "same outcome and day, another price"
 
 
+NO_USABLE_RESULT = ("no result recorded", "result incomplete", "exit price is not a number")        # old enough, as the report counts them
 UNDERSTOOD = ("same", "expiry priced before the close")
 
 
@@ -253,13 +254,16 @@ def follow(k: dict, snap: dict, seen: dict, first: date) -> dict | str:
 
 # ── many signals ─────────────────────────────────────────────────────────────
 
-def estimate(items: list[dict], level: bool = False) -> dict:
-    """The report's own average and range for `excess`, and what is left of it without each period in turn."""
+def estimate(items: list[dict], due: int, level: bool = False) -> dict:
+    """The report's own average and range for `excess`, and what is left of it without each period in turn.
+
+    `due` is every signal old enough to have a result. When too many of them are not in `items`, there is no verdict, as in the report.
+    """
     found = skill.interval(skill.daily(items)[0])
     out = {"signals": len(items), "days": len({k["day"] for k in items}), "periods": found["blocks"], "mean": found["mean"], "low": found["low"], "high": found["high"]}
     whole = [b for b in sorted({k["block"] for k in items}) if len({k["day"] for k in items if k["block"] == b}) >= skill.MIN_DAYS_IN_BLOCK]
     rest = [skill.interval(skill.daily([k for k in items if k["block"] != b])[0])["mean"] for b in whole] if len(whole) > 1 else []
-    out |= {"without_each_period": rest, "fragile": any(x * found["mean"] <= 0 for x in rest), "answer": skill.answer(found, 0.0)}
+    out |= {"without_each_period": rest, "fragile": any(x * found["mean"] <= 0 for x in rest), "answer": skill.answer(found, (due - len(items)) / due)}
     if level:
         out["at_20_bps"] = found["mean"] + COST - 0.0020
     return out
@@ -269,12 +273,12 @@ def _as(paths: list[dict], value) -> list[dict]:
     return [{"day": p["day"], "block": p["block"], "confidence": p["confidence"], "excess": value(p)} for p in paths]
 
 
-def compare(paths: list[dict], old, new) -> dict:
+def compare(paths: list[dict], due: int, old, new) -> dict:
     """`new` less `old` for each signal. Costs are the same on both sides, so they drop out of the difference."""
     def part(field: str) -> float:
         return skill.interval(skill.daily(_as(paths, lambda p: new(p)[field] - old(p)[field]))[0])["mean"]
-    return {"signals": len(paths), "from": estimate(_as(paths, lambda p: old(p)["excess"]), level=True), "to": estimate(_as(paths, lambda p: new(p)["excess"]), level=True),
-            "difference": estimate(_as(paths, lambda p: new(p)["excess"] - old(p)["excess"])), "stock": part("stock"), "market": part("market")}
+    return {"signals": len(paths), "from": estimate(_as(paths, lambda p: old(p)["excess"]), due, level=True), "to": estimate(_as(paths, lambda p: new(p)["excess"]), due, level=True),
+            "difference": estimate(_as(paths, lambda p: new(p)["excess"] - old(p)["excess"]), due), "stock": part("stock"), "market": part("market")}
 
 
 def by_group(paths: list[dict], value, cuts: tuple[float, float]) -> dict:
@@ -328,6 +332,7 @@ def study(snap: dict) -> dict:
     record = Counter(p["record"] for p in paths)
     unknown = sum(n for name, n in record.items() if name not in UNDERSTOOD)
     share = unknown / len(paths) if paths else None
+    due = len(kept) + sum(dropped[reason] for reason in NO_USABLE_RESULT)
     withheld = share is not None and share > MAX_NOT_UNDERSTOOD
     out = {
         "schema": "signal-replay/1", "exploratory": True, "limitations": [skill.AUTHORITY, *NOT_ANSWERED],
@@ -338,7 +343,7 @@ def study(snap: dict) -> dict:
         "coverage": {"recorded": snap["recorded"], "unique": len(snap["rows"]), "excluded_by_the_report": dict(sorted(dropped.items())), "measured": len(kept), "replayed": len(paths),
                      "not_replayed": dict(sorted(Counter(p for p in followed if isinstance(p, str)).items())), "bad_bars": snap["bad_bars"], "stocks_not_read": len(snap["failed"]),
                      "recorded_entry": dict(sorted(Counter(p["entry_source"] for p in paths).items()))},
-        "observed": {"official": estimate(kept, level=True), "same_signals": estimate(_as(paths, lambda p: p["official"]), level=True)},
+        "observed": {"official": estimate(kept, due, level=True), "same_signals": estimate(_as(paths, lambda p: p["official"]), due, level=True)},
         "reproduction": {"compared": len(paths), "same": record["same"], "understood": sum(record[u] for u in UNDERSTOOD[1:]), "not_understood": unknown, "not_understood_share": share,
                          "limit": MAX_NOT_UNDERSTOOD, "reasons": {name: n for name, n in sorted(record.items()) if name != "same"}},
         "exit_comparison_withheld": withheld, "simulated": None, "comparisons": None, "patterns": [], "_paths": paths,
@@ -356,10 +361,10 @@ def study(snap: dict) -> dict:
         return p["barrier"]["recorded rule"]
     stopped = [p for p in use if rule(p)["status"] == "stop_hit"]
     out["simulated"] = {
-        "hold": {str(h): estimate(_as(paths, lambda p: p["hold"][h]["excess"]), level=True) for h in HORIZONS},
+        "hold": {str(h): estimate(_as(paths, lambda p: p["hold"][h]["excess"]), due, level=True) for h in HORIZONS},
         "hold_by_group": by_group(paths, hold, cuts),
         "hold_rank_agreement": {name: skill._ranking(_as([p for p in paths if name in ("all", p["side"])], lambda p: hold(p)["excess"])) for name in ("all", "BUY", "SELL")},
-        "barrier": {name: estimate(_as(use, lambda p: p["barrier"][name]["excess"]), level=True) for name in RULES} if use else None,
+        "barrier": {name: estimate(_as(use, lambda p: p["barrier"][name]["excess"]), due, level=True) for name in RULES} if use else None,
         "holding": {"hold": _holding([hold(p) for p in paths], [PRIMARY] * len(paths))} | ({name: _holding([p["barrier"][name] for p in use], [p["barrier"][name]["sessions"] for p in use]) for name in RULES} if use else {}),
         "outcomes": dict(sorted(Counter(rule(p)["status"] for p in use).items())),
         "gapped_through_the_stop": {"stopped": len(stopped), "at_the_open": sum(rule(p)["gapped"] for p in stopped), "share": sum(rule(p)["gapped"] for p in stopped) / len(stopped) if stopped else None},
@@ -367,9 +372,9 @@ def study(snap: dict) -> dict:
         "stopped_then_target": {"stopped": len(stopped), "reached_target_later": sum(p["recovered"] for p in stopped), "share": sum(p["recovered"] for p in stopped) / len(stopped) if stopped else None},
     }
     out["comparisons"] = {
-        "entry_price": compare(use, lambda p: {"excess": p["official"], "stock": _recorded(p)[0], "market": _recorded(p)[1]}, rule) if use else None,
-        "exit_rules": compare(use, hold, rule) if use else None,
-        "one_session_later": compare(paths, hold, lambda p: p["later"]),
+        "entry_price": compare(use, due, lambda p: {"excess": p["official"], "stock": _recorded(p)[0], "market": _recorded(p)[1]}, rule) if use else None,
+        "exit_rules": compare(use, due, hold, rule) if use else None,
+        "one_session_later": compare(paths, due, hold, lambda p: p["later"]),
     }
     out["patterns"] = patterns(out)
     return out
@@ -432,7 +437,7 @@ def text(d: dict) -> str:
     say("-- 1. Which stocks: held to the close, no stop, no target --")
     for h in HORIZONS:
         say(_line(f"session {h}" + (" (chosen in advance)" if h == PRIMARY else ""), s["hold"][str(h)]))
-    say(f"   {s['hold'][str(PRIMARY)]['answer']}")
+    say(f"   {s['hold'][str(PRIMARY)]['answer'].replace('have no result recorded', 'are missing from the replay')}")
     say(f"   Session {PRIMARY}, split. Each split adds up to the result in bps; 'behind' counts periods")
     for name, groups in s["hold_by_group"].items():
         say(f"    {name}")
