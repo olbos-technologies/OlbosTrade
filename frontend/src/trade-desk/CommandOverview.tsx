@@ -3,6 +3,7 @@
  * Density: one readout strip + primary pending/blocked/submitted queues + signal feeds.
  */
 
+import { dailyLossUsed } from "../utils/accountState";
 import React, { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { TradeDeskTab } from "./TradeDeskTabs";
@@ -307,8 +308,8 @@ export default function CommandOverview({
         setPositions((pos as any)?.positions || (Array.isArray(pos) ? pos : []));
 
         const s = (risk as any).state || risk;
-        if (typeof s.daily_loss_pct === "number" && typeof s.max_daily_loss_pct === "number") {
-          const lossUsed = Math.max(0, -s.daily_loss_pct);
+        const lossUsed = dailyLossUsed(s);
+        if (lossUsed !== null && typeof s.max_daily_loss_pct === "number") {
           const rem = Math.max(0, s.max_daily_loss_pct - lossUsed);
           setRiskBudget(`${(rem * 100).toFixed(1)}%`);
         } else {

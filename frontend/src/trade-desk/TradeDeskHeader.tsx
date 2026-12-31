@@ -3,6 +3,7 @@
  * Read-only display + mode switch via existing APIs. Paper/Live always labeled (not color-only).
  */
 
+import { dailyLossUsed } from "../utils/accountState";
 import { tint } from "../utils/tint";
 import React, { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -96,21 +97,12 @@ export default function TradeDeskHeader() {
             const n = s.daily_pnl;
             setDayPnl(`${n < 0 ? "-" : gainSign(n, 0)}$${Math.abs(n).toFixed(0)}`);
             setDayPnlTone(gainSign(n, 0) === "+" ? "ok" : n < 0 ? "crit" : "muted");
-          } else if (typeof s.daily_loss_pct === "number") {
-            // daily_loss_pct is a signed P&L ratio — don't hardcode "loss"
-            // on what could be a gain.
-            const v = s.daily_loss_pct * 100;
-            setDayPnl(`${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
-            setDayPnlTone(v >= 0 ? "ok" : "crit");
           } else {
             setDayPnl("—");
             setDayPnlTone("muted");
           }
-          if (typeof s.daily_loss_pct === "number" && typeof s.max_daily_loss_pct === "number") {
-            // Clamp to the negative portion only — a gain uses 0% of the
-            // loss budget, not its magnitude (see GlobalRiskStatus.tsx for
-            // the same fix and the reasoning behind it).
-            const lossUsed = Math.max(0, -s.daily_loss_pct);
+          const lossUsed = dailyLossUsed(s);
+          if (lossUsed !== null && typeof s.max_daily_loss_pct === "number") {
             const rem = Math.max(0, s.max_daily_loss_pct - lossUsed);
             setHeat(`${(rem * 100).toFixed(1)}% budget`);
             setDrawdown(`${(lossUsed * 100).toFixed(2)}% day`);

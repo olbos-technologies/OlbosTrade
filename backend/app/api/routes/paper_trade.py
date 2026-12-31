@@ -384,8 +384,9 @@ async def get_trade_history(
                     "quantity":        int(getattr(t, "quantity", None) or 0),
                     "credit_received": float(t.credit_received or 0),
                     "cost_to_close":   float(t.cost_to_close or 0),
-                    "pnl":             float(t.pnl or 0),
-                    "pnl_pct":         float(t.pnl_pct or 0),
+                    # NULL means no reliable exit price was found. It is unknown, not a flat trade.
+                    "pnl":             float(t.pnl) if t.pnl is not None else None,
+                    "pnl_pct":         float(t.pnl_pct) if t.pnl_pct is not None else None,
                     "mfe":             float(t.mfe) if t.mfe is not None else None,
                     "mae":             float(t.mae) if t.mae is not None else None,
                     "exit_reason":     t.exit_reason,

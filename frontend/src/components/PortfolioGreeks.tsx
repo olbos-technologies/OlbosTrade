@@ -39,7 +39,7 @@ export default function PortfolioGreeks({ compact = false }: { compact?: boolean
     const load = () =>
       fetch("/api/market/greeks")
         .then(r => { if (!r.ok) throw new Error("Greeks unavailable"); return r.json(); })
-        .then(d => { if (![d?.net_delta, d?.net_vega, d?.net_theta].every(v => typeof v === "number" && Number.isFinite(v))) throw new Error("Greeks unavailable"); setGreeks(d); setUnavailable(false); })
+        .then(d => { if (![d?.net_delta, d?.net_vega, d?.net_theta, d?.total_position_count].every(v => typeof v === "number" && Number.isFinite(v))) throw new Error("Greeks unavailable"); setGreeks(d); setUnavailable(false); })
         .catch(() => { setGreeks(null); setUnavailable(true); });
     load();
     const t = setInterval(load, 60000);
@@ -56,6 +56,9 @@ export default function PortfolioGreeks({ compact = false }: { compact?: boolean
       </div>
     );
   }
+
+  // An open option never has exactly zero vega and theta: the broker sent no Greeks, and the server counted them as zero.
+  const optionGreeksMissing = greeks.options_position_count > 0 && greeks.net_vega === 0 && greeks.net_theta === 0;
 
   const panel = (
     <div
@@ -97,6 +100,11 @@ export default function PortfolioGreeks({ compact = false }: { compact?: boolean
         <span>OPT: {greeks.options_position_count}</span>
         <span>TOTAL: {greeks.total_position_count}</span>
       </div>
+      {optionGreeksMissing && (
+        <p role="note" style={{ margin: "8px 0 0", fontSize: 12, color: "var(--amber)" }}>
+          ⚠ No option Greeks were received. Options count as zero in these totals.
+        </p>
+      )}
     </div>
   );
 
