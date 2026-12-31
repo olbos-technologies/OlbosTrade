@@ -169,7 +169,7 @@ def _against_record(k: dict, bars: dict, side: int, plan: dict) -> str:
     again = walk([b for _, b in later], side, plan["stop"], plan["target"])
     if again["status"] != r["status"]:
         return "another outcome"
-    if again["sessions"] != r["days_to_resolve"]:
+    if again["sessions"] != r["days_to_resolve"] or later[again["sessions"] - 1][0] != skill._day(r["resolved_at"]):       # the official SPY return ends on that date
         return "same outcome, another day"
     if abs(round(again["price"], 4) - float(r["exit_price"])) < 1e-9:
         return "same"
