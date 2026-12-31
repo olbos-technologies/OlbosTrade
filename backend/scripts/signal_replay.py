@@ -301,10 +301,11 @@ def patterns(d: dict) -> list[str]:
     out, s, c = [], d["simulated"], d["comparisons"]
     hold = s["hold"][str(PRIMARY)]
     barrier = s["barrier"]["recorded rule"] if s["barrier"] else None
+    exits = c["exit_rules"]
     if hold["mean"] is not None:
         if hold["mean"] <= 0:
             out.append("Held for 20 sessions with no stop or target, the signals still do not beat SPY. Look at which stocks are chosen before changing exits.")
-        elif barrier and barrier["mean"] is not None and barrier["mean"] <= 0:
+        elif exits and None not in (exits["from"]["mean"], exits["to"]["mean"]) and exits["to"]["mean"] <= 0 < exits["from"]["mean"]:      # the same signals on both sides
             out.append("Held for 20 sessions the signals are ahead, and with the stops and targets they are not. One exit rule at a time is worth isolating, at equal risk.")
     if any(x and x["difference"]["fragile"] for x in c.values()) or hold["fragile"]:
         out.append("At least one result changes sign when a single period is left out. Treat it as fragile.")

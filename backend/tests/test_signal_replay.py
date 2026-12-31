@@ -353,7 +353,7 @@ def test_the_patterns_are_the_briefs_and_only_what_the_numbers_show():
 
     def said(hold, barrier, gaps=None, fragile=False):
         rules = {"recorded rule": number(barrier), "gaps fill at the open": number(barrier if gaps is None else gaps)}
-        d = {"simulated": {"hold": {"20": number(hold)}, "barrier": rules}, "comparisons": {"exit_rules": {"difference": number(0.0, fragile)}, "entry_price": None}}
+        d = {"simulated": {"hold": {"20": number(hold)}, "barrier": rules}, "comparisons": {"exit_rules": {"from": number(hold), "to": number(barrier), "difference": number(0.0, fragile)}, "entry_price": None}}
         return " ".join(replay.patterns(d))
     assert "which stocks are chosen" in said(-0.01, -0.02)
     assert "One exit rule at a time" in said(0.01, -0.02)
@@ -361,6 +361,18 @@ def test_the_patterns_are_the_briefs_and_only_what_the_numbers_show():
     assert "single period" in said(0.01, 0.02, fragile=True) and "fill on a gap" in said(0.01, 0.02, gaps=-0.01)
     short = replay.walk([(100, 101, 99, 100)] * 3, 1, 90, 120)
     assert (short["status"], short["price"]) == ("unfinished", None)
+
+
+def test_the_exit_suggestion_compares_the_same_signals():
+    def number(mean):
+        return {"mean": mean, "fragile": False}
+
+    def notes(everyone, paired):
+        exits = {"from": number(paired), "to": number(-0.01), "difference": number(-0.01 - paired)}
+        rules = {name: number(-0.01) for name in replay.RULES}
+        return replay.patterns({"simulated": {"hold": {"20": number(everyone)}, "barrier": rules}, "comparisons": {"exit_rules": exits}})
+    assert not any("One exit rule" in n for n in notes(0.01, -0.02))         # ahead only because of signals the exit result leaves out
+    assert any("One exit rule" in n for n in notes(0.01, 0.01))
 
 
 def test_costs_turnover_and_tail_are_shown():
