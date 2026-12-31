@@ -113,7 +113,8 @@ def test_an_expiry_priced_during_the_session_is_understood_and_another_outcome_i
 
 
 @pytest.mark.parametrize("change,reason", [
-    ({"exit_price": "120"}, "same outcome and day, another price"), ({"days_to_resolve": 19}, "same outcome, another day")])
+    ({"exit_price": "120"}, "same outcome and day, another price"), ({"days_to_resolve": 19}, "same outcome, another day"),
+    ({"resolved_at": datetime(DAYS[24].year, DAYS[24].month, DAYS[24].day, 5, tzinfo=timezone.utc).isoformat()}, "same outcome, another day")])      # as many sessions, but it skipped one
 def test_other_differences_are_named(change, reason):
     signals = _many()
     signals[2] |= change
