@@ -38,6 +38,7 @@ import hashlib
 import json
 import math
 import sys
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -388,7 +389,7 @@ def confidence_view(kept: list[dict], cuts: tuple[float, float]) -> dict:
         "regime": lambda k: k["row"]["regime"] or UNKNOWN, "same day": lambda k: k["day"].isoformat(),
         "direction and month": lambda k: k["side"] + k["day"].strftime("%Y-%m"), "direction and same day": lambda k: k["side"] + k["day"].isoformat(),
         "same stock": lambda k: k["ticker"], "engine version": lambda k: k["row"]["signal_engine_version"] or UNKNOWN,
-        "setup (RSI zone)": lambda k: k["side"] + _rsi_zone(k["row"]["rsi"]), "stop size": None,
+        "signal time": lambda k: signal_time(k["row"]["generated_at"]), "setup (RSI zone)": lambda k: k["side"] + _rsi_zone(k["row"]["rsi"]), "stop size": None,
     }
     sizes = [k["geometry"]["risk"] for k in kept if k["geometry"]["risk"]]
     edges = np.quantile(sizes, [0.25, 0.5, 0.75]) if sizes else np.array([])
@@ -477,20 +478,24 @@ def exits_view(kept: list[dict]) -> dict:
     }
 
 
-def timing_view(kept: list[dict], spy: dict[date, float]) -> dict:
+def timing_view(kept: list[dict], spy: dict[date, float], calendar: list[date] | None) -> dict:
     """A signal made before the open is priced at the previous close, but the report starts SPY at the close that follows. Measure what that does."""
-    sessions = sorted(spy)
-    index = {d: i for i, d in enumerate(sessions)}
-    moved, early = [], 0
+    sessions = sorted(calendar if calendar is not None else spy)
+    moved, early, unknown = [], 0, 0
     for k in kept:
         excess = k["excess"]
         if signal_time(k["row"]["generated_at"]) in PRICED_EARLY:
             early += 1
-            start, end, side = sessions[max(index[k["day"]] - 1, 0)], _day(k["row"]["resolved_at"]), 1 if k["side"] == "BUY" else -1
-            excess = k["own"] - side * (spy[end] / spy[start] - 1)
+            at = bisect_left(sessions, k["day"])
+            before = spy.get(sessions[at - 1]) if at else None
+            if before is None:                                # another day's close would answer another question
+                unknown += 1
+                continue
+            excess = k["own"] - (1 if k["side"] == "BUY" else -1) * (spy[_day(k["row"]["resolved_at"])] / before - 1)
         moved.append(k | {"excess": excess})
-    official, aligned = interval(daily(kept)[0]), interval(daily(moved)[0])
-    return {"signals_priced_a_session_early": early, "share": early / len(kept), "official_excess": official["mean"], "aligned_excess": aligned["mean"],
+    official = interval(daily(kept)[0])
+    aligned = interval(daily(moved)[0]) if not unknown else dict.fromkeys(("mean", "low", "high"))
+    return {"signals_priced_a_session_early": early, "previous_close_unknown": unknown, "share": early / len(kept), "official_excess": official["mean"], "aligned_excess": aligned["mean"],
             "aligned_low": aligned["low"], "aligned_high": aligned["high"]}
 
 
@@ -636,7 +641,7 @@ def diagnose(rows: list[dict], spy: dict[date, float], total_recorded: int, now:
         out["trusted"] = False
         out["partitions"] = {"reconciliation": found["reconciliation"]}
         return _clean(out)
-    out |= {"partitions": found, "ranking": confidence_view(kept, cuts) if cuts else None, "geometry": exits_view(kept), "benchmark_timing": timing_view(kept, spy)}
+    out |= {"partitions": found, "ranking": confidence_view(kept, cuts) if cuts else None, "geometry": exits_view(kept), "benchmark_timing": timing_view(kept, spy, calendar)}
     out["warnings"] = _warnings(out)
     return _clean(out)
 
@@ -703,7 +708,10 @@ def diagnostics_text(d: dict) -> str:
     t = d["benchmark_timing"]
     say("-- When the signal was made, and where SPY starts --")
     say(f"   {t['signals_priced_a_session_early']} signals ({_show(t['share'], 'share')}) were made before the open and are priced at the previous close, while the report starts SPY a session later.")
-    say(f"   Starting SPY at the previous close for those: {_show(t['aligned_excess'])}, range {_show(t['aligned_low'])} to {_show(t['aligned_high'])}. The report says {_show(t['official_excess'])}, and that stays the official number.")
+    if t["previous_close_unknown"]:
+        say(f"   The effect cannot be compared: SPY's close for the session before is not known for {t['previous_close_unknown']} of them.")
+    else:
+        say(f"   Starting SPY at the previous close for those: {_show(t['aligned_excess'])}, range {_show(t['aligned_low'])} to {_show(t['aligned_high'])}. The report says {_show(t['official_excess'])}, and that stays the official number.")
     say("   For those signals the first session's move is in the price but was never checked against the stop or target, so some stops were really passed a day earlier.")
     _coverage_text(c, say)
     say("-- Not answered here --")
@@ -817,7 +825,7 @@ async def main(argv: list[str] | None = None) -> int:
 
         rows, recorded, spy = await _read(True, now)
         start = min((_day(r["generated_at"]) for r in rows), default=max(spy))
-        found = diagnose(rows, spy, recorded, now=now, calendar=finished_sessions(start - timedelta(days=1), now))
+        found = diagnose(rows, spy, recorded, now=now, calendar=finished_sessions(start - timedelta(days=10), now))      # and the sessions just before
     except Exception as exc:                                  # the kind only: a database error can carry the address it was given
         print(f"signal diagnostics failed: {type(exc).__name__}. Nothing was reported and nothing was changed.", file=sys.stderr)
         return 1

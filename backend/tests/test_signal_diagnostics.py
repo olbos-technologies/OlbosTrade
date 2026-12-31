@@ -203,6 +203,15 @@ def test_a_gap_made_by_the_kind_of_setup_disappears_inside_it():
     assert gaps["everything"]["gap"] < -0.02 and gaps["setup (RSI zone)"]["gap"] == pytest.approx(0, abs=1e-12)
 
 
+def test_a_gap_made_by_the_time_of_day_disappears_inside_it():
+    days = _sessions(110)
+    rows = [_row(days[i], days[i + 5], ticker=f"T{t}", status="expired", generated_at=_at(days[i], 0 if t < 6 else 15),
+                 exit_price=Decimal("97") if t < 6 else Decimal("101"), confidence=Decimal("0.8") if t in (0, 1, 6) else Decimal("0.3"))
+            for i in range(1, 80) for t in range(12)]
+    gaps = {g["within"]: g for g in skill.diagnose(rows, _flat(days), total_recorded=len(rows))["ranking"]["high_minus_low"]}
+    assert gaps["everything"]["gap"] == pytest.approx(-0.04 * (2 / 3 - 4 / 9)) and gaps["signal time"]["gap"] == pytest.approx(0, abs=1e-12)
+
+
 def test_a_real_inverse_relationship_survives_every_control():
     rows, spy = _confounded()
     rows = [r | {"exit_price": Decimal(str(100 + (1 if r["action"] == "BUY" else -1) * (-5 if r["confidence"] > Decimal("0.5") else 5)))} for r in rows]
@@ -325,16 +334,32 @@ def test_an_evening_signal_is_priced_a_session_before_spy_starts():
     """00:15 UTC on Wednesday is Tuesday evening in New York: the entry is Tuesday's close, the report starts SPY at Wednesday's."""
     days = _sessions(80)
     spy = {d: 100.0 for d in days[:3]} | {d: 110.0 for d in days[3:]}
-    rows = [_row(days[i], days[i + 4], generated_at=_at(days[i], 0, 15)) for i in range(6)] + \
-           [_row(days[i], days[i + 4], ticker="B", generated_at=_at(days[i], 15)) for i in range(6)]
+    rows = [_row(days[i], days[i + 4], generated_at=_at(days[i], 0, 15)) for i in range(1, 7)] + \
+           [_row(days[i], days[i + 4], ticker="B", generated_at=_at(days[i], 15)) for i in range(1, 7)]
     d = skill.diagnose(rows, spy, total_recorded=len(rows))
     t = d["benchmark_timing"]
     assert t["signals_priced_a_session_early"] == 6
     kept, _ = skill.results(rows, spy)
-    start = {k["day"]: max(days.index(k["day"]) - 1, 0) for k in kept}
+    start = {k["day"]: days.index(k["day"]) - 1 for k in kept}
     want = [k["own"] - (spy[days[days.index(k["day"]) + 4]] / spy[days[start[k["day"]]]] - 1) if k["row"]["generated_at"].hour == 0 else k["excess"] for k in kept]
     assert t["aligned_excess"] == pytest.approx(np.mean(want)) and t["official_excess"] == pytest.approx(d["partitions"]["overall"]["excess"])
     assert {g["group"] for g in d["partitions"]["tables"]["signal_time"]} == {"evening before", "market hours"}
+
+
+def test_the_timing_comparison_is_withheld_when_the_close_before_is_not_known():
+    """The next best close is another day's price. Using it would look like an answer to the question asked."""
+    days = _sessions(80)
+    rows = [_row(days[i], days[i + 4], generated_at=_at(days[i], 0, 15)) for i in range(1, 9)]
+    whole = skill.diagnose(rows, _flat(days), total_recorded=8, calendar=days)["benchmark_timing"]
+    assert whole["previous_close_unknown"] == 0 and whole["aligned_excess"] is not None
+    gap = {d: p for d, p in _flat(days).items() if d != days[3]}                   # the close before days[4]
+    first = [_row(days[0], days[4], generated_at=_at(days[0], 0, 15))] + rows       # nothing at all before days[0]
+    for signals, spy, calendar, unknown in ((rows, gap, days, 1), (first, _flat(days), days, 1), (first, _flat(days), None, 1)):
+        d = skill.diagnose(signals, spy, total_recorded=9, calendar=calendar)
+        t = d["benchmark_timing"]
+        assert (t["previous_close_unknown"], t["aligned_excess"], t["aligned_low"], t["aligned_high"]) == (unknown, None, None, None)
+        assert t["official_excess"] == d["partitions"]["overall"]["excess"] and d["trusted"]
+        assert "cannot be compared" in skill.diagnostics_text(d)
 
 
 @pytest.mark.parametrize("when,label", [
