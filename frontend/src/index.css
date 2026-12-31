@@ -1967,7 +1967,7 @@ summary span[aria-hidden="true"] { display: inline-block; transition: transform 
 .position-stop { display: block; margin-top: 4px; font-size: 11px; color: var(--ink-dim); }
 .position-exit { display: block; margin-top: 3px; font-size: 11px; color: var(--ink-dim); }
 .position-exit--past { color: var(--amber); }
-.position-stop--unprotected { color: var(--amber); }
+.position-stop--unprotected, .position-stop--partial { color: var(--amber); }
 .position-stop--protected { color: var(--green); }
 
 /* Orders table on a phone: stacked rows with a label per value, so "Placed by"

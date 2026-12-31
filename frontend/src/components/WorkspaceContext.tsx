@@ -14,7 +14,7 @@ export default function WorkspaceContext({page}:{page:string}){
  if(!broker.value||broker.value.status!=='connected')exceptions.push({label:broker.value?'Broker disconnected':'Broker unverified',detail:'Review connection before relying on account data.',route:'system:broker'});
  if(!mode.value)exceptions.push({label:'Execution mode unverified',detail:'The current mode could not be confirmed.',route:'trade:overview'});
  if(!kill.value||kill.value.engaged)exceptions.push({label:kill.value?'Kill switch engaged':'Kill switch unverified',detail:'Review execution and broker exposure.',route:'risk:heat'});
- if(missing===null||missing>0)exceptions.push({label:missing===null?'Protection unverified':`${missing} positions without a reported stop`,detail:'Requires a refreshed order-book read.',route:'trade:positions'});
+ if(missing===null||missing>0)exceptions.push({label:missing===null?'Protection unverified':`${missing} positions without a confirmed full stop`,detail:'Requires a refreshed order-book read.',route:'trade:positions'});
  if(!guard.value||!guard.value.trading_allowed)exceptions.push({label:guard.value?'Entry checks blocked':'Entry checks unverified',detail:'Review Risk before submitting new entries.',route:'risk:heat'});
  if(!pending.value||pending.value.length>0)exceptions.push({label:pending.value?`${pending.value.length} approvals awaiting review`:'Approval queue unavailable',detail:'Review the current queue before acting.',route:'trade:copilot'});
  return <aside className="workspace-context" aria-label="Workspace context">

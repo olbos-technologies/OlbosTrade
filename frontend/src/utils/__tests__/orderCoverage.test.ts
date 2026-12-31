@@ -15,6 +15,16 @@ describe("stopState", () => {
     expect(stopState(good(["FER"]), " fer ")).toBe("unprotected");
     expect(stopState(good(["FER"]), "AMZN")).toBe("protected");
   });
+  it("says what is wrong with the stop, and treats an unknown reason as no stop", () => {
+    const gap = (reason?: string) => stopState({ ...good(), positions_without_stop: [{ ticker: "MU", asset_type: "equity", reason }] }, "MU");
+    expect([gap("none"), gap("partial"), gap("unconfirmed"), gap("new-word"), gap()])
+      .toEqual(["unprotected", "partial", "unverified", "unprotected", "unprotected"]);
+  });
+  it("does not blame a stock for a gap on an option with the same ticker", () => {
+    const book = { ...good(), positions_without_stop: [{ ticker: "SPY", asset_type: "options", reason: "none" }] };
+    expect(stopState(book, "SPY")).toBe("protected");
+    expect(stopState({ ...book, positions_without_stop: [...book.positions_without_stop, { ticker: "SPY", asset_type: "equity", reason: "none" }] }, "SPY")).toBe("unprotected");
+  });
   it.each([
     ["no read at all", null],
     ["unavailable", { ...good(), available: false }],

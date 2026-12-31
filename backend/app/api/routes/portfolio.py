@@ -82,12 +82,16 @@ async def portfolio_open_orders(conn: HTTPConnection):
     only when source == "refreshed"; on a cache fall-back it may just mean the
     cache was never populated, and `unprotected_is_reliable` says so rather
     than letting an empty list read as a clean bill of health.
+
+    What counts as a stop, and the `reason` on each gap, are in
+    app/services/stop_coverage.py.
     """
     from sqlalchemy import select
     from app.core.database import AsyncSessionLocal
     from app.models.trade import Trade
     from app.broker.broker_factory import get_broker
     from app.broker.ibkr_coordinator import Priority, ibkr_coordinator
+    from app.services.stop_coverage import stop_gaps
 
     # Establish the caller BEFORE reading anything. The order book is
     # broker-wide — one account, every tenant's resting orders — and the two
@@ -114,12 +118,6 @@ async def portfolio_open_orders(conn: HTTPConnection):
     orders = result.get("orders", [])
     source = result.get("source", "unknown")
 
-    protected = {
-        (o.get("symbol") or "").upper()
-        for o in orders
-        if o.get("is_protective") and (o.get("remaining") or 0) > 0
-    }
-
     try:
         async with AsyncSessionLocal() as session:
             open_trades = (await session.execute(
@@ -136,19 +134,7 @@ async def portfolio_open_orders(conn: HTTPConnection):
         return {"available": True, "source": source, "orders": orders,
                 "positions_error": f"{type(exc).__name__}: {exc}"}
 
-    unprotected = []
-    for t in open_trades:
-        sym = (t.underlying or "").upper()
-        if sym and sym not in protected:
-            unprotected.append({
-                "ticker": sym,
-                "quantity": t.quantity,
-                "spread_type": t.spread_type,
-                # Adopted positions never had a bracket submitted for them —
-                # worth surfacing, because it explains the gap rather than
-                # leaving it looking like a lost order.
-                "adopted_from_broker": (t.strategy or "") == "adopted_untracked",
-            })
+    unprotected, protected = stop_gaps(open_trades, orders)
 
     return {
         "available": True,
@@ -156,7 +142,7 @@ async def portfolio_open_orders(conn: HTTPConnection):
         "unprotected_is_reliable": source == "refreshed",
         "order_count": len(orders),
         "protective_order_count": sum(1 for o in orders if o.get("is_protective")),
-        "protected_tickers": sorted(protected),
+        "protected_tickers": protected,
         "open_position_count": len(open_trades),
         "positions_without_stop": unprotected,
         # The id this app connects to IBKR with, so each order's `placed_by`

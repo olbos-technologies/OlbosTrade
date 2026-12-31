@@ -89,7 +89,7 @@ export default function DesktopCommandCenter() {
       </section>
       <section className="dc-panel dc-execution" aria-label="Execution status"><header><h2><i>02</i> Execution status</h2></header><div className="dc-execution-body"><small>ACTIVE MODE</small><div className="dc-mode"><strong>{modeText}</strong><span>{broker.value?`${broker.value.broker.toUpperCase()} · ${broker.value.paper_mode?"PAPER":"LIVE"}`:"BROKER UNAVAILABLE"}</span></div><p>{halted?"Trading halted. Verify broker positions and working orders.":!mode.value?"Execution mode could not be confirmed.":mode.value.mode==="manual"?"Signals only. No automated entries.":mode.value.mode==="copilot"?"Trades require approval before submission.":"Automatic execution enabled within existing controls."}</p><dl>
         <div><dt>Broker connection</dt><dd>{broker.value?.status.toUpperCase()||"UNVERIFIED"}</dd></div>
-        <div><dt>Stop coverage</dt><dd>{missingStops===null?"UNVERIFIED":missingStops.length?`${missingStops.length} MISSING`:"No missing stops reported"}</dd></div>
+        <div><dt>Stop coverage</dt><dd>{missingStops===null?"UNVERIFIED":missingStops.length?`${missingStops.length} NOT CONFIRMED`:"No missing stops reported"}</dd></div>
         <div><dt>Kill switch</dt><dd>{killSwitchWord(kill.value?.engaged)??"UNVERIFIED"}</dd></div>
         <div><dt>Pending approvals</dt><dd>{pending.value?pending.value.length:"UNAVAILABLE"}</dd></div>
         <div><dt>Entry checks</dt><dd>{guard.value?guard.value.trading_allowed?"ALLOWED":"BLOCKED":"UNVERIFIED"}</dd></div>
