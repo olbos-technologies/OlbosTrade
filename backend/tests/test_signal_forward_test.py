@@ -267,3 +267,86 @@ def test_it_reads_one_file_and_prints_or_refuses(tmp_path, capsys):
     assert forward.main([str(path)]) == 1 and "Nothing was reported" in capsys.readouterr().err
     path.write_text("not json")
     assert forward.main([str(path)]) == 1 and "could not be read" in capsys.readouterr().err
+
+
+# ── the second rule: the same signals, held for five sessions ────────────────
+
+WEEK = 126                      # sessions from the start until the last signal has had its five, plus one
+
+
+def _run5(signals, bars, upto: int = WEEK, **over) -> dict:
+    return forward.study(replay.check(_snapshot(signals, bars, upto, **over)), forward.RULES["5-day"])
+
+
+def test_the_second_rule_is_the_one_that_was_approved_and_the_first_did_not_move():
+    """Changing any of this ends the test. A new rule needs a new id, a new start date in the future and the owner's approval."""
+    assert forward.RULES["5-day"] == {"id": "ml1-new-signals-5d/1", "question": "Do new signals beat SPY after costs when held for 5 sessions, when repeats are left out?", "start": "2027-01-11",
+                                      "sessions": 120, "sessions_in_a_period": 10, "hold_sessions": 5, "round_trip_cost_bps": 10, "min_days_in_a_period": 5, "max_missing": 0.10, "engine": "1.0.0",
+                                      "range": 0.99}
+    assert forward.RULES["20-day"] is forward.RULE and forward.fingerprint().startswith("e0e068d75dac")            # as merged before the start
+
+
+@pytest.mark.parametrize("upto", [30, 120, WEEK - 1])
+def test_the_second_rule_shows_nothing_early_either(upto):
+    good, bad = (_run5(_filler() + _fresh(), _market(x), upto) for x in (0.004, -0.004))
+    for d in (good, bad):
+        assert d["complete"] is False and d["result"] is None and d["verdict"].startswith("NOT YET")
+        d["provenance"].pop("snapshot_sha256")
+    assert replay.as_json(good) == replay.as_json(bad)
+
+
+def test_the_second_rule_ends_in_july_and_leaves_the_first_one_closed():
+    signals, bars = _filler() + _fresh(), _market(0.002)
+    assert TEST[WEEK - 1] == date(2027, 7, 13)
+    d = _run5(signals, bars)
+    assert d["verdict"].startswith("PASS") and d["result"]["new"]["periods"] == 12 and d["result"]["new"]["signals"] == 120
+    assert _run(signals, bars, WEEK)["result"] is None
+    assert _run5(signals, bars, 145)["result"] == d["result"]
+
+
+@pytest.mark.parametrize("drift,action,expected", [(-0.002, "BUY", "FAIL"), (-0.002, "SELL", "PASS"), (0.0002, "BUY", "NOT SHOWN")])
+def test_the_second_rules_verdicts(drift, action, expected):
+    assert _run5(_filler() + _fresh(action=action), _market(drift))["verdict"].startswith(expected)
+
+
+def test_the_second_result_is_the_replays_own_five_session_hold_with_a_99_percent_range():
+    from scipy import stats
+    bars = _market(0.001)
+    near = {(t, d): p[d][3] for t, p in bars.items() for d in p}
+    signals = [s | {k: repr(near[(s["ticker"], date.fromisoformat(s["generated_at"][:10]))] * x) for k, x in (("entry_price", 1), ("stop_price", 0.96), ("target_price", 1.08))} for s in _filler() + _fresh()]
+    snap = replay.check(_snapshot(signals, bars, 145))
+    fresh = {(s["ticker"], s["generated_at"][:10]) for s in _fresh()}
+    days: dict = {}
+    for p in replay.study(snap)["_paths"]:
+        if (p["ticker"], p["day"].isoformat()) in fresh:
+            days.setdefault(TEST.index(p["day"]) // 10, []).append(p["hold"][5]["excess"])
+    means = [np.mean(v) for v in days.values()]
+    low, high = stats.t.interval(0.99, 11, np.mean(means), stats.sem(means))
+    new = forward.study(snap, forward.RULES["5-day"])["result"]["new"]
+    assert len(means) == 12 and (new["mean"], new["low"], new["high"]) == pytest.approx((np.mean(means), low, high))
+
+
+def test_a_result_that_only_the_wider_mark_would_pass_is_not_shown(monkeypatch):
+    found = {"blocks": 12, "mean": 0.01, "low": 0.001, "high": 0.019}                 # above zero at 95%, not at 99%
+    monkeypatch.setattr(skill, "interval", lambda per_day: dict(found))
+    assert _run5(_filler() + _fresh(), _market(0))["verdict"].startswith("NOT SHOWN")
+
+
+def test_the_second_rule_gives_no_verdict_for_the_same_reasons():
+    bars = _market(0.002)
+    changed = _filler() + _fresh()
+    changed[S0 + 50] |= {"signal_engine_version": "1.1.0"}
+    assert "scoring changed" in _run5(changed, bars)["verdict"]
+    assert "too few days" in _run5(_filler() + _fresh([d for i, d in enumerate(TEST[:120]) if not 40 <= i < 50]), bars)["verdict"]
+    many = "ABCDEFGH"
+    assert "prices are missing" in _run5(_filler() + _fresh(tickers=many), _market(0.002, many), failed=["C"])["verdict"]
+
+
+def test_the_second_rule_says_which_one_it_is(tmp_path, capsys):
+    path = tmp_path / "snap.json"
+    path.write_text(json.dumps(_snapshot(_filler() + _fresh(), _market(0.002), WEEK)))
+    assert forward.main([str(path), "--rule", "5-day"]) == 0
+    said = capsys.readouterr().out
+    assert "ml1-new-signals-5d/1" in said and "close of session 5" in said and "99% range" in said and "PASS" in said and "stops and targets" not in said
+    assert forward.main([str(path)]) == 0
+    assert "ml1-new-signals/1" in (said := capsys.readouterr().out) and "NOT YET" in said
